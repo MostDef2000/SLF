@@ -119,8 +119,19 @@ def empty_live_desktop_payload():
     # semantically (roster links in home/away order + stat-<id>-* nodes).
     # The refresh must capture those ids from the DOM before the fetch and
     # build the observation from t[] — never from the stale top-level score.
+    #
+    # Second live-probe shape defect (#488): real def_height/press_height values
+    # arrive as HTML percentages (`<b class="green">+24%</b>` /
+    # `<b class="smoke">+9%</b>`), not plain HTML-wrapped integers. The strict
+    # decoder must strip tags, the leading '+' and the trailing '%' so the
+    # numeric vectors reach the rule inputs. Mirror that shape here so the
+    # empty-live success case exercises it end-to-end.
     payload = fresh_desktop_payload()
     payload["live"] = []
+    payload["t"][str(HOME_TEAM_ID)]["def_height"] = '<b class="green">+24%</b>'
+    payload["t"][str(HOME_TEAM_ID)]["press_height"] = '<b class="smoke">+9%</b>'
+    payload["t"][str(AWAY_TEAM_ID)]["def_height"] = '<b class="green">+38%</b>'
+    payload["t"][str(AWAY_TEAM_ID)]["press_height"] = '<b class="smoke">+6%</b>'
     return payload
 
 
@@ -326,11 +337,13 @@ def inject_g3_team_id_dom(page):
     """#488: give the empty-live cases the production g3 team-id DOM.
 
     With live: [] the refresh has no live entry to read team ids from, so it
-    must capture them from the page BEFORE the fetch. Mirror the real game.php
-    selectors the production fix reads, in home/away order:
+    must capture them from the page BEFORE the fetch. Mirror the REAL game.php
+    DOM shape, in home/away order: the roster anchor itself carries
+    .g3-team__name (there is no nested .g3-team__name wrapper), so the exact
+    selectors are:
 
-      .g3-scoreline .g3-team--home .g3-team__name a[href*="roster.php?id="]
-      .g3-scoreline .g3-team--away .g3-team__name a[href*="roster.php?id="]
+      .g3-scoreline .g3-team--home a[href*="roster.php?id="]
+      .g3-scoreline .g3-team--away a[href*="roster.php?id="]
       .gn1.stat-<home>-goals / .gn2.stat-<away>-goals (positional fallback)
 
     The block is appended at body level so the stale-DOM assertions
@@ -345,7 +358,7 @@ def inject_g3_team_id_dom(page):
             host.innerHTML = `
               <div class="g3-scoreline">
                 <div class="g3-team g3-team--home">
-                  <div class="g3-team__name"><a class="g3-team__name" href="roster.php?id=${homeId}">Луч</a></div>
+                  <a class="g3-team__name" href="roster.php?id=${homeId}">Луч</a>
                 </div>
                 <div class="g3-score">
                   <div class="indarkbig gn1 stat-${homeId}-goals">1</div>
@@ -353,7 +366,7 @@ def inject_g3_team_id_dom(page):
                   <div class="indarkbig gn2 stat-${awayId}-goals">3</div>
                 </div>
                 <div class="g3-team g3-team--away">
-                  <div class="g3-team__name"><a class="g3-team__name" href="roster.php?id=${awayId}">Соперник</a></div>
+                  <a class="g3-team__name" href="roster.php?id=${awayId}">Соперник</a>
                 </div>
               </div>`;
             document.body.appendChild(host);

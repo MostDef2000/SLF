@@ -206,6 +206,102 @@ test('normalizeDesktopObservation: maps fresh live JSON and ignores stale top-le
     assert.equal(away.stats.possession, 45);
 });
 
+// SLF #488, second live-probe shape defect: real def_height/press_height values
+// arrive as HTML percentages such as `<b class="green">+24%</b>` and
+// `<b class="smoke">+6%</b>`. The strict decoder must strip the tags AND the
+// leading '+' / trailing '%' so the numeric vector reaches the rule inputs.
+// On current production `_decodeStrict` strips tags but then rejects '+24%'
+// with invalid_observation — exactly the regression this case reproduces.
+test('normalizeDesktopObservation: decodes live HTML percentage vectors (+N%) into numbers', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const payload = validDesktopPayload({
+        t: {
+            '10': teamTable(2, {
+                def_height: '<b class="green">+24%</b>',
+                press_height: '<b class="smoke">+9%</b>'
+            }),
+            '20': teamTable(1, {
+                pos: 45, shots: 5, ontarget: 2, xG: 0.4,
+                def_height: '<b class="green">+38%</b>',
+                press_height: '<b class="smoke">+6%</b>'
+            })
+        }
+    });
+    const observation = parser.normalizeDesktopObservation(payload, '777');
+
+    const [home, away] = observation.stats;
+    assert.equal(home.stats.defVector, 24, 'home def_height "+24%" decodes to 24');
+    assert.equal(home.stats.pressVector, 9, 'home press_height "+9%" decodes to 9');
+    assert.equal(away.stats.defVector, 38, 'away def_height "+38%" decodes to 38');
+    assert.equal(away.stats.pressVector, 6, 'away press_height "+6%" decodes to 6');
+});
+
+// SLF #488 validator finding: _decodeVector strips one trailing '%' and one
+// leading '+' before delegating to _decodeStrict. That narrow relaxation must
+// NOT turn a mixed-sign string such as '+-24%' into a valid '-24'. Every
+// malformed shape below must fail closed with invalid_observation. On current
+// production '+-24%' is wrongly ACCEPTED as -24 — the regression this table
+// reproduces (the other rows already reject and guard against over-relaxing).
+test('normalizeDesktopObservation: malformed vector strings fail closed (invalid_observation)', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const malformed = [
+        '+-24%',      // mixed signs: '+' stripped leaves '-24' (wrongly accepted on base)
+        '-+24%',      // mixed signs, reversed
+        '++24%',      // doubled '+'
+        '--24%',      // doubled '-'
+        '24%%',       // doubled '%'
+        '+24%x',      // trailing junk after '%'
+        '<b>  </b>',  // blank markup
+        '<b>%</b>'    // percent only, no digits
+    ];
+    for (const value of malformed) {
+        for (const field of ['def_height', 'press_height']) {
+            const payload = validDesktopPayload({
+                t: {
+                    '10': teamTable(2, { [field]: value }),
+                    '20': teamTable(1, { pos: 45, shots: 5, ontarget: 2, xG: 0.4 })
+                }
+            });
+            assert.throws(
+                () => parser.normalizeDesktopObservation(payload, '777'),
+                error => {
+                    assert.equal(error && error.kind, 'invalid_observation',
+                        `${field}=${JSON.stringify(value)} must reject as invalid_observation, got ${error && error.kind}: ${error && error.message}`);
+                    return true;
+                },
+                `${field}=${JSON.stringify(value)} must reject`
+            );
+        }
+    }
+});
+
+// The relaxation is intentionally narrow: plain numbers, HTML-wrapped numbers,
+// a single optional leading '+', a single optional trailing '%', and negative
+// percentages all stay valid. Pin the decoded values so a future "fix" cannot
+// over-reject these real live-probe shapes.
+test('normalizeDesktopObservation: valid vector forms still decode to numbers', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const valid = [
+        ['24', 24],
+        ['<b>24</b>', 24],
+        ['+24%', 24],
+        ['-24%', -24],
+        ['0%', 0],
+        ['+24', 24]
+    ];
+    for (const [value, expected] of valid) {
+        const payload = validDesktopPayload({
+            t: {
+                '10': teamTable(2, { def_height: value }),
+                '20': teamTable(1, { pos: 45, shots: 5, ontarget: 2, xG: 0.4 })
+            }
+        });
+        const observation = parser.normalizeDesktopObservation(payload, '777');
+        assert.equal(observation.stats[0].stats.defVector, expected,
+            `def_height=${JSON.stringify(value)} must decode to ${expected}`);
+    }
+});
+
 test('normalizeDesktopObservation: selects the live entry by id and accepts halftime', () => {
     const { __MatchStatsParser: parser } = createParserRealm();
     const payload = validDesktopPayload({ halftime: true, minute: 45 });
@@ -1007,7 +1103,9 @@ test('UI preflight: foreign target changed across the checkpoint -> stale_tactic
 //
 // On the real game.php page the two match teams are exposed semantically, in
 // home/away order:
-//   * .g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]
+//   * .g3-scoreline .g3-team--home/--away a[href*="roster.php?id="]
+//     (the roster anchor ITSELF carries .g3-team__name — there is no nested
+//     .g3-team__name wrapper around it)
 //   * .gn1 / .gn2 positional goals nodes carrying stat-<id>-goals (fallback)
 // Generic stat-<id>-* counter nodes are NOT enough: their document order does
 // not identify which side is home. The desktop JSON sometimes answers with an
@@ -1045,8 +1143,13 @@ function installTeamIdDom(realm, {
     realm.document = {
         body: { innerText: '' },
         querySelector(sel) {
-            if (sel.includes('g3-team--home')) return g3Home;
-            if (sel.includes('g3-team--away')) return g3Away;
+            // Pin the EXACT real selector. On the real g3 DOM the roster anchor
+            // itself carries .g3-team__name, so the correct selector has no
+            // `.g3-team__name ` descendant segment. The old nested
+            // `.g3-team__name a[...]` selector must return null here — that is
+            // the live-probe defect this suite reproduces on current production.
+            if (sel === '.g3-scoreline .g3-team--home a[href*="roster.php?id="]') return g3Home;
+            if (sel === '.g3-scoreline .g3-team--away a[href*="roster.php?id="]') return g3Away;
             if (/\.gn1\b/.test(sel)) return gn1;
             if (/\.gn2\b/.test(sel)) return gn2;
             return null;

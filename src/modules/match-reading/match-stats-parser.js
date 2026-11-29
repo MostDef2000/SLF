@@ -90,10 +90,10 @@ const MatchStatsParser = {
 
     readMatchTeamIds() {
         const g3HomeId = this._positiveRosterLinkId(
-            document.querySelector('.g3-scoreline .g3-team--home .g3-team__name a[href*="roster.php?id="]')
+            document.querySelector('.g3-scoreline .g3-team--home a[href*="roster.php?id="]')
         );
         const g3AwayId = this._positiveRosterLinkId(
-            document.querySelector('.g3-scoreline .g3-team--away .g3-team__name a[href*="roster.php?id="]')
+            document.querySelector('.g3-scoreline .g3-team--away a[href*="roster.php?id="]')
         );
         if (g3HomeId != null && g3AwayId != null) {
             return [g3HomeId, g3AwayId];
@@ -197,8 +197,8 @@ const MatchStatsParser = {
     },
 
     // Strict numeric decoding: preserves 0, accepts numeric strings / numbers
-    // and HTML-wrapped values (def_height/press_height come as HTML), rejects
-    // blank, boolean, non-finite and non-numeric input.
+    // and HTML-wrapped numeric text, rejects blank, boolean, non-finite and
+    // non-numeric input. HTML percentage vectors use _decodeVector instead.
     _decodeStrict(value, label) {
         if (value === null || value === undefined) {
             throw slfMatchRefreshError('invalid_observation', `${label} is missing`);
@@ -227,6 +227,26 @@ const MatchStatsParser = {
             throw slfMatchRefreshError('invalid_observation', `${label} is not finite`);
         }
         return parsed;
+    },
+
+    // #488: real def_height/press_height values arrive as HTML percentages
+    // such as `<b class="green">+24%</b>`. Strip the markup, trim, and first
+    // validate the COMPLETE residual shape as one optional sign, digits and at
+    // most one optional trailing '%'. Only after that guard passes drop the
+    // suffix (and the single '+' the strict decoder does not accept) and
+    // delegate; this ordering is what stops mixed-sign input such as `+-24%`
+    // from normalising into `-24`. No other field uses this relaxation.
+    _decodeVector(value, label) {
+        if (typeof value === 'string') {
+            const text = this._stripTags(value).trim();
+            if (!/^[+-]?\d+(?:\.\d+)?%?$/.test(text)) {
+                throw slfMatchRefreshError('invalid_observation', `${label} is not a numeric vector`);
+            }
+            let raw = text.endsWith('%') ? text.slice(0, -1) : text;
+            if (raw.startsWith('+')) raw = raw.slice(1);
+            value = raw;
+        }
+        return this._decodeStrict(value, label);
     },
 
     _decodeOptional(value, label) {
@@ -290,8 +310,8 @@ const MatchStatsParser = {
             inaccuratePasses: req(team['-1'], '-1') + req(team['-2'], '-2'),
             actions: req(team.ttx, 'ttx'),
             badActionsPct: req(team.defective, 'defective'),
-            defVector: req(team.def_height, 'def_height'),
-            pressVector: req(team.press_height, 'press_height'),
+            defVector: this._decodeVector(team.def_height, `${label}.def_height`),
+            pressVector: this._decodeVector(team.press_height, `${label}.press_height`),
             fouls: req(team['-7'], '-7'),
             corners: this._decodeOptional(team['14'], `${label}.14`),
             offsides: this._decodeOptional(team['-10'], `${label}.-10`),
