@@ -230,16 +230,21 @@ const MatchStatsParser = {
     },
 
     // #488: real def_height/press_height values arrive as HTML percentages
-    // such as `<b class="green">+24%</b>`. Strip the markup, trim, drop one
-    // trailing '%' and one optional leading '+', then delegate to the strict
-    // numeric decoder. Every other malformed/non-numeric shape is still
-    // rejected by _decodeStrict; no other field uses this relaxation.
+    // such as `<b class="green">+24%</b>`. Strip the markup, trim, and first
+    // validate the COMPLETE residual shape as one optional sign, digits and at
+    // most one optional trailing '%'. Only after that guard passes drop the
+    // suffix (and the single '+' the strict decoder does not accept) and
+    // delegate; this ordering is what stops mixed-sign input such as `+-24%`
+    // from normalising into `-24`. No other field uses this relaxation.
     _decodeVector(value, label) {
         if (typeof value === 'string') {
-            let text = this._stripTags(value).trim();
-            if (text.endsWith('%')) text = text.slice(0, -1);
-            if (text.startsWith('+')) text = text.slice(1);
-            value = text;
+            const text = this._stripTags(value).trim();
+            if (!/^[+-]?\d+(?:\.\d+)?%?$/.test(text)) {
+                throw slfMatchRefreshError('invalid_observation', `${label} is not a numeric vector`);
+            }
+            let raw = text.endsWith('%') ? text.slice(0, -1) : text;
+            if (raw.startsWith('+')) raw = raw.slice(1);
+            value = raw;
         }
         return this._decodeStrict(value, label);
     },

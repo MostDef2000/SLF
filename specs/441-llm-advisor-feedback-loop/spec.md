@@ -251,8 +251,8 @@ Feature: Explicit empty live[] desktop observation
 The same desktop observation carries the tactical vectors `def_height` and `press_height` as HTML percentage markup, not bare numbers. The second #488 live-probe defect was that `_decodeStrict` strips tags but then rejects the remaining `+24%` as non-numeric, so a usable observation failed closed as `invalid_observation`.
 
 - **Real shape.** The #488 live probe (game 35185270, the same observation as the identity defect) returned values in this HTML percentage markup, such as `<b class="green">+24%</b>` for `def_height` and `<b class="smoke">+6%</b>` for `press_height`.
-- **Narrow decoder only.** `_decodeVector` strips tags, trims, removes one trailing `%` and one optional leading `+`, then delegates to `_decodeStrict`. It is applied only to `def_height` and `press_height` in `_normalizeTeamCounters`; every other counter keeps the unchanged strict decoder.
-- **Rejection preserved.** A plain numeric value, a tag-wrapped number, and an HTML percentage all decode; blank, boolean, non-finite, double-suffixed (`24%%`), double-signed (`++24`) or otherwise non-numeric values still fail closed with `invalid_observation`. `0` and negative plain numbers are preserved.
+- **Narrow decoder only.** `_decodeVector` strips tags, trims, validates the complete residual shape (`^[+-]?\d+(?:\.\d+)?%?$` — one optional sign, digits, at most one optional trailing `%`) and only then drops the suffix and delegates to `_decodeStrict`. It is applied only to `def_height` and `press_height` in `_normalizeTeamCounters`; every other counter keeps the unchanged strict decoder.
+- **Rejection preserved.** A plain numeric value, a tag-wrapped number, and an HTML percentage all decode; blank, boolean, non-finite, mixed-sign (`+-24%`, `-+24%`), double-suffixed (`24%%`), double-signed (`++24%`, `--24%`), trailing-junk (`+24%x`) or otherwise non-numeric values still fail closed with `invalid_observation`. `0` and negative plain numbers are preserved.
 - **Behavior-only change.** No new network call, DOM mutation, UI path or auto-apply path is added; the decoded numbers feed the existing rule inputs unchanged.
 
 ```gherkin
@@ -282,7 +282,9 @@ Feature: Live HTML percentage vector decoding
       | blank markup   |
       | +24%x          |
       | 24%%           |
-      | ++24           |
+      | ++24%          |
+      | +-24%          |
+      | -+24%          |
 
   Scenario: Only the two vector fields are relaxed
     Given a non-vector counter carries an HTML percentage string
