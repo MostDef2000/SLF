@@ -175,7 +175,7 @@ Feature: Pre-LLM forced match-data refresh
 
 The desktop endpoint sometimes answers with an explicit empty `live: []` for a match that is still live, while the per-team `t` tables are present. With no live entry there is no team-id source inside the JSON, so #488 narrows the identity contract instead of inventing one:
 
-- **Semantic DOM ids only.** The home/away pair comes from `.g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]` (home then away). Only when that pair is unavailable does the parser fall back to the positional `.g3-score .gn1/.gn2` goals nodes carrying `stat-<id>-goals` (gn1 = home, gn2 = away). Generic `stat-<id>-*` document order is never accepted as identity: it does not prove which side is home.
+- **Semantic DOM ids only.** The home/away pair comes from `.g3-scoreline .g3-team--home/--away a[href*="roster.php?id="]` (home then away). On the real g3 DOM the roster anchor ITSELF carries `.g3-team__name`; there is no nested `.g3-team__name` wrapper, so the selector must not insert a `.g3-team__name ` descendant segment. Live probe on game 35185270: home roster id 11431, away roster id 12614, `live: []`, and the `t` keys 11431/12614 match the roster anchors — the nested selector returned no link and the refresh failed closed. Only when that pair is unavailable does the parser fall back to the positional `.g3-score .gn1/.gn2` goals nodes carrying `stat-<id>-goals` (gn1 = home, gn2 = away). Generic `stat-<id>-*` document order is never accepted as identity: it does not prove which side is home.
 - **Pre-fetch immutable capture.** `fetchDesktopObservation` reads the semantic pair synchronously before the request and passes an immutable copy to normalization, so a DOM mutation while the request is in flight cannot change the identity used for it.
 - **Classified capture failure.** An unexpected error while reading the semantic pair is classified as `invalid_observation` before any network request, never leaking as a raw unclassified error. The captured pair is validated unconditionally, so malformed captured identity rejects the observation even when a valid exact-live entry exists — a deliberate strict fail-closed tradeoff: a broken identity capture is never silently ignored.
 - **Strict `live` handling.** `live` must be an array. Missing/non-array `live`, duplicate entries for the expected game id, a malformed exact entry, or a non-empty `live` list without the expected game id all fail closed. The DOM fallback is permitted only for an explicitly empty `live` list.
@@ -244,4 +244,48 @@ Feature: Explicit empty live[] desktop observation
     And the captured DOM pair is not two distinct positive integer ids
     When the refresh normalizes the observation
     Then it fails closed with invalid_observation
+```
+
+## Live HTML percentage vectors (#488) — acceptance examples
+
+The same desktop observation carries the tactical vectors `def_height` and `press_height` as HTML percentage markup, not bare numbers. The second #488 live-probe defect was that `_decodeStrict` strips tags but then rejects the remaining `+24%` as non-numeric, so a usable observation failed closed as `invalid_observation`.
+
+- **Real shape.** The #488 live probe (game 35185270, the same observation as the identity defect) returned values in this HTML percentage markup, such as `<b class="green">+24%</b>` for `def_height` and `<b class="smoke">+6%</b>` for `press_height`.
+- **Narrow decoder only.** `_decodeVector` strips tags, trims, removes one trailing `%` and one optional leading `+`, then delegates to `_decodeStrict`. It is applied only to `def_height` and `press_height` in `_normalizeTeamCounters`; every other counter keeps the unchanged strict decoder.
+- **Rejection preserved.** A plain numeric value, a tag-wrapped number, and an HTML percentage all decode; blank, boolean, non-finite, double-suffixed (`24%%`), double-signed (`++24`) or otherwise non-numeric values still fail closed with `invalid_observation`. `0` and negative plain numbers are preserved.
+- **Behavior-only change.** No new network call, DOM mutation, UI path or auto-apply path is added; the decoded numbers feed the existing rule inputs unchanged.
+
+```gherkin
+Feature: Live HTML percentage vector decoding
+  Rule: def_height and press_height accept the live HTML percentage shape and nothing looser.
+
+  Scenario Outline: HTML percentage vector decodes to its number
+    Given a team table carries <field> as <raw>
+    When the refresh normalizes the observation
+    Then the vector value is <number>
+
+    Examples:
+      | field        | raw                              | number |
+      | def_height   | <b class="green">+24%</b>        | 24     |
+      | press_height | <b class="smoke">+6%</b>         | 6      |
+      | def_height   | <div class="v">2</div>           | 2      |
+      | press_height | 3                                | 3      |
+
+  Scenario Outline: Malformed vector values still fail closed
+    Given a team table carries def_height as <raw>
+    When the refresh normalizes the observation
+    Then it fails closed with a classified error
+    And no snapshot is built from it
+
+    Examples:
+      | raw            |
+      | blank markup   |
+      | +24%x          |
+      | 24%%           |
+      | ++24           |
+
+  Scenario: Only the two vector fields are relaxed
+    Given a non-vector counter carries an HTML percentage string
+    When the refresh normalizes the observation
+    Then that counter still fails closed with invalid_observation
 ```
