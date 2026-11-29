@@ -119,8 +119,19 @@ def empty_live_desktop_payload():
     # semantically (roster links in home/away order + stat-<id>-* nodes).
     # The refresh must capture those ids from the DOM before the fetch and
     # build the observation from t[] — never from the stale top-level score.
+    #
+    # Second live-probe shape defect (#488): real def_height/press_height values
+    # arrive as HTML percentages (`<b class="green">+24%</b>` /
+    # `<b class="smoke">+9%</b>`), not plain HTML-wrapped integers. The strict
+    # decoder must strip tags, the leading '+' and the trailing '%' so the
+    # numeric vectors reach the rule inputs. Mirror that shape here so the
+    # empty-live success case exercises it end-to-end.
     payload = fresh_desktop_payload()
     payload["live"] = []
+    payload["t"][str(HOME_TEAM_ID)]["def_height"] = '<b class="green">+24%</b>'
+    payload["t"][str(HOME_TEAM_ID)]["press_height"] = '<b class="smoke">+9%</b>'
+    payload["t"][str(AWAY_TEAM_ID)]["def_height"] = '<b class="green">+38%</b>'
+    payload["t"][str(AWAY_TEAM_ID)]["press_height"] = '<b class="smoke">+6%</b>'
     return payload
 
 

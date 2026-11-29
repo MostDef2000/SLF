@@ -206,6 +206,36 @@ test('normalizeDesktopObservation: maps fresh live JSON and ignores stale top-le
     assert.equal(away.stats.possession, 45);
 });
 
+// SLF #488, second live-probe shape defect: real def_height/press_height values
+// arrive as HTML percentages such as `<b class="green">+24%</b>` and
+// `<b class="smoke">+6%</b>`. The strict decoder must strip the tags AND the
+// leading '+' / trailing '%' so the numeric vector reaches the rule inputs.
+// On current production `_decodeStrict` strips tags but then rejects '+24%'
+// with invalid_observation — exactly the regression this case reproduces.
+test('normalizeDesktopObservation: decodes live HTML percentage vectors (+N%) into numbers', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const payload = validDesktopPayload({
+        t: {
+            '10': teamTable(2, {
+                def_height: '<b class="green">+24%</b>',
+                press_height: '<b class="smoke">+9%</b>'
+            }),
+            '20': teamTable(1, {
+                pos: 45, shots: 5, ontarget: 2, xG: 0.4,
+                def_height: '<b class="green">+38%</b>',
+                press_height: '<b class="smoke">+6%</b>'
+            })
+        }
+    });
+    const observation = parser.normalizeDesktopObservation(payload, '777');
+
+    const [home, away] = observation.stats;
+    assert.equal(home.stats.defVector, 24, 'home def_height "+24%" decodes to 24');
+    assert.equal(home.stats.pressVector, 9, 'home press_height "+9%" decodes to 9');
+    assert.equal(away.stats.defVector, 38, 'away def_height "+38%" decodes to 38');
+    assert.equal(away.stats.pressVector, 6, 'away press_height "+6%" decodes to 6');
+});
+
 test('normalizeDesktopObservation: selects the live entry by id and accepts halftime', () => {
     const { __MatchStatsParser: parser } = createParserRealm();
     const payload = validDesktopPayload({ halftime: true, minute: 45 });
