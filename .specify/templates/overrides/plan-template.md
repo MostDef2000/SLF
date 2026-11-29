@@ -22,10 +22,10 @@
 
 ## Test Design
 
-- Focused tests:
-- Integration tests:
-- Regression tests:
-- Manual or runtime evidence:
+- unit (P0-P3):
+- integration (P0-P3):
+- end-to-end (P0-P3):
+- runtime-manual (P0-P3):
 
 ## Correct-Course Check
 
