@@ -170,3 +170,78 @@ Feature: Pre-LLM forced match-data refresh
     Then the page is not reloaded and the match DOM is not replaced
     And no tactic is applied without an explicit apply click
 ```
+
+## Explicit empty live[] desktop observations (#488) — acceptance examples
+
+The desktop endpoint sometimes answers with an explicit empty `live: []` for a match that is still live, while the per-team `t` tables are present. With no live entry there is no team-id source inside the JSON, so #488 narrows the identity contract instead of inventing one:
+
+- **Semantic DOM ids only.** The home/away pair comes from `.g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]` (home then away). Only when that pair is unavailable does the parser fall back to the positional `.g3-score .gn1/.gn2` goals nodes carrying `stat-<id>-goals` (gn1 = home, gn2 = away). Generic `stat-<id>-*` document order is never accepted as identity: it does not prove which side is home.
+- **Pre-fetch immutable capture.** `fetchDesktopObservation` reads the semantic pair synchronously before the request and passes an immutable copy to normalization, so a DOM mutation while the request is in flight cannot change the identity used for it.
+- **Classified capture failure.** An unexpected error while reading the semantic pair is classified as `invalid_observation` before any network request, never leaking as a raw unclassified error. The captured pair is validated unconditionally, so malformed captured identity rejects the observation even when a valid exact-live entry exists — a deliberate strict fail-closed tradeoff: a broken identity capture is never silently ignored.
+- **Strict `live` handling.** `live` must be an array. Missing/non-array `live`, duplicate entries for the expected game id, a malformed exact entry, or a non-empty `live` list without the expected game id all fail closed. The DOM fallback is permitted only for an explicitly empty `live` list.
+- **Exact-live precedence and conflict rejection.** When exactly one exact live entry exists it is used. If a DOM pair was captured, it must match that entry exactly in home/away order; otherwise the observation is rejected as an identity conflict (`identity_mismatch`).
+- **Validated fallback pair.** A fallback pair must be exactly two distinct positive integer ids, and both `t[homeId]` and `t[awayId]` tables must exist. Single-sided, extra, non-distinct, zero or non-numeric ids are refused (`invalid_observation`).
+
+```gherkin
+Feature: Explicit empty live[] desktop observation
+  Rule: With no live entry the match identity comes only from semantic home/away DOM nodes.
+
+  Scenario: Empty live list with scoreline roster links
+    Given the desktop observation has live [] for the expected game id
+    And the scoreline exposes home and away roster links with distinct positive ids
+    And t has a table for both ids
+    When the refresh normalizes the observation
+    Then the observation teams are [homeId, awayId] in scoreline order
+    And goals come from t[homeId].goals and t[awayId].goals
+    And the per-team stats carry those ids
+
+  Scenario: Empty live list with only the positional goals fallback
+    Given the desktop observation has live [] for the expected game id
+    And the scoreline roster links are absent
+    And .gn1 and .gn2 expose stat-<id>-goals with distinct positive ids
+    Then gn1 is home and gn2 is away
+
+  Scenario: Generic stat nodes are not an identity source
+    Given the desktop observation has live [] for the expected game id
+    And only generic stat-<id>-* nodes exist in document order
+    When the refresh normalizes the observation
+    Then it fails closed with identity_mismatch or invalid_observation
+
+  Scenario Outline: Malformed live or identity input fails closed
+    Given the observation has <condition>
+    When the refresh normalizes it with any captured DOM pair
+    Then it fails closed with a classified error
+    And no snapshot is built from it
+
+    Examples:
+      | condition                                              |
+      | a missing live field                                   |
+      | a non-array live value                                 |
+      | two entries for the expected game id                   |
+      | a non-empty live list without the expected game id     |
+      | an exact entry without two distinct positive team ids  |
+
+  Scenario: Exact live entry and DOM pair must agree
+    Given exactly one live entry matches the expected game id
+    And a semantic DOM pair was captured before the fetch
+    When the entry pair differs from the DOM pair in either slot
+    Then the refresh fails closed with identity_mismatch
+    And when the pairs match the exact live entry is used
+
+  Scenario: Captured ids survive an in-flight DOM mutation
+    Given the semantic pair is captured before the desktop request
+    When the page DOM changes team ids while the request is in flight
+    Then normalization still uses the captured pair
+
+  Scenario: Unexpected DOM capture failure aborts before the request
+    Given reading the semantic DOM team ids throws unexpectedly
+    When the refresh starts for the expected game id
+    Then it fails closed with a classified invalid_observation
+    And no desktop request is made
+
+  Scenario: Malformed captured ids fail closed even with a valid exact-live entry
+    Given exactly one valid exact live entry matches the expected game id
+    And the captured DOM pair is not two distinct positive integer ids
+    When the refresh normalizes the observation
+    Then it fails closed with invalid_observation
+```
