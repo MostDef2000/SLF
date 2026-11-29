@@ -1000,3 +1000,373 @@ test('UI preflight: foreign target changed across the checkpoint -> stale_tactic
     assert.equal(run.foreignTarget.value, 'away');
     assert.match(lastAnswerHtml(run), /Тактика изменилась во время обновления данных/);
 });
+
+// ---------------------------------------------------------------------------
+// Realm 7: explicit live=[] desktop observations (#488)
+// ---------------------------------------------------------------------------
+//
+// On the real game.php page the two match teams are exposed semantically, in
+// home/away order:
+//   * .g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]
+//   * .gn1 / .gn2 positional goals nodes carrying stat-<id>-goals (fallback)
+// Generic stat-<id>-* counter nodes are NOT enough: their document order does
+// not identify which side is home. The desktop JSON sometimes answers with an
+// explicit empty `live: []` even though the match is live — the per-team
+// counters are still present under `t`. There is then no live entry to read
+// team ids from, so the refresh must capture them from the DOM BEFORE the
+// fetch and pass them to normalizeDesktopObservation as its third argument,
+// keeping that snapshot immutable for the rest of the transaction.
+//
+// These cases pin that contract against the real module source. On the
+// unmodified source every "success" case below fails with `identity_mismatch`
+// ("game id not found in live list") — exactly the regression they reproduce.
+
+// Install a semantic DOM stub on a parser realm. Sources, in priority order:
+//   g3HomeId/g3AwayId -> g3-scoreline roster links (home/away)
+//   gn1Id/gn2Id       -> positional fallback (gn1 = home, gn2 = away)
+//   statIds           -> generic stat nodes (insufficient on their own)
+function installTeamIdDom(realm, {
+    g3HomeId = null,
+    g3AwayId = null,
+    gn1Id = null,
+    gn2Id = null,
+    statIds = []
+} = {}) {
+    const link = id => id == null ? null : { href: `roster.php?id=${id}`, textContent: `team-${id}` };
+    const g3Home = link(g3HomeId);
+    const g3Away = link(g3AwayId);
+    const gn1 = gn1Id == null ? null : { classList: ['indarkbig', 'gn1', `stat-${gn1Id}-goals`], textContent: '3' };
+    const gn2 = gn2Id == null ? null : { classList: ['indarkbig', 'gn2', `stat-${gn2Id}-goals`], textContent: '0' };
+    const genericStatNodes = statIds.flatMap(id =>
+        ['power2', 'pos', 'shots'].map(key => ({ classList: [`stat-${id}-${key}`] }))
+    );
+    const allStatNodes = [gn1, gn2, ...genericStatNodes].filter(Boolean);
+
+    realm.document = {
+        body: { innerText: '' },
+        querySelector(sel) {
+            if (sel.includes('g3-team--home')) return g3Home;
+            if (sel.includes('g3-team--away')) return g3Away;
+            if (/\.gn1\b/.test(sel)) return gn1;
+            if (/\.gn2\b/.test(sel)) return gn2;
+            return null;
+        },
+        querySelectorAll(sel) {
+            if (/\.gn1\b/.test(sel)) return gn1 ? [gn1] : [];
+            if (/\.gn2\b/.test(sel)) return gn2 ? [gn2] : [];
+            if (sel.includes('roster.php?id=')) return [g3Home, g3Away].filter(Boolean);
+            if (sel.includes('stat-')) return allStatNodes;
+            return [];
+        }
+    };
+    return { g3HomeId, g3AwayId, gn1Id, gn2Id, statIds };
+}
+
+// Back-compat helper used by the original #488 cases: g3 roster links in
+// home/away order plus generic stat nodes, mirroring the browser fixture.
+function withSemanticTeamIds(realm, { homeId = 23698, awayId = 99999 } = {}) {
+    return installTeamIdDom(realm, { g3HomeId: homeId, g3AwayId: awayId, statIds: [homeId, awayId] });
+}
+
+// A valid observation payload whose live[] is explicitly empty and whose t
+// table is keyed by the DOM team ids (goals 1:3 -> scoreState 'losing').
+function emptyLivePayload(homeId, awayId, overrides = {}) {
+    const payload = validDesktopPayload({ live: [] });
+    payload.t = {
+        [String(homeId)]: teamTable(1, { pos: 48, shots: 6, ontarget: 2, xG: 0.7 }),
+        [String(awayId)]: teamTable(3, { pos: 52, shots: 11, ontarget: 6, xG: 1.9 })
+    };
+    return Object.assign(payload, overrides);
+}
+
+function fetchWithPayload(parser, payload) {
+    return parser.fetchDesktopObservation({
+        gameId: '777',
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(payload) })
+    });
+}
+
+// Fail-closed assertions: the exact `kind` is part of the classified-error
+// contract, but several guards legitimately map to either identity_mismatch
+// (no usable identity) or invalid_observation (malformed data).
+function throwsWithKind(fn, kinds, message) {
+    assert.throws(fn, error => {
+        assert.ok(kinds.includes(error && error.kind),
+            `expected kind in [${kinds}], got ${error && error.kind}: ${error && error.message}`);
+        return true;
+    }, message);
+}
+
+function rejectsWithKind(promise, kinds, message) {
+    return assert.rejects(promise, error => {
+        assert.ok(kinds.includes(error && error.kind),
+            `expected kind in [${kinds}], got ${error && error.kind}: ${error && error.message}`);
+        return true;
+    }, message);
+}
+
+test('empty live[]: fetchDesktopObservation captures semantic DOM team ids in home/away order', async () => {
+    const realm = createParserRealm();
+    const { homeId, awayId } = withSemanticTeamIds(realm);
+    const parser = realm.__MatchStatsParser;
+
+    const observation = await fetchWithPayload(parser, emptyLivePayload(homeId, awayId));
+
+    assert.equal(observation.gameId, '777');
+    assert.deepEqual(plain(observation.teams), [homeId, awayId], 'home/away order comes from the DOM');
+    assert.deepEqual(plain(observation.score), { home: 1, away: 3 }, 'goals come from t[teamId], not raw.score');
+    assert.equal(observation.status, 'live');
+    assert.equal(observation.minuteInfo.effectiveMinute, 55);
+    assert.equal(observation.stats[0].teamId, homeId);
+    assert.equal(observation.stats[1].teamId, awayId);
+});
+
+test('empty live[]: normalizeDesktopObservation uses semantic DOM team ids directly', () => {
+    const realm = createParserRealm();
+    const { homeId, awayId } = withSemanticTeamIds(realm);
+    const parser = realm.__MatchStatsParser;
+
+    // The ids captured from the DOM are handed to normalize as its THIRD
+    // argument: normalizeDesktopObservation(payload, gameId, [homeId, awayId]).
+    const observation = parser.normalizeDesktopObservation(
+        emptyLivePayload(homeId, awayId), '777', [homeId, awayId]
+    );
+
+    assert.deepEqual(plain(observation.teams), [homeId, awayId]);
+    assert.deepEqual(plain(observation.score), { home: 1, away: 3 });
+    assert.equal(observation.stats[0].teamId, homeId);
+    assert.equal(observation.stats[1].teamId, awayId);
+});
+
+test('empty live[]: semantic team ids are captured before the fetch and stay immutable', async () => {
+    const realm = createParserRealm();
+    const { homeId, awayId } = withSemanticTeamIds(realm);
+    const parser = realm.__MatchStatsParser;
+    const payload = emptyLivePayload(homeId, awayId);
+
+    const observation = await parser.fetchDesktopObservation({
+        gameId: '777',
+        fetchImpl: async () => {
+            // The DOM changes while the request is in flight. The ids captured
+            // before the fetch must still be the ones used for normalization.
+            withSemanticTeamIds(realm, { homeId: 11111, awayId: 22222 });
+            return { ok: true, status: 200, text: async () => JSON.stringify(payload) };
+        }
+    });
+
+    assert.deepEqual(plain(observation.teams), [homeId, awayId], 'pre-fetch ids survive a DOM mutation');
+});
+
+test('empty live[]: captured home/away order survives non-sorted ids and reversed t-key insertion', async () => {
+    const realm = createParserRealm();
+    const homeId = 99999; // home id > away id: not sorted ascending
+    const awayId = 23698;
+    installTeamIdDom(realm, { g3HomeId: homeId, g3AwayId: awayId });
+    const parser = realm.__MatchStatsParser;
+
+    const payload = emptyLivePayload(homeId, awayId);
+    // Insert the away table first and the home table second: t-key insertion
+    // order must not decide which side is home.
+    const homeTable = payload.t[String(homeId)];
+    const awayTable = payload.t[String(awayId)];
+    payload.t = { [String(awayId)]: awayTable, [String(homeId)]: homeTable };
+
+    const observation = await fetchWithPayload(parser, payload);
+
+    assert.deepEqual(plain(observation.teams), [homeId, awayId],
+        'home/away order comes from captured ids, not sorted ids or t-key order');
+    assert.deepEqual(plain(observation.score), { home: 1, away: 3 },
+        'home goals from t[homeId], away goals from t[awayId]');
+    assert.equal(observation.stats[0].teamId, homeId);
+    assert.equal(observation.stats[1].teamId, awayId);
+});
+
+test('empty live[]: gn1/gn2 positional ids are used when g3 home/away roster links are absent', async () => {
+    const realm = createParserRealm();
+    const homeId = 23698;
+    const awayId = 99999;
+    installTeamIdDom(realm, { gn1Id: homeId, gn2Id: awayId }); // no g3 links
+    const parser = realm.__MatchStatsParser;
+
+    const observation = await fetchWithPayload(parser, emptyLivePayload(homeId, awayId));
+
+    assert.deepEqual(plain(observation.teams), [homeId, awayId], 'gn1 = home, gn2 = away');
+    assert.deepEqual(plain(observation.score), { home: 1, away: 3 });
+});
+
+test('empty live[]: generic stat-node document order alone is not accepted as team ids', async () => {
+    const realm = createParserRealm();
+    installTeamIdDom(realm, { statIds: [23698, 99999] }); // generic stat nodes only
+    const parser = realm.__MatchStatsParser;
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, emptyLivePayload(23698, 99999)),
+        ['identity_mismatch', 'invalid_observation'],
+        'generic stat nodes do not identify home/away'
+    );
+});
+
+test('empty live[]: an exact live entry matching the captured DOM ids is used', async () => {
+    const realm = createParserRealm();
+    withSemanticTeamIds(realm); // DOM ids 23698/99999
+    const parser = realm.__MatchStatsParser;
+    // live[] carries this game with the SAME pair as the DOM.
+    const payload = validDesktopPayload({ live: [{ id: '777', team_1: 23698, team_2: 99999 }] });
+    payload.t = {
+        '23698': teamTable(2),
+        '99999': teamTable(1, { pos: 45, shots: 5, ontarget: 2, xG: 0.4 })
+    };
+
+    const observation = await fetchWithPayload(parser, payload);
+
+    assert.deepEqual(plain(observation.teams), [23698, 99999], 'exact live entry is preferred');
+    assert.deepEqual(plain(observation.score), { home: 2, away: 1 });
+});
+
+test('empty live[]: an exact live pair conflicting with captured DOM ids rejects', async () => {
+    const realm = createParserRealm();
+    withSemanticTeamIds(realm); // DOM ids 23698/99999
+    const parser = realm.__MatchStatsParser;
+    // live[] carries this game with a DIFFERENT pair (10/20) than the DOM.
+    const payload = validDesktopPayload();
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, payload),
+        ['identity_mismatch'],
+        'a live pair that conflicts with the captured DOM pair must not be accepted'
+    );
+});
+
+test('duplicate exact live entries reject instead of picking the first', async () => {
+    const realm = createParserRealm();
+    withSemanticTeamIds(realm);
+    const parser = realm.__MatchStatsParser;
+    const payload = validDesktopPayload();
+    payload.live.push({ id: '777', team_1: 30, team_2: 40 }); // second entry for the same game
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, payload),
+        ['invalid_observation', 'identity_mismatch'],
+        'two live entries for the same game id are ambiguous'
+    );
+});
+
+test('missing or non-array live[] rejects instead of being treated as empty', () => {
+    const realm = createParserRealm();
+    const parser = realm.__MatchStatsParser;
+    const captured = [23698, 99999];
+    for (const live of [undefined, null, '[]', { 0: { id: '777' } }]) {
+        const payload = validDesktopPayload();
+        if (live === undefined) delete payload.live; else payload.live = live;
+        throwsWithKind(
+            () => parser.normalizeDesktopObservation(payload, '777', captured),
+            ['invalid_observation', 'identity_mismatch', 'non_json'],
+            `live=${JSON.stringify(live)} must not be treated as an empty live list`
+        );
+    }
+});
+
+test('malformed exact live entry rejects', () => {
+    const realm = createParserRealm();
+    const parser = realm.__MatchStatsParser;
+    const captured = [23698, 99999];
+    const malformed = [
+        { id: '777' },                                  // no team ids
+        { id: '777', team_1: 23698 },                   // only one side
+        { id: '777', team_1: 23698, team_2: 23698 },    // non-distinct
+        { id: '777', team_1: 'abc', team_2: 99999 },    // non-numeric
+        { id: '777', team_1: 0, team_2: 99999 }         // invalid id
+    ];
+    for (const entry of malformed) {
+        const payload = validDesktopPayload({ live: [entry] });
+        throwsWithKind(
+            () => parser.normalizeDesktopObservation(payload, '777', captured),
+            ['invalid_observation'],
+            `malformed live entry ${JSON.stringify(entry)} must reject`
+        );
+    }
+});
+
+test('empty live[]: invalid, extra or non-distinct captured ids reject', () => {
+    const realm = createParserRealm();
+    const parser = realm.__MatchStatsParser;
+    const badCaptured = [
+        [23698],                       // missing away id
+        [23698, 23698],                // non-distinct
+        [23698, 99999, 11111],         // extra id
+        ['abc', 99999],                // non-numeric
+        [0, 99999]                     // invalid id
+    ];
+    for (const captured of badCaptured) {
+        throwsWithKind(
+            () => parser.normalizeDesktopObservation(emptyLivePayload(23698, 99999), '777', captured),
+            ['invalid_observation', 'identity_mismatch'],
+            `captured ids ${JSON.stringify(captured)} must reject`
+        );
+    }
+});
+
+test('exact-live path still works when DOM ids are unavailable', async () => {
+    const realm = createParserRealm(); // default document: no roster links / stat nodes
+    const parser = realm.__MatchStatsParser;
+
+    const observation = await fetchWithPayload(parser, validDesktopPayload());
+
+    assert.deepEqual(plain(observation.teams), [10, 20], 'exact live entry is used without DOM ids');
+    assert.deepEqual(plain(observation.score), { home: 2, away: 1 });
+});
+
+test('empty live[]: a non-empty live list without the expected id fails closed (no DOM fallback)', async () => {
+    const realm = createParserRealm();
+    withSemanticTeamIds(realm);
+    const parser = realm.__MatchStatsParser;
+    const payload = validDesktopPayload({ live: [{ id: 'another-game', team_1: 10, team_2: 20 }] });
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, payload),
+        ['identity_mismatch'],
+        'a conflicting live list must not silently fall back to DOM ids'
+    );
+});
+
+test('empty live[]: no semantic DOM team ids fails closed', async () => {
+    const realm = createParserRealm(); // default document: no roster links / stat nodes
+    const parser = realm.__MatchStatsParser;
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, validDesktopPayload({ live: [] })),
+        ['identity_mismatch', 'invalid_observation'],
+        'no team ids -> no observation'
+    );
+});
+
+test('empty live[]: ambiguous DOM team ids (single side) fail closed', async () => {
+    const realm = createParserRealm();
+    installTeamIdDom(realm, { g3HomeId: 23698 }); // only one side
+    const parser = realm.__MatchStatsParser;
+    const payload = validDesktopPayload({ live: [] });
+    payload.t = { '23698': teamTable(1) };
+
+    await rejectsWithKind(
+        fetchWithPayload(parser, payload),
+        ['identity_mismatch', 'invalid_observation'],
+        'one team id cannot identify both sides'
+    );
+});
+
+test('UI preflight: empty-live validation failure -> zero advisor POSTs, retryable message', async () => {
+    const run = createUiRealm();
+    run.internals.rememberLlmDialogTurn('g-1', 'user', 'что менять?', 1000);
+    const dialog = run.internals.llmDialogForGame('g-1').slice();
+    // Simulate the empty-live observation failing validation (no team ids).
+    run.fetchError = Object.assign(new Error('game id not found in live list'), { kind: 'identity_mismatch' });
+
+    const answer = await run.internals.requestLlmSecondOpinionFresh({ mode: 'send', gameId: 'g-1', dialog });
+
+    assert.equal(answer, null);
+    assert.equal(run.advisorCalls.length, 0, 'a failed empty-live refresh never reaches the advisor');
+    assert.match(lastAnswerHtml(run), /Не удалось обновить данные матча/);
+    assert.match(lastAnswerHtml(run), /Повторите попытку/);
+    const turns = run.internals.llmDialogForGame('g-1');
+    assert.equal(turns.length, 1, 'no assistant turn invented on validation failure');
+});

@@ -112,6 +112,27 @@ def fresh_desktop_payload():
     }
 
 
+def empty_live_desktop_payload():
+    # #488: the desktop endpoint sometimes answers with an explicit empty
+    # live[] even though the match is live. The per-team counters are still
+    # present under t[], keyed by the two team ids the fixture DOM exposes
+    # semantically (roster links in home/away order + stat-<id>-* nodes).
+    # The refresh must capture those ids from the DOM before the fetch and
+    # build the observation from t[] — never from the stale top-level score.
+    payload = fresh_desktop_payload()
+    payload["live"] = []
+    return payload
+
+
+def empty_live_invalid_desktop_payload():
+    # Same explicit empty live[], but the away team's stats table is missing.
+    # With no live entry to supply team ids, the DOM fallback cannot build a
+    # complete observation -> validation must fail closed (zero advisor POSTs).
+    payload = empty_live_desktop_payload()
+    del payload["t"][str(AWAY_TEAM_ID)]
+    return payload
+
+
 # ---------------------------------------------------------------------------
 # Local HTTP server: fixture page + desktop endpoint with selectable failure
 # ---------------------------------------------------------------------------
@@ -133,6 +154,14 @@ def _make_handler(mode: str):
             if path == "/ajax/game4.php":
                 if mode == "fresh":
                     body = json.dumps(fresh_desktop_payload(), ensure_ascii=False).encode("utf-8")
+                    self._send(200, "application/json; charset=utf-8", body)
+                    return
+                if mode == "empty_live":
+                    body = json.dumps(empty_live_desktop_payload(), ensure_ascii=False).encode("utf-8")
+                    self._send(200, "application/json; charset=utf-8", body)
+                    return
+                if mode == "empty_live_invalid":
+                    body = json.dumps(empty_live_invalid_desktop_payload(), ensure_ascii=False).encode("utf-8")
                     self._send(200, "application/json; charset=utf-8", body)
                     return
                 if mode == "http_status":
@@ -293,6 +322,46 @@ def wait_llm_button(page):
     page.wait_for_selector("#slf-llm-second-opinion-btn", timeout=15000)
 
 
+def inject_g3_team_id_dom(page):
+    """#488: give the empty-live cases the production g3 team-id DOM.
+
+    With live: [] the refresh has no live entry to read team ids from, so it
+    must capture them from the page BEFORE the fetch. Mirror the real game.php
+    selectors the production fix reads, in home/away order:
+
+      .g3-scoreline .g3-team--home .g3-team__name a[href*="roster.php?id="]
+      .g3-scoreline .g3-team--away .g3-team__name a[href*="roster.php?id="]
+      .gn1.stat-<home>-goals / .gn2.stat-<away>-goals (positional fallback)
+
+    The block is appended at body level so the stale-DOM assertions
+    (`.match_content > p`, `.score_board .indarkbig div`) keep pointing at the
+    original fixture nodes and stay valid.
+    """
+    page.evaluate(
+        """(ids) => {
+            const [homeId, awayId] = ids;
+            const host = document.createElement('div');
+            host.id = 'slf-g3-team-id-dom';
+            host.innerHTML = `
+              <div class="g3-scoreline">
+                <div class="g3-team g3-team--home">
+                  <div class="g3-team__name"><a class="g3-team__name" href="roster.php?id=${homeId}">Луч</a></div>
+                </div>
+                <div class="g3-score">
+                  <div class="indarkbig gn1 stat-${homeId}-goals">1</div>
+                  <div class="indarkbig">:</div>
+                  <div class="indarkbig gn2 stat-${awayId}-goals">3</div>
+                </div>
+                <div class="g3-team g3-team--away">
+                  <div class="g3-team__name"><a class="g3-team__name" href="roster.php?id=${awayId}">Соперник</a></div>
+                </div>
+              </div>`;
+            document.body.appendChild(host);
+        }""",
+        [HOME_TEAM_ID, AWAY_TEAM_ID],
+    )
+
+
 @contextmanager
 def case(name: str, mode: str):
     assert ARTIFACT.is_file(), f"missing artifact {ARTIFACT} — run from repo root"
@@ -443,12 +512,133 @@ def test_llm_preflight_failure_blocks_advisor():
             assert not unhandled, f"unhandled browser events: {unhandled}"
 
 
+def test_llm_preflight_empty_live_success():
+    """Case C (#488): explicit live=[] still reaches the advisor with fresh data.
+
+    The desktop JSON has no live entry for this game; the two team ids are
+    captured semantically from the fixture DOM (roster links in home/away order
+    + stat-<id>-* nodes) before the fetch, and the observation is built from
+    t[teamId]. The advisor payload must carry minute 55, score 1:3 and the
+    'losing' signal — never the stale DOM (20' / 1-0) or the stale raw.score.
+    """
+    with case("c-empty-live-success", mode="empty_live") as (page, page_errors, _logs, desktop_requests):
+        wait_llm_button(page)
+
+        stale_minute = page.locator(".match_content > p").first.text_content().strip()
+        stale_score = page.eval_on_selector_all(
+            ".score_board .indarkbig div",
+            "els => els.map(el => el.textContent.trim())",
+        )
+        assert stale_minute == STALE_MINUTE_TEXT, stale_minute
+        assert stale_score == STALE_SCORE, stale_score
+
+        marker = "slf-pre-click-marker-488"
+        page.evaluate("value => { window.__slfPreClickMarker = value; }", marker)
+
+        # The desktop JSON answers with live: []; seed the production g3 DOM so
+        # the refresh can capture the two team ids in home/away order pre-fetch.
+        inject_g3_team_id_dom(page)
+
+        page.locator("#slf-llm-second-opinion-btn").click()
+        page.wait_for_function(
+            "() => window.__slfRequests.some(item => "
+            "item.url.includes('/api/advisor') && !item.url.includes('/api/advisor_apply'))",
+            timeout=15000,
+        )
+        page.wait_for_selector("#slf-llm-second-opinion-answer", timeout=15000)
+        page.wait_for_timeout(150)
+
+        rows = request_rows(page)
+        advisor = advisor_requests(rows)
+        assert len(advisor) == 1, f"expected exactly 1 advisor POST, got {advisor}"
+        payload = json.loads(advisor[0]["data"])
+
+        assert payload.get("gameId") == GAME_ID, payload.get("gameId")
+        assert payload.get("minute") == FRESH_MINUTE, payload.get("minute")
+        score = payload.get("score") or {}
+        assert score.get("home") == FRESH_HOME_GOALS, score
+        assert score.get("away") == FRESH_AWAY_GOALS, score
+
+        signals = payload.get("signals") or {}
+        assert signals.get("minute") == FRESH_MINUTE, signals
+        assert signals.get("scoreState") == "losing", signals
+
+        # Exactly one same-origin desktop GET, addressed to this game.
+        assert len(desktop_requests) == 1, desktop_requests
+        assert "game_id=e2e-owned" in desktop_requests[0], desktop_requests[0]
+
+        # No reload (sentinel survives) and the stale DOM was not replaced.
+        assert page.evaluate("window.__slfPreClickMarker") == marker, "page reloaded during refresh"
+        assert page.locator(".match_content > p").first.text_content().strip() == STALE_MINUTE_TEXT
+        assert page.eval_on_selector_all(
+            ".score_board .indarkbig div",
+            "els => els.map(el => el.textContent.trim())",
+        ) == STALE_SCORE
+
+        unhandled = page.evaluate("window.__slfUnhandled.slice()")
+        assert not page_errors, f"uncaught page errors: {page_errors}"
+        assert not unhandled, f"unhandled browser events: {unhandled}"
+
+
+def test_llm_preflight_empty_live_validation_failure():
+    """Case D (#488): explicit live=[] that fails validation -> zero advisor POSTs.
+
+    The away team's t[] table is missing, so the DOM team-id fallback cannot
+    build a complete observation. The refresh must fail closed: no advisor
+    POST, the retryable message, no reload and no DOM replacement.
+    """
+    with case("d-empty-live-validation-failure", mode="empty_live_invalid") as (page, page_errors, _logs, desktop_requests):
+        wait_llm_button(page)
+
+        marker = "slf-pre-click-marker-488"
+        page.evaluate("value => { window.__slfPreClickMarker = value; }", marker)
+
+        # Same live: [] DOM setup as the success case: the ids are captured, but
+        # the away t[] table is missing, so validation must still fail closed.
+        inject_g3_team_id_dom(page)
+
+        page.locator("#slf-llm-second-opinion-btn").click()
+        page.wait_for_function(
+            "() => (document.getElementById('slf-llm-second-opinion-answer')?.textContent || '')"
+            ".includes('Не удалось обновить данные матча')",
+            timeout=15000,
+        )
+        page.wait_for_timeout(150)
+
+        rows = request_rows(page)
+        assert advisor_requests(rows) == [], (
+            f"empty-live validation failure must not reach the advisor: {advisor_requests(rows)}"
+        )
+
+        answer_text = page.locator("#slf-llm-second-opinion-answer").text_content() or ""
+        assert "Не удалось обновить данные матча" in answer_text, answer_text
+        assert "Повторите попытку" in answer_text, answer_text
+        assert LLM_REFRESH_FAILED_TEXT in answer_text, answer_text
+
+        # The failed refresh still issued exactly one desktop GET and did not
+        # reload or replace the stale match DOM.
+        assert len(desktop_requests) == 1, desktop_requests
+        assert "game_id=e2e-owned" in desktop_requests[0], desktop_requests[0]
+        assert page.evaluate("window.__slfPreClickMarker") == marker, "page reloaded during refresh"
+        assert page.locator(".match_content > p").first.text_content().strip() == STALE_MINUTE_TEXT
+        assert page.eval_on_selector_all(
+            ".score_board .indarkbig div",
+            "els => els.map(el => el.textContent.trim())",
+        ) == STALE_SCORE
+
+        unhandled = page.evaluate("window.__slfUnhandled.slice()")
+        assert not page_errors, f"uncaught page errors: {page_errors}"
+        assert not unhandled, f"unhandled browser events: {unhandled}"
+
+
 # ---------------------------------------------------------------------------
 # Direct runner (pytest discovers the test_* functions above as well)
 # ---------------------------------------------------------------------------
 CASES = [
     ("A success: fresh data reaches advisor", test_llm_preflight_success_uses_fresh_match_data),
     ("B failure: refresh error blocks advisor", test_llm_preflight_failure_blocks_advisor),
+    ("C empty live[] success: DOM team ids -> advisor", test_llm_preflight_empty_live_success),
+    ("D empty live[] validation failure: zero advisor POSTs", test_llm_preflight_empty_live_validation_failure),
 ]
 
 
