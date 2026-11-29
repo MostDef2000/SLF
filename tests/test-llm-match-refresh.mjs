@@ -236,6 +236,72 @@ test('normalizeDesktopObservation: decodes live HTML percentage vectors (+N%) in
     assert.equal(away.stats.pressVector, 6, 'away press_height "+6%" decodes to 6');
 });
 
+// SLF #488 validator finding: _decodeVector strips one trailing '%' and one
+// leading '+' before delegating to _decodeStrict. That narrow relaxation must
+// NOT turn a mixed-sign string such as '+-24%' into a valid '-24'. Every
+// malformed shape below must fail closed with invalid_observation. On current
+// production '+-24%' is wrongly ACCEPTED as -24 — the regression this table
+// reproduces (the other rows already reject and guard against over-relaxing).
+test('normalizeDesktopObservation: malformed vector strings fail closed (invalid_observation)', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const malformed = [
+        '+-24%',      // mixed signs: '+' stripped leaves '-24' (wrongly accepted on base)
+        '-+24%',      // mixed signs, reversed
+        '++24%',      // doubled '+'
+        '--24%',      // doubled '-'
+        '24%%',       // doubled '%'
+        '+24%x',      // trailing junk after '%'
+        '<b>  </b>',  // blank markup
+        '<b>%</b>'    // percent only, no digits
+    ];
+    for (const value of malformed) {
+        for (const field of ['def_height', 'press_height']) {
+            const payload = validDesktopPayload({
+                t: {
+                    '10': teamTable(2, { [field]: value }),
+                    '20': teamTable(1, { pos: 45, shots: 5, ontarget: 2, xG: 0.4 })
+                }
+            });
+            assert.throws(
+                () => parser.normalizeDesktopObservation(payload, '777'),
+                error => {
+                    assert.equal(error && error.kind, 'invalid_observation',
+                        `${field}=${JSON.stringify(value)} must reject as invalid_observation, got ${error && error.kind}: ${error && error.message}`);
+                    return true;
+                },
+                `${field}=${JSON.stringify(value)} must reject`
+            );
+        }
+    }
+});
+
+// The relaxation is intentionally narrow: plain numbers, HTML-wrapped numbers,
+// a single optional leading '+', a single optional trailing '%', and negative
+// percentages all stay valid. Pin the decoded values so a future "fix" cannot
+// over-reject these real live-probe shapes.
+test('normalizeDesktopObservation: valid vector forms still decode to numbers', () => {
+    const { __MatchStatsParser: parser } = createParserRealm();
+    const valid = [
+        ['24', 24],
+        ['<b>24</b>', 24],
+        ['+24%', 24],
+        ['-24%', -24],
+        ['0%', 0],
+        ['+24', 24]
+    ];
+    for (const [value, expected] of valid) {
+        const payload = validDesktopPayload({
+            t: {
+                '10': teamTable(2, { def_height: value }),
+                '20': teamTable(1, { pos: 45, shots: 5, ontarget: 2, xG: 0.4 })
+            }
+        });
+        const observation = parser.normalizeDesktopObservation(payload, '777');
+        assert.equal(observation.stats[0].stats.defVector, expected,
+            `def_height=${JSON.stringify(value)} must decode to ${expected}`);
+    }
+});
+
 test('normalizeDesktopObservation: selects the live entry by id and accepts halftime', () => {
     const { __MatchStatsParser: parser } = createParserRealm();
     const payload = validDesktopPayload({ halftime: true, minute: 45 });
