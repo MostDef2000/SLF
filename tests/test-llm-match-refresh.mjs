@@ -1007,7 +1007,9 @@ test('UI preflight: foreign target changed across the checkpoint -> stale_tactic
 //
 // On the real game.php page the two match teams are exposed semantically, in
 // home/away order:
-//   * .g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]
+//   * .g3-scoreline .g3-team--home/--away a[href*="roster.php?id="]
+//     (the roster anchor ITSELF carries .g3-team__name — there is no nested
+//     .g3-team__name wrapper around it)
 //   * .gn1 / .gn2 positional goals nodes carrying stat-<id>-goals (fallback)
 // Generic stat-<id>-* counter nodes are NOT enough: their document order does
 // not identify which side is home. The desktop JSON sometimes answers with an
@@ -1045,8 +1047,13 @@ function installTeamIdDom(realm, {
     realm.document = {
         body: { innerText: '' },
         querySelector(sel) {
-            if (sel.includes('g3-team--home')) return g3Home;
-            if (sel.includes('g3-team--away')) return g3Away;
+            // Pin the EXACT real selector. On the real g3 DOM the roster anchor
+            // itself carries .g3-team__name, so the correct selector has no
+            // `.g3-team__name ` descendant segment. The old nested
+            // `.g3-team__name a[...]` selector must return null here — that is
+            // the live-probe defect this suite reproduces on current production.
+            if (sel === '.g3-scoreline .g3-team--home a[href*="roster.php?id="]') return g3Home;
+            if (sel === '.g3-scoreline .g3-team--away a[href*="roster.php?id="]') return g3Away;
             if (/\.gn1\b/.test(sel)) return gn1;
             if (/\.gn2\b/.test(sel)) return gn2;
             return null;
