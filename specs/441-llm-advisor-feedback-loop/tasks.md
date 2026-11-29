@@ -79,3 +79,18 @@ Issue: #483. Branch: `feat/441-llm-pre-refresh` (base `4c7f0c986904f259feb400edb
 - [ ] Release publish (`src/**`), lane-A deploy and live probe — pending.
 
 **#483 acceptance mapping:** fresh payload ↔ VM UI preflight + SnapshotEngine.build cases; failure/retry ↔ fetch-classification cases + UI failure-with-retry case; game change ↔ identity-mismatch UI case; inactive states ↔ non-retryable UI case; no reload/DOM replacement/auto-apply ↔ refresh is a JSON read only, no apply path added (review + e2e invariant).
+
+## Explicit empty live[] refresh (#488)
+
+Issue: #488. Base: `ad7f1f7` (committed RED tests only). Source of truth: `src/modules/match-reading/match-stats-parser.js`.
+
+- [x] `readMatchTeamIds()`: preferred `.g3-scoreline .g3-team--home/--away .g3-team__name a[href*="roster.php?id="]` positive integer ids in home/away order; fallback `.g3-score .gn1/.gn2` with `stat-<id>-goals`; generic `stat-<id>-*` document order is never used; incomplete pairs return `null`.
+- [x] `normalizeDesktopObservation(payload, expectedGameId, domTeamIds = null)`: `live` must be an array; duplicate exact entries rejected; exact entry preferred; captured DOM pair must match the exact entry or `identity_mismatch`; fallback only for explicit empty `live`; fallback pair must be exactly two distinct positive integer ids and both `t` tables present.
+- [x] `fetchDesktopObservation`: captures `readMatchTeamIds()` synchronously before any await, passes a frozen copy as the third normalize argument; exact-live behavior and existing error kinds preserved.
+- [x] Adversarial-review fix: the synchronous DOM capture is wrapped in a classified guard — an unexpected capture error becomes `invalid_observation` before any fetch, and malformed captured identity is documented as intentionally rejecting even a valid exact-live entry (strict fail-closed tradeoff).
+- [x] Linked spec/plan updated with the narrowed behavior, acceptance examples, design rationale and honest test traceability.
+- [x] VM suite `node tests/test-llm-match-refresh.mjs` — **32/32 pass** on the tracked suite (original 14 + 18 #488 cases, including the three semantic-DOM-id cases and the classified DOM-capture-failure case). Observed 2026-11-29.
+- [x] Browser e2e `tests/browser/test_llm_match_refresh.py` A/B/C/D — **4/4 pass** in the isolated checkout `/tmp/opencode/slf-488-browser-r1`, after building artifact **4.4.389** from the pre-fix candidate source (this VM-only classification fix does not alter the browser-tested paths). The built artifact itself stays outside this work order.
+- [ ] Full CI on the exact head, merge, release publish (`src/**`), lane-A deploy and live probe — pending; protected actions are outside this work order.
+
+**#488 acceptance mapping (all 32 tracked cases pass):** pre-fetch capture/order ↔ explicit g3 ids + reversed-t insertion + immutability with explicit ids; gn fallback ↔ gn1/gn2 case; generic-node refusal ↔ generic stat-node case; exact-live precedence/conflict ↔ matching pair + conflicting pair cases; duplicate ambiguities ↔ duplicate exact-live case; classified DOM-capture failure ↔ throwing-capture case (invalid_observation, zero fetches); malformed captured identity vs valid exact-live ↔ direct-normalization invalid/extra/non-distinct pair cases; fail-closed live handling ↔ missing/non-array live + malformed exact + non-empty-without-id + no-DOM + single-side cases.

@@ -60,6 +60,54 @@ const MatchStatsParser = {
         return [...new Set(ids)];
     },
 
+    // #488: capture the two match team ids in semantic home/away order. The
+    // desktop JSON may answer with an explicit empty live[] while the per-team
+    // tables under `t` are still present, so the refresh needs an identity
+    // source independent of live[]. Preferred source: the scoreline roster
+    // links (home then away). Fallback: the positional .gn1/.gn2 goals nodes.
+    // Generic stat-<id>-* nodes are deliberately NOT used: their document order
+    // does not prove which side is home.
+    _positiveRosterLinkId(link) {
+        if (!link) return null;
+        const href = typeof link.getAttribute === 'function' ? link.getAttribute('href') : link.href;
+        const m = String(href == null ? '' : href).match(/[?&]id=(\d+)/);
+        if (!m) return null;
+        const id = Number(m[1]);
+        return Number.isInteger(id) && id > 0 ? id : null;
+    },
+
+    _positiveGoalsNodeId(node) {
+        if (!node || !node.classList) return null;
+        for (const cls of node.classList) {
+            const m = /^stat-(\d+)-goals$/.exec(String(cls));
+            if (m) {
+                const id = Number(m[1]);
+                return Number.isInteger(id) && id > 0 ? id : null;
+            }
+        }
+        return null;
+    },
+
+    readMatchTeamIds() {
+        const g3HomeId = this._positiveRosterLinkId(
+            document.querySelector('.g3-scoreline .g3-team--home .g3-team__name a[href*="roster.php?id="]')
+        );
+        const g3AwayId = this._positiveRosterLinkId(
+            document.querySelector('.g3-scoreline .g3-team--away .g3-team__name a[href*="roster.php?id="]')
+        );
+        if (g3HomeId != null && g3AwayId != null) {
+            return [g3HomeId, g3AwayId];
+        }
+
+        const gn1Id = this._positiveGoalsNodeId(document.querySelector('.g3-score .gn1'));
+        const gn2Id = this._positiveGoalsNodeId(document.querySelector('.g3-score .gn2'));
+        if (gn1Id != null && gn2Id != null) {
+            return [gn1Id, gn2Id];
+        }
+
+        return null;
+    },
+
     detectMyTeamId(ids, teamNames = null) {
         const list = Array.isArray(ids) ? ids.map(Number).filter(Boolean) : [];
         const byKnownId = list.find(id => Object.values(CONFIG.MY_TEAMS).includes(id));
@@ -214,6 +262,20 @@ const MatchStatsParser = {
         return null;
     },
 
+    // #488: a captured DOM identity pair is usable only as exactly two distinct
+    // positive integer ids. null means "unavailable" (no fallback attempted);
+    // anything else malformed throws a classified invalid_observation.
+    _validatedDomTeamIds(value) {
+        if (value == null) return null;
+        const valid = Array.isArray(value)
+            ? value.map(id => (typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null))
+            : null;
+        if (!valid || valid.length !== 2 || valid[0] == null || valid[1] == null || valid[0] === valid[1]) {
+            throw slfMatchRefreshError('invalid_observation', 'captured DOM team ids are not two distinct positive integers');
+        }
+        return valid;
+    },
+
     // Team counters mapped to the existing readFullStats field names. Power is
     // intentionally absent: it is DOM-static (power2/legacy power) and is
     // merged back in by SnapshotEngine.build(fresh).
@@ -264,7 +326,10 @@ const MatchStatsParser = {
     // #483: validate + normalize one desktop observation. Returns the private
     // normalized record or throws a classified slfMatchRefreshError. Never uses
     // the stale top-level `score`; goals come from t[teamId].goals.
-    normalizeDesktopObservation(payload, expectedGameId) {
+    // #488: `domTeamIds` is the home/away pair captured from the DOM BEFORE the
+    // fetch. It is used only as an explicitly-empty-live fallback and to reject
+    // a live/DOM identity conflict; exact-live behavior is unchanged.
+    normalizeDesktopObservation(payload, expectedGameId, domTeamIds = null) {
         const expected = expectedGameId == null ? '' : String(expectedGameId);
         if (!expected) {
             throw slfMatchRefreshError('identity_mismatch', 'missing expected game id');
@@ -289,15 +354,49 @@ const MatchStatsParser = {
             throw slfMatchRefreshError('not_started', 'match has not started');
         }
 
-        const live = Array.isArray(raw.live) ? raw.live : [];
-        const entry = live.find(item => item && String(item.id) === expected);
-        if (!entry) {
-            throw slfMatchRefreshError('identity_mismatch', 'game id not found in live list');
+        // #488: `live` must exist and be an array. A missing/non-array live is
+        // NOT an empty live list: it fails closed instead of triggering the DOM
+        // fallback.
+        if (!Array.isArray(raw.live)) {
+            throw slfMatchRefreshError('invalid_observation', 'live list is not an array');
         }
-        const homeId = this._firstTeamId(entry.team_1, entry.home, entry.team1);
-        const awayId = this._firstTeamId(entry.team_2, entry.away, entry.team2);
-        if (homeId == null || awayId == null || homeId === awayId) {
-            throw slfMatchRefreshError('invalid_observation', 'live entry has no distinct team ids');
+        const liveMatches = raw.live.filter(item => item && String(item.id) === expected);
+        if (liveMatches.length > 1) {
+            throw slfMatchRefreshError('invalid_observation', 'duplicate live entries for the game id');
+        }
+
+        let homeId;
+        let awayId;
+        // The captured DOM pair is validated unconditionally, before the exact
+        // live entry is considered: malformed captured identity (wrong length,
+        // non-numeric, non-distinct) rejects the observation even when a valid
+        // exact-live entry exists. Intentional strict fail-closed tradeoff — a
+        // broken identity capture is never silently ignored.
+        const domPair = this._validatedDomTeamIds(domTeamIds);
+        if (liveMatches.length === 1) {
+            // Exact-live path: one unambiguous entry for this game. It must
+            // still carry two distinct positive team ids, and when a DOM pair
+            // was captured it must agree with it.
+            const entry = liveMatches[0];
+            homeId = this._firstTeamId(entry.team_1, entry.home, entry.team1);
+            awayId = this._firstTeamId(entry.team_2, entry.away, entry.team2);
+            if (homeId == null || awayId == null || homeId === awayId) {
+                throw slfMatchRefreshError('invalid_observation', 'live entry has no distinct team ids');
+            }
+            if (domPair && (domPair[0] !== homeId || domPair[1] !== awayId)) {
+                throw slfMatchRefreshError('identity_mismatch', 'live and DOM team ids disagree');
+            }
+        } else {
+            // No exact entry: fallback is allowed ONLY for an explicitly empty
+            // live list. A non-empty list that lacks this game is a conflict and
+            // must never be silently overridden by DOM ids.
+            if (raw.live.length > 0) {
+                throw slfMatchRefreshError('identity_mismatch', 'game id not found in live list');
+            }
+            if (!domPair) {
+                throw slfMatchRefreshError('identity_mismatch', 'game id not found in live list');
+            }
+            [homeId, awayId] = domPair;
         }
 
         const tables = raw.t;
@@ -368,6 +467,25 @@ const MatchStatsParser = {
         if (!gameId) {
             throw slfMatchRefreshError('identity_mismatch', 'missing game id for refresh');
         }
+        // #488: capture the semantic team-id pair synchronously BEFORE any
+        // await, and hand normalize an immutable snapshot. A DOM mutation while
+        // the request is in flight must not change the identity used for it.
+        // Adversarial-review fix (#488): an unexpected DOM failure during the
+        // capture must surface as a classified fail-closed invalid_observation
+        // and abort before any network request, not leak as a raw error.
+        let domTeamIds = null;
+        try {
+            const capturedDomTeamIds = this.readMatchTeamIds();
+            domTeamIds = Array.isArray(capturedDomTeamIds)
+                ? Object.freeze(capturedDomTeamIds.slice())
+                : null;
+        } catch (error) {
+            if (error && error.kind) throw error;
+            throw slfMatchRefreshError(
+                'invalid_observation',
+                `failed to capture DOM team ids: ${error && error.message ? error.message : 'unknown DOM error'}`
+            );
+        }
         const fetchImpl = typeof settings.fetchImpl === 'function'
             ? settings.fetchImpl
             : (typeof fetch === 'function' ? fetch.bind(typeof globalThis !== 'undefined' ? globalThis : null) : null);
@@ -418,7 +536,7 @@ const MatchStatsParser = {
             } catch (_) {
                 throw slfMatchRefreshError('non_json', 'refresh response is not JSON (login/redirect page?)');
             }
-            return this.normalizeDesktopObservation(payload, gameId);
+            return this.normalizeDesktopObservation(payload, gameId, domTeamIds);
         } catch (error) {
             if (error && error.kind) throw error;
             if (timedOut || (error && error.name === 'AbortError')) {

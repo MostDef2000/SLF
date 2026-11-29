@@ -1065,7 +1065,11 @@ function installTeamIdDom(realm, {
 // Back-compat helper used by the original #488 cases: g3 roster links in
 // home/away order plus generic stat nodes, mirroring the browser fixture.
 function withSemanticTeamIds(realm, { homeId = 23698, awayId = 99999 } = {}) {
-    return installTeamIdDom(realm, { g3HomeId: homeId, g3AwayId: awayId, statIds: [homeId, awayId] });
+    return {
+        ...installTeamIdDom(realm, { g3HomeId: homeId, g3AwayId: awayId, statIds: [homeId, awayId] }),
+        homeId,
+        awayId
+    };
 }
 
 // A valid observation payload whose live[] is explicitly empty and whose t
@@ -1369,4 +1373,30 @@ test('UI preflight: empty-live validation failure -> zero advisor POSTs, retryab
     assert.match(lastAnswerHtml(run), /Повторите попытку/);
     const turns = run.internals.llmDialogForGame('g-1');
     assert.equal(turns.length, 1, 'no assistant turn invented on validation failure');
+});
+
+// Adversarial-review finding (SLF #488): readMatchTeamIds() runs synchronously
+// before the fetch/try block. An unexpected DOM failure there must be classified
+// fail-closed (invalid_observation), never leak as a raw unclassified error, and
+// must abort before any network request is made.
+test('fetchDesktopObservation: a throwing DOM team-id capture is classified invalid_observation and never fetches', async () => {
+    const realm = createParserRealm();
+    const parser = realm.__MatchStatsParser;
+    realm.document.querySelector = () => { throw new Error('DOM capture exploded'); };
+
+    let fetchCalls = 0;
+    const fetchImpl = async () => {
+        fetchCalls += 1;
+        return { ok: true, status: 200, text: async () => JSON.stringify(validDesktopPayload()) };
+    };
+
+    await assert.rejects(
+        parser.fetchDesktopObservation({ gameId: '777', fetchImpl }),
+        error => {
+            assert.equal(error && error.kind, 'invalid_observation',
+                `expected a classified invalid_observation, got ${error && error.kind}: ${error && error.message}`);
+            return true;
+        }
+    );
+    assert.equal(fetchCalls, 0, 'a failed DOM team-id capture must not reach the network');
 });
