@@ -82,7 +82,7 @@ const native=JSON.parse(source('data/tactics/tactical-lab-contract-v1.json')).po
 const keys=['def_line','press_line','def_width','press_intense','build_type','build_temp','build_long','build_fast','style','pass_risk','dribble','cross','corner','shot'];
 const table={
  Emery_BalancedBase_v11:'2 2 2 2 2 2 2 2 3 2 2 2 1 2',
- Mourinho_CleanCounter_v11:'1 2 2 2 1 3 3 3 3 2 2 2 1 2',
+ Mourinho_CleanCounter_v11:'2 2 2 2 1 3 2 2 3 2 2 2 1 2',
  Guardiola_PressEscape_v11:'2 2 2 2 2 1 1 2 3 2 1 1 1 2',
  Arteta_SafePossession_v11:'2 2 2 2 2 2 1 2 3 2 2 2 1 2',
  Guardiola_PressCooldown_v11:'1 2 2 1 1 2 2 2 2 1 1 1 1 1',

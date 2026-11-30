@@ -233,7 +233,7 @@
         return { context:c, situation, classifiedSituation:telemetry.classifiedSituation, situationTrace:telemetry.situationTrace, all, eligible };
     }
 
-    function choose(context = {}) {
+    function choose(context = {}, snapshot = null) {
         const ranked = rank(context);
         // v11: no implicit preset fallback — без безопасного кандидата решение hold_current.
         if (!ranked.eligible[0]) {
@@ -255,12 +255,18 @@
         const selected = ranked.eligible[0];
         const runnerUp = ranked.eligible[1] || null;
         const margin = runnerUp ? selected.score - runnerUp.score : selected.score;
+        // #491: the contextual use accessor appends the high-press ПИ note only
+        // for a positively identified foreign target; own/missing targets get
+        // the base text.
+        const useText = registry.useText
+            ? registry.useText(selected.preset, snapshot)
+            : (registry.meta?.[selected.preset]?.use || 'tactical suite v11');
         return {
             name:selected.preset,
             situation:ranked.situation,
             classifiedSituation:ranked.classifiedSituation,
             situationTrace:ranked.situationTrace,
-            reason:`${ranked.situation}: ${registry.meta?.[selected.preset]?.use || 'tactical suite v11'}`,
+            reason:`${ranked.situation}: ${useText || 'tactical suite v11'}`,
             selected,
             runnerUp,
             margin,
@@ -304,7 +310,7 @@
     engine.run = function runTacticalSuiteV11(snapshot, context = {}) {
         const result = originalRun(snapshot, context) || {};
         const mergedContext = Object.assign({}, result?.moment?.context || {}, context);
-        const selected = choose(mergedContext);
+        const selected = choose(mergedContext, snapshot);
         result.schema = SCHEMA;
         result.situationKey = selected.situation;
         // Situation telemetry (additive fields only — recommendations, scores

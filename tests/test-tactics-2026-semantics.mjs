@@ -23,9 +23,11 @@
 //       from the model's own window boundaries (same window-space unit, 1-7, the
 //       snapshot carries and hysteresis consumes) instead of the retired
 //       10-minute bucket implication.
-//   F7  high-press presets (press_intense>=3) carry a user-facing ПИ-role
-//       note (C324, C379) — a note, not a veto; entry conditions unchanged.
-//   R1  tripwire: all 13×15 PRESETS numeric vectors stay byte-identical.
+//   F7  high-press presets (press_intense>=3) expose the ПИ-role note (C324,
+//       C379) only for an explicitly foreign target — a note, not a veto;
+//       entry conditions unchanged.
+//   R1  tripwire: all 13×15 PRESETS numeric vectors are pinned; #491 changes
+//       exactly Mourinho def_line/build_long/build_fast.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -351,6 +353,8 @@ policySandbox.RecommendationEngine = {
     applyProgressionGuard(candidate) { return candidate; }
 };
 vm.createContext(policySandbox);
+vm.runInContext(read('src/core/config.js'), policySandbox, { filename: 'config.js' });
+vm.runInContext('globalThis.__TEST_CONFIG = CONFIG;', policySandbox, { filename: 'config-bridge.js' });
 vm.runInContext(read('src/modules/tactics-presets/active-preset-registry.js'), policySandbox, { filename: 'active-preset-registry.js' });
 vm.runInContext(read('src/modules/tactics-presets/tactic-preset-direction-policy.js'), policySandbox, { filename: 'tactic-preset-direction-policy.js' });
 const Registry = policySandbox.window.SLFActivePresetRegistry;
@@ -358,14 +362,14 @@ const Policy = policySandbox.window.SLFTacticDirectionPolicy;
 const HintEngine = policySandbox.window.SLFCurrentActionHintEngine;
 assert.ok(Registry && Policy, 'registry and direction policy installed');
 
-const HIGH_PRESS_NOTE = 'Для высокого прессинга назначьте 1–3 ПИ; при паре CD роль ПИ у CD не работает';
+const HIGH_PRESS_NOTE = 'Для высокого прессинга назначьте 1–3 ПИ; при паре CD роль ПИ у CD не работает (C324, C379)';
 
 {
-    // R1 tripwire: all 13×15 numeric vectors byte-identical (work order: PRESETS
-    // numeric values are FORBIDDEN to change).
+    // R1 tripwire: all 13×15 numeric vectors are pinned. Issue #491 softens
+    // exactly three Mourinho controls; every other vector stays unchanged.
     const expectedVectors = {
         Emery_BalancedBase_v11: [2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 2, 2, 1, 2, []],
-        Mourinho_CleanCounter_v11: [1, 2, 2, 2, 1, 3, 3, 3, 3, 2, 2, 2, 1, 2, []],
+        Mourinho_CleanCounter_v11: [2, 2, 2, 2, 1, 3, 2, 2, 3, 2, 2, 2, 1, 2, []],
         Guardiola_PressEscape_v11: [2, 2, 2, 2, 2, 1, 1, 2, 3, 2, 1, 1, 1, 2, []],
         Arteta_SafePossession_v11: [2, 2, 2, 2, 2, 2, 1, 2, 3, 2, 2, 2, 1, 2, []],
         Guardiola_PressCooldown_v11: [1, 2, 2, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1, []],
@@ -386,7 +390,7 @@ const HIGH_PRESS_NOTE = 'Для высокого прессинга назнач
             assert.deepEqual(
                 Array.isArray(actual) ? [...actual].sort() : actual,
                 Array.isArray(expected) ? [...expected].sort() : expected,
-                `R1 tripwire: ${name}.${key} unchanged`
+                `R1 tripwire: ${name}.${key} pinned`
             );
         });
     }
@@ -399,15 +403,79 @@ const HIGH_PRESS_NOTE = 'Для высокого прессинга назнач
         'exactly the five work-order presets carry press_intense >= 3'
     );
 
-    // Note renders for a high-press recommendation (Conte, width_attack)…
+    // #491 ownership predicate: the seven own ids always win; foreign behavior
+    // needs both the explicit marker and a resolved non-owner target.
+    const ownTeamIds = [23698, 21473, 18280, 22962, 79252, 19703, 105995];
+    assert.deepEqual(Object.values(policySandbox.__TEST_CONFIG.MY_TEAMS), ownTeamIds, 'the canonical seven own-team ids are unchanged');
+    for (const id of ownTeamIds) {
+        assert.equal(Registry.isProtectedOwnership({ matchOwnership: 'foreign', myTeam: id }), true,
+            `own id ${id} stays protected despite a foreign marker`);
+        assert.equal(Registry.isProtectedOwnership({ matchOwnership: 'foreign', myTeam: String(id) }), true,
+            `string own id ${id} stays protected despite a foreign marker`);
+    }
+    assert.equal(Registry.isProtectedOwnership({ matchOwnership: 'foreign', myTeam: 4242 }), false,
+        'explicit foreign marker plus numeric non-owner id is foreign');
+    assert.equal(Registry.isProtectedOwnership({ matchOwnership: 'foreign', myTeam: '4242' }), false,
+        'explicit foreign marker plus string non-owner id is foreign');
+    for (const snapshot of [
+        undefined, null, {}, { myTeam: 4242 }, { matchOwnership: 'own', myTeam: 4242 },
+        { matchOwnership: 'foreign' }, { matchOwnership: 'foreign', myTeam: null },
+        { matchOwnership: 'foreign', myTeam: '' }, { matchOwnership: 'foreign', myTeam: 0 },
+        { matchOwnership: 'foreign', myTeam: -1 }, { matchOwnership: 'foreign', myTeam: NaN },
+        { matchOwnership: 'foreign', myTeam: Infinity }, { matchOwnership: 'foreign', myTeam: 'not-an-id' },
+        { matchOwnership: 'foreign', myTeam: {} }
+    ]) {
+        assert.equal(Registry.isProtectedOwnership(snapshot), true,
+            `missing or contradictory identity fails protected: ${JSON.stringify(snapshot)}`);
+    }
+    const savedMyTeams = policySandbox.__TEST_CONFIG.MY_TEAMS;
+    policySandbox.__TEST_CONFIG.MY_TEAMS = null;
+    try {
+        assert.equal(Registry.isProtectedOwnership({ matchOwnership: 'foreign', myTeam: 4242 }), true,
+            'missing CONFIG.MY_TEAMS fails protected');
+    } finally {
+        policySandbox.__TEST_CONFIG.MY_TEAMS = savedMyTeams;
+    }
+
+    // The raw meta text is context-free; only useText adds the note, and only
+    // for a high-press preset on a positively identified foreign target.
+    const conteBaseUse = Registry.meta.Conte_WideChannels_v11.use;
+    assert.ok(!conteBaseUse.includes(HIGH_PRESS_NOTE), 'raw META.use no longer carries the unconditional ПИ note');
+    for (const snapshot of [
+        undefined, {}, { myTeam: 23698 },
+        { matchOwnership: 'foreign', myTeam: '23698' },
+        { matchOwnership: 'foreign', myTeam: 0 }
+    ]) {
+        assert.equal(Registry.useText('Conte_WideChannels_v11', snapshot), conteBaseUse,
+            `protected target gets base use text only: ${JSON.stringify(snapshot)}`);
+    }
+    const foreignSnapshot = { matchOwnership: 'foreign', myTeam: 4242 };
+    assert.equal(Registry.useText('Conte_WideChannels_v11', foreignSnapshot), `${conteBaseUse}. ${HIGH_PRESS_NOTE}`,
+        'explicit foreign high-press target gets the contextual ПИ note');
+    assert.equal(Registry.useText('Emery_BalancedBase_v11', foreignSnapshot), Registry.meta.Emery_BalancedBase_v11.use,
+        'foreign low-press target still gets no ПИ note');
+
+    // No snapshot and own-team context yield NO note; selection is unchanged.
     const widthCtx = { centerClosed: true, wideQuality: true };
     const conteRun = HintEngine.run({}, widthCtx);
     assert.equal(conteRun.action.preset, 'Conte_WideChannels_v11', 'Conte selected for width_attack');
-    assert.ok(conteRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: high-press note present in the recommendation reason');
-    // …and for the pressing lead option (Flick, lead_press_hold).
-    const flickRun = HintEngine.run({}, { scoreState: 'winning', minute: 70, opponentPressVector: 25, score: { state: 'winning', diff: 1 } });
+    assert.ok(!conteRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: no-snapshot recommendation has no ПИ note');
+    const ownConteRun = HintEngine.run({ myTeam: 23698 }, widthCtx);
+    assert.equal(ownConteRun.action.preset, 'Conte_WideChannels_v11', 'Conte still selected for an own-team target');
+    assert.ok(!ownConteRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: own-team recommendation has no ПИ note');
+    const foreignConteRun = HintEngine.run(foreignSnapshot, widthCtx);
+    assert.equal(foreignConteRun.action.preset, 'Conte_WideChannels_v11', 'Conte still selected for a foreign target');
+    assert.ok(foreignConteRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: explicit foreign recommendation carries the ПИ note');
+
+    // The pressing lead option behaves the same way (Flick, lead_press_hold).
+    const flickCtx = { scoreState: 'winning', minute: 70, opponentPressVector: 25, score: { state: 'winning', diff: 1 } };
+    const flickRun = HintEngine.run({}, flickCtx);
     assert.equal(flickRun.action.preset, 'Flick_LeadPressHold_v12', 'Flick selected for lead_press_hold');
-    assert.ok(flickRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: note present for Flick lead-press-hold');
+    assert.ok(!flickRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: no-snapshot Flick reason has no ПИ note');
+    const foreignFlickRun = HintEngine.run(foreignSnapshot, flickCtx);
+    assert.equal(foreignFlickRun.action.preset, 'Flick_LeadPressHold_v12', 'Flick still selected for a foreign target');
+    assert.ok(foreignFlickRun.action.reason.includes(HIGH_PRESS_NOTE), 'F7: explicit foreign Flick reason carries the ПИ note');
+
     // …and NOT for a low-press recommendation (Emery, default_start).
     const emeryRun = HintEngine.run({}, {});
     assert.equal(emeryRun.action.preset, 'Emery_BalancedBase_v11', 'Emery selected for default_start');
