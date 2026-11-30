@@ -1279,6 +1279,7 @@
             "symbols": [
               "BASE_LABELS",
               "BASE_PRESETS",
+              "CONFIG",
               "TACTIC_CONTROL_KEYS"
             ],
             "phase": "runtime"

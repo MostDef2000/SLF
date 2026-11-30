@@ -977,7 +977,18 @@
         }
         LLMSecondOpinion.mountAnswer('<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#999;padding:7px 9px;font-size:12px;">🤖 Думает…</div>');
         try {
-            const answer = await LLMSecondOpinion.requestSecondOpinion(payload);
+            const rawAnswer = await LLMSecondOpinion.requestSecondOpinion(payload);
+            // #491: project the answer exactly once, immediately after the
+            // request and before any mount. For protected (own-team) targets the
+            // model prose is replaced by a locally composed explanation; the
+            // SAME projected object feeds the panel, the chat history and the
+            // next request.
+            const answer = LLMSecondOpinion.projectAnswer(rawAnswer, {
+                snapshot,
+                ruleDecision,
+                payload,
+                partial
+            });
             LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload }));
             return answer || null;
         } catch (error) {

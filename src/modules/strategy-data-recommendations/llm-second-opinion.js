@@ -268,11 +268,17 @@ const LLMSecondOpinion = {
 
         const catalog = active.slice(0, this.MAX_CATALOG_ENTRIES).map(id => {
             const meta = (registry.meta && registry.meta[id]) || {};
+            // #491: one contextual accessor — base use text by default; the
+            // high-press ПИ note only for a positively identified foreign
+            // target. Falls back to the raw meta.use for registries without it.
+            const useText = typeof registry.useText === 'function'
+                ? registry.useText(id, snapshot)
+                : (typeof meta.use === 'string' ? meta.use : '');
             return {
                 id,
                 label: (registry.labels && registry.labels[id]) || id,
                 idea: typeof meta.idea === 'string' ? meta.idea : '',
-                use: typeof meta.use === 'string' ? meta.use : '',
+                use: typeof useText === 'string' ? useText : '',
                 risk: typeof meta.risk === 'string' ? meta.risk : ''
             };
         }).filter(entry => entry.id);
@@ -359,6 +365,113 @@ const LLMSecondOpinion = {
         return Api.postJson(this.ENDPOINT_COLLECTION, payload, 'llm-advisor', this.REQUEST_TIMEOUT_MS);
     },
 
+    // #491 answer projection. Runs exactly once, immediately after the advisor
+    // request and before rendering. For a protected (own-team) target it
+    // replaces arbitrary model prose with a locally composed explanation built
+    // from the validated situation/change data; foreign targets keep the model
+    // prose. It is a pure transformation: the input answer is never mutated,
+    // adviceId / preset / changes survive for a valid action, and a malformed
+    // action becomes a fixed non-actionable message whose rejected field is
+    // never echoed.
+    isProtectedTargetFor(snapshot) {
+        const registry = this.__lastRegistry
+            || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
+            || null;
+        if (registry && typeof registry.isProtectedOwnership === 'function') {
+            return registry.isProtectedOwnership(snapshot) === true;
+        }
+        // No ownership predicate available: fail safe to protected.
+        return true;
+    },
+
+    malformedChange(change) {
+        if (!change || typeof change !== 'object') return true;
+        const control = change.control;
+        if (typeof control !== 'string' || !Object.prototype.hasOwnProperty.call(this.CONTROL_DOMAINS, control)) return true;
+        const text = typeof change.value === 'string' ? change.value.trim() : '';
+        if (!/^\d{1,2}$/.test(text)) return true;
+        const [low, high] = this.CONTROL_DOMAINS[control];
+        return Number(text) < low || Number(text) > high;
+    },
+
+    localSituationLabel(ruleDecision, canon) {
+        try {
+            if (canon && typeof canon.situationText === 'string' && canon.situationText.trim()) {
+                return canon.situationText.trim();
+            }
+            if (canon && canon.id != null) return `строка ${canon.id}`;
+            if (ruleDecision && ruleDecision.action
+                && typeof ruleDecision.action.decision === 'string' && ruleDecision.action.decision) {
+                return ruleDecision.action.decision;
+            }
+            if (ruleDecision && typeof ruleDecision.situationKey === 'string' && ruleDecision.situationKey) {
+                return ruleDecision.situationKey;
+            }
+            if (ruleDecision && typeof ruleDecision.classifiedSituation === 'string' && ruleDecision.classifiedSituation) {
+                return ruleDecision.classifiedSituation;
+            }
+        } catch (_) { /* local label only, never throws */ }
+        return '';
+    },
+
+    composeLocalExplanation(answer, options = {}) {
+        const ruleDecision = options.ruleDecision || null;
+        const canon = this.resolveCanonFor(options);
+        const situation = this.localSituationLabel(ruleDecision, canon);
+        const situationText = situation ? ` ситуации «${situation}»` : '';
+        const changes = Array.isArray(answer.changes) ? answer.changes : [];
+        const preset = typeof answer.preset === 'string' ? answer.preset : '';
+        const mode = typeof answer.mode === 'string' ? answer.mode : '';
+        const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
+        // #492: a canon-rejected switch must still explain itself with the
+        // mandated non-actionable wording («Не применено» + «канона»), naming
+        // the canon row when one is known and never echoing the rejected
+        // preset id/label or any model prose.
+        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
+        const nonActionablePreset = {
+            actionable: false,
+            reason: canonRow
+                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
+                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
+        };
+        if (mode === 'adjust' || changes.length) {
+            if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
+                return nonActionableChange;
+            }
+            if (!this.validateAdjustAgainstCanon(changes, canon).ok) return nonActionableChange;
+            const rows = changes
+                .map(change => `${change.control}: ${String(change.value).trim()}`)
+                .join(', ');
+            return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
+        }
+        if (mode === 'switch' || preset) {
+            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) return nonActionablePreset;
+            const label = typeof answer.presetLabel === 'string' && answer.presetLabel.trim()
+                ? answer.presetLabel.trim()
+                : preset;
+            return { actionable: true, reason: `Локальная оценка${situationText}: подходит пресет ${label}.` };
+        }
+        return { actionable: true, reason: `Локальная оценка${situationText}: готового действия нет, оставьте текущую тактику.` };
+    },
+
+    projectAnswer(answer, options = {}) {
+        if (!answer || typeof answer !== 'object' || answer.available !== true) return answer;
+        if (!this.isProtectedTargetFor(options && options.snapshot)) return answer;
+        const projected = Object.assign({}, answer);
+        const local = this.composeLocalExplanation(projected, options);
+        projected.reason = local.reason;
+        // Marker so no consumer mistakes the local explanation for a model
+        // quotation (renderer adds a «Локальное пояснение» label).
+        projected.reasonLocal = true;
+        if (local.actionable === false) {
+            delete projected.changes;
+            delete projected.preset;
+            delete projected.presetLabel;
+            projected.mode = 'info';
+        }
+        return projected;
+    },
+
     renderAnswer(answer, options = {}) {
         if (!answer || answer.available !== true) {
             const message = this.escapeHtml((answer && answer.error) || 'LLM недоступен');
@@ -372,7 +485,12 @@ const LLMSecondOpinion = {
             : '';
         const label = this.escapeHtml(answer.presetLabel || answer.preset || '');
         const confidence = this.escapeHtml(answer.confidence || '');
-        const reason = this.escapeHtml(answer.reason || '');
+        const reasonEscaped = this.escapeHtml(answer.reason || '');
+        // #491: a locally composed explanation must never read as a model
+        // quotation — label it explicitly when the answer was projected.
+        const reason = answer.reasonLocal
+            ? `<span style="opacity:.72;">Локальное пояснение:</span> ${reasonEscaped}`
+            : reasonEscaped;
         // Show which model served the answer AND (when the server reports it)
         // the upstream provider. The provider is optional — an older server or
         // an upstream payload without it must keep the pre-existing

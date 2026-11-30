@@ -123,14 +123,14 @@
     },
     "Mourinho_CleanCounter_v11": {
       "controls": {
-        "def_line": "1",
+        "def_line": "2",
         "press_line": "2",
         "def_width": "2",
         "press_intense": "2",
         "build_type": "1",
         "build_temp": "3",
-        "build_long": "3",
-        "build_fast": "3",
+        "build_long": "2",
+        "build_fast": "2",
         "style": "3",
         "pass_risk": "2",
         "dribble": "2",
@@ -713,14 +713,14 @@
         "st2"
       ],
       "controls": {
-        "def_line": "1",
+        "def_line": "2",
         "press_line": "2",
         "def_width": "2",
         "press_intense": "2",
         "build_type": "1",
         "build_temp": "3",
-        "build_long": "3",
-        "build_fast": "3",
+        "build_long": "2",
+        "build_fast": "2",
         "style": "3",
         "pass_risk": "2",
         "dribble": "2",
@@ -1388,7 +1388,7 @@
   "pairwiseDistances": {
     "Emery_BalancedBase_v11": {
       "Emery_BalancedBase_v11": 0,
-      "Mourinho_CleanCounter_v11": 5,
+      "Mourinho_CleanCounter_v11": 2,
       "Guardiola_PressEscape_v11": 4,
       "Arteta_SafePossession_v11": 1,
       "Guardiola_PressCooldown_v11": 8,
@@ -1402,23 +1402,23 @@
       "Flick_LeadPressHold_v12": 2
     },
     "Mourinho_CleanCounter_v11": {
-      "Emery_BalancedBase_v11": 5,
+      "Emery_BalancedBase_v11": 2,
       "Mourinho_CleanCounter_v11": 0,
-      "Guardiola_PressEscape_v11": 9,
-      "Arteta_SafePossession_v11": 6,
-      "Guardiola_PressCooldown_v11": 9,
-      "Guardiola_ControlledPush_v11": 9,
-      "Guardiola_PositionalSiege_v11": 16,
-      "Conte_WideChannels_v11": 11,
-      "Klopp_LateGegenpress_v11": 13,
-      "Simeone_CompactLead_v11": 7,
-      "Simeone_EmergencyBlock_v11": 14,
-      "Allegri_LeadOutlet_v11": 10,
-      "Flick_LeadPressHold_v12": 7
+      "Guardiola_PressEscape_v11": 6,
+      "Arteta_SafePossession_v11": 3,
+      "Guardiola_PressCooldown_v11": 8,
+      "Guardiola_ControlledPush_v11": 8,
+      "Guardiola_PositionalSiege_v11": 15,
+      "Conte_WideChannels_v11": 10,
+      "Klopp_LateGegenpress_v11": 12,
+      "Simeone_CompactLead_v11": 6,
+      "Simeone_EmergencyBlock_v11": 13,
+      "Allegri_LeadOutlet_v11": 7,
+      "Flick_LeadPressHold_v12": 4
     },
     "Guardiola_PressEscape_v11": {
       "Emery_BalancedBase_v11": 4,
-      "Mourinho_CleanCounter_v11": 9,
+      "Mourinho_CleanCounter_v11": 6,
       "Guardiola_PressEscape_v11": 0,
       "Arteta_SafePossession_v11": 3,
       "Guardiola_PressCooldown_v11": 8,
@@ -1433,7 +1433,7 @@
     },
     "Arteta_SafePossession_v11": {
       "Emery_BalancedBase_v11": 1,
-      "Mourinho_CleanCounter_v11": 6,
+      "Mourinho_CleanCounter_v11": 3,
       "Guardiola_PressEscape_v11": 3,
       "Arteta_SafePossession_v11": 0,
       "Guardiola_PressCooldown_v11": 9,
@@ -1448,7 +1448,7 @@
     },
     "Guardiola_PressCooldown_v11": {
       "Emery_BalancedBase_v11": 8,
-      "Mourinho_CleanCounter_v11": 9,
+      "Mourinho_CleanCounter_v11": 8,
       "Guardiola_PressEscape_v11": 8,
       "Arteta_SafePossession_v11": 9,
       "Guardiola_PressCooldown_v11": 0,
@@ -1463,7 +1463,7 @@
     },
     "Guardiola_ControlledPush_v11": {
       "Emery_BalancedBase_v11": 8,
-      "Mourinho_CleanCounter_v11": 9,
+      "Mourinho_CleanCounter_v11": 8,
       "Guardiola_PressEscape_v11": 12,
       "Arteta_SafePossession_v11": 9,
       "Guardiola_PressCooldown_v11": 16,
@@ -1478,7 +1478,7 @@
     },
     "Guardiola_PositionalSiege_v11": {
       "Emery_BalancedBase_v11": 13,
-      "Mourinho_CleanCounter_v11": 16,
+      "Mourinho_CleanCounter_v11": 15,
       "Guardiola_PressEscape_v11": 17,
       "Arteta_SafePossession_v11": 14,
       "Guardiola_PressCooldown_v11": 21,
@@ -1493,7 +1493,7 @@
     },
     "Conte_WideChannels_v11": {
       "Emery_BalancedBase_v11": 8,
-      "Mourinho_CleanCounter_v11": 11,
+      "Mourinho_CleanCounter_v11": 10,
       "Guardiola_PressEscape_v11": 12,
       "Arteta_SafePossession_v11": 9,
       "Guardiola_PressCooldown_v11": 16,
@@ -1508,7 +1508,7 @@
     },
     "Klopp_LateGegenpress_v11": {
       "Emery_BalancedBase_v11": 12,
-      "Mourinho_CleanCounter_v11": 13,
+      "Mourinho_CleanCounter_v11": 12,
       "Guardiola_PressEscape_v11": 16,
       "Arteta_SafePossession_v11": 13,
       "Guardiola_PressCooldown_v11": 20,
@@ -1523,7 +1523,7 @@
     },
     "Simeone_CompactLead_v11": {
       "Emery_BalancedBase_v11": 6,
-      "Mourinho_CleanCounter_v11": 7,
+      "Mourinho_CleanCounter_v11": 6,
       "Guardiola_PressEscape_v11": 8,
       "Arteta_SafePossession_v11": 7,
       "Guardiola_PressCooldown_v11": 4,
@@ -1538,7 +1538,7 @@
     },
     "Simeone_EmergencyBlock_v11": {
       "Emery_BalancedBase_v11": 13,
-      "Mourinho_CleanCounter_v11": 14,
+      "Mourinho_CleanCounter_v11": 13,
       "Guardiola_PressEscape_v11": 11,
       "Arteta_SafePossession_v11": 14,
       "Guardiola_PressCooldown_v11": 5,
@@ -1553,7 +1553,7 @@
     },
     "Allegri_LeadOutlet_v11": {
       "Emery_BalancedBase_v11": 5,
-      "Mourinho_CleanCounter_v11": 10,
+      "Mourinho_CleanCounter_v11": 7,
       "Guardiola_PressEscape_v11": 7,
       "Arteta_SafePossession_v11": 6,
       "Guardiola_PressCooldown_v11": 3,
@@ -1568,7 +1568,7 @@
     },
     "Flick_LeadPressHold_v12": {
       "Emery_BalancedBase_v11": 2,
-      "Mourinho_CleanCounter_v11": 7,
+      "Mourinho_CleanCounter_v11": 4,
       "Guardiola_PressEscape_v11": 4,
       "Arteta_SafePossession_v11": 3,
       "Guardiola_PressCooldown_v11": 10,
@@ -1599,6 +1599,13 @@
     },
     {
       "pair": [
+        "Emery_BalancedBase_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 2
+    },
+    {
+      "pair": [
         "Allegri_LeadOutlet_v11",
         "Guardiola_PressCooldown_v11"
       ],
@@ -1620,6 +1627,13 @@
     },
     {
       "pair": [
+        "Arteta_SafePossession_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 3
+    },
+    {
+      "pair": [
         "Emery_BalancedBase_v11",
         "Guardiola_PressEscape_v11"
       ],
@@ -1629,6 +1643,13 @@
       "pair": [
         "Flick_LeadPressHold_v12",
         "Guardiola_PressEscape_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Mourinho_CleanCounter_v11"
       ],
       "distance": 4
     },
@@ -1662,13 +1683,6 @@
     },
     {
       "pair": [
-        "Emery_BalancedBase_v11",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 5
-    },
-    {
-      "pair": [
         "Guardiola_PositionalSiege_v11",
         "Klopp_LateGegenpress_v11"
       ],
@@ -1685,13 +1699,6 @@
       "pair": [
         "Allegri_LeadOutlet_v11",
         "Arteta_SafePossession_v11"
-      ],
-      "distance": 6
-    },
-    {
-      "pair": [
-        "Arteta_SafePossession_v11",
-        "Mourinho_CleanCounter_v11"
       ],
       "distance": 6
     },
@@ -1718,6 +1725,20 @@
     },
     {
       "pair": [
+        "Guardiola_PressEscape_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Mourinho_CleanCounter_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
         "Allegri_LeadOutlet_v11",
         "Flick_LeadPressHold_v12"
       ],
@@ -1727,6 +1748,13 @@
       "pair": [
         "Allegri_LeadOutlet_v11",
         "Guardiola_PressEscape_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Mourinho_CleanCounter_v11"
       ],
       "distance": 7
     },
@@ -1746,22 +1774,8 @@
     },
     {
       "pair": [
-        "Flick_LeadPressHold_v12",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 7
-    },
-    {
-      "pair": [
         "Guardiola_ControlledPush_v11",
         "Guardiola_PositionalSiege_v11"
-      ],
-      "distance": 7
-    },
-    {
-      "pair": [
-        "Mourinho_CleanCounter_v11",
-        "Simeone_CompactLead_v11"
       ],
       "distance": 7
     },
@@ -1823,8 +1837,22 @@
     },
     {
       "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
         "Guardiola_PressCooldown_v11",
         "Guardiola_PressEscape_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Mourinho_CleanCounter_v11"
       ],
       "distance": 8
     },
@@ -1858,28 +1886,7 @@
     },
     {
       "pair": [
-        "Guardiola_ControlledPush_v11",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 9
-    },
-    {
-      "pair": [
-        "Guardiola_PressCooldown_v11",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 9
-    },
-    {
-      "pair": [
-        "Guardiola_PressEscape_v11",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 9
-    },
-    {
-      "pair": [
-        "Allegri_LeadOutlet_v11",
+        "Conte_WideChannels_v11",
         "Mourinho_CleanCounter_v11"
       ],
       "distance": 10
@@ -1893,13 +1900,6 @@
     },
     {
       "pair": [
-        "Conte_WideChannels_v11",
-        "Mourinho_CleanCounter_v11"
-      ],
-      "distance": 11
-    },
-    {
-      "pair": [
         "Guardiola_PressEscape_v11",
         "Simeone_EmergencyBlock_v11"
       ],
@@ -1932,61 +1932,68 @@
         "Guardiola_PressEscape_v11"
       ],
       "distance": 12
-    },
-    {
-      "pair": [
-        "Allegri_LeadOutlet_v11",
-        "Conte_WideChannels_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Allegri_LeadOutlet_v11",
-        "Guardiola_ControlledPush_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Arteta_SafePossession_v11",
-        "Klopp_LateGegenpress_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Emery_BalancedBase_v11",
-        "Guardiola_PositionalSiege_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Emery_BalancedBase_v11",
-        "Simeone_EmergencyBlock_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Flick_LeadPressHold_v12",
-        "Guardiola_PositionalSiege_v11"
-      ],
-      "distance": 13
-    },
-    {
-      "pair": [
-        "Flick_LeadPressHold_v12",
-        "Simeone_EmergencyBlock_v11"
-      ],
-      "distance": 13
     },
     {
       "pair": [
         "Klopp_LateGegenpress_v11",
         "Mourinho_CleanCounter_v11"
       ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Conte_WideChannels_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Mourinho_CleanCounter_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
       "distance": 13
     },
     {
@@ -2019,10 +2026,10 @@
     },
     {
       "pair": [
-        "Mourinho_CleanCounter_v11",
-        "Simeone_EmergencyBlock_v11"
+        "Guardiola_PositionalSiege_v11",
+        "Mourinho_CleanCounter_v11"
       ],
-      "distance": 14
+      "distance": 15
     },
     {
       "pair": [
@@ -2035,13 +2042,6 @@
       "pair": [
         "Guardiola_ControlledPush_v11",
         "Guardiola_PressCooldown_v11"
-      ],
-      "distance": 16
-    },
-    {
-      "pair": [
-        "Guardiola_PositionalSiege_v11",
-        "Mourinho_CleanCounter_v11"
       ],
       "distance": 16
     },

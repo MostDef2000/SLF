@@ -45,6 +45,8 @@ Values below are read from the registry (`src/modules/tactics-presets/active-pre
 | Allegri_LeadOutlet_v11 | 2,2,2,1,2,2,2,2,2,1,1,2,1,1,[] | retain (all cells) |
 | Flick_LeadPressHold_v12 | 2,2,2,3,2,1,2,2,3,2,2,2,1,2,[] | retain (all cells) |
 
+> SUPERSEDED (Mourinho row, vector only): `Mourinho_CleanCounter_v11` was softened by #491 — see `specs/491-advisor-role-policy/` for the current vector (`2 2 2 2 1 3 2 2 3 2 2 2 1 2`, priority `[]`); the historical #405 table above is retained unchanged.
+
 Per-cell rationale is shared by field group (§3): no 2026 quote establishes an exact optimum for any
 field of any preset; mechanics claims establish semantics and conditions only. Per-preset records: §4.
 

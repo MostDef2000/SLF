@@ -64,6 +64,28 @@ function loadModule({ withPanel = true } = {}) {
     return { LLM: context.__LLM, context, document };
 }
 
+// Load the real registry once for the #491 ownership predicate and canon
+// mappings. The UI fixture below keeps its bounded two-entry catalog, but must
+// not replace the production ownership contract with a test-only predicate.
+function loadRealRegistry() {
+    const context = { console, window: {} };
+    context.globalThis = context;
+    vm.createContext(context);
+    vm.runInContext(read('src/core/config.js'), context, { filename: 'config.js' });
+    vm.runInContext(read('src/modules/tactics-presets/active-preset-registry.js'), context, { filename: 'active-preset-registry.js' });
+    return context.window.SLFActivePresetRegistry;
+}
+
+const REAL_REGISTRY = loadRealRegistry();
+const OWN_TEAM_IDS = [23698, 21473, 18280, 22962, 79252, 19703, 105995];
+const HIGH_PRESS_NOTE = 'Для высокого прессинга назначьте 1–3 ПИ; при паре CD роль ПИ у CD не работает (C324, C379)';
+const PROTECTED_SWITCH_REASON = 'Локальная оценка ситуации «active_control»: подходит пресет Emery Balanced Base.';
+const PROTECTED_PARTIAL_SWITCH_REASON = 'Локальная оценка: подходит пресет Emery Balanced Base.';
+const PROTECTED_ADJUST_REASON = 'Локальная оценка ситуации «active_control»: точечная подстройка corner: 2.';
+const MALFORMED_CHANGE_REASON = 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.';
+const MALFORMED_PRESET_REASON = 'Локальная оценка: Не применено — выбранный пресет не реализует строку 8 канона точно.';
+const ROLE_PARAPHRASE = 'Пусть фланговый защитник давит первым, а второй фланговый исполнитель отвечает за стандартные положения.';
+
 // Realistic shapes copied from cah-decision-core.evaluate() and the
 // active-preset-registry global (issue #434).
 function makeRegistry() {
@@ -73,7 +95,10 @@ function makeRegistry() {
         meta: {
             Emery_BalancedBase_v11: { idea: 'баланс', use: 'база', risk: 'низкий' },
             Pep_BoxControl_bal2: { idea: 'контроль', use: 'при контроле', risk: 'средний' }
-        }
+        },
+        isProtectedOwnership: REAL_REGISTRY.isProtectedOwnership,
+        presets: REAL_REGISTRY.presets,
+        roleContracts: REAL_REGISTRY.roleContracts
     };
 }
 
@@ -93,6 +118,19 @@ function makeRuleDecision() {
             { preset: 'Pep_BoxControl_bal2', score: 23.5, vetoed: false },
             { preset: 'Bielsa_ChaosPress_att5', score: 30, vetoed: true, vetoReasons: ['veto'] }
         ]
+    };
+}
+
+function makeRow8CanonDecision() {
+    return {
+        ...makeRuleDecision(),
+        finalTactic: {
+            canon: {
+                schema: 'slf_canon_decision_v1', status: 'matched', id: 8, variant: 'default',
+                situationText: 'Взлом автобуса', priorityLanes: [],
+                vector: { build_type: '3', build_temp: '1', build_long: '2', build_fast: '3', style: '3' }
+            }
+        }
     };
 }
 
@@ -150,6 +188,55 @@ function makeSnapshot() {
     bigRegistry.active = Array.from({ length: 50 }, (_, i) => `preset_${i}`);
     const bigPayload = LLM.buildPayload({ snapshot: makeSnapshot(), ruleDecision: makeRuleDecision(), registry: bigRegistry });
     assert.equal(bigPayload.presetCatalog.length, 40, 'catalog capped at 40 entries');
+}
+
+// --- 1a. #491 ownership + contextual catalog use text -----------------------
+{
+    const { LLM, context } = loadModule();
+    context.SLFActivePresetRegistry = REAL_REGISTRY;
+    for (const id of OWN_TEAM_IDS) {
+        assert.equal(LLM.isProtectedTargetFor({ matchOwnership: 'foreign', myTeam: id }), true,
+            `LLM protects numeric own id ${id}`);
+        assert.equal(LLM.isProtectedTargetFor({ matchOwnership: 'foreign', myTeam: String(id) }), true,
+            `LLM protects string own id ${id}`);
+    }
+    assert.equal(LLM.isProtectedTargetFor({ matchOwnership: 'foreign', myTeam: 4242 }), false,
+        'LLM recognizes an explicit numeric foreign target');
+    assert.equal(LLM.isProtectedTargetFor({ matchOwnership: 'foreign', myTeam: '4242' }), false,
+        'LLM recognizes an explicit string foreign target');
+    for (const snapshot of [
+        undefined, null, {}, { myTeam: 4242 }, { matchOwnership: 'own', myTeam: 4242 },
+        { matchOwnership: 'foreign' }, { matchOwnership: 'foreign', myTeam: 0 },
+        { matchOwnership: 'foreign', myTeam: 'not-an-id' }
+    ]) {
+        assert.equal(LLM.isProtectedTargetFor(snapshot), true,
+            `LLM fails protected for missing/contradictory identity: ${JSON.stringify(snapshot)}`);
+    }
+    const { LLM: NoPredicate } = loadModule();
+    assert.equal(NoPredicate.isProtectedTargetFor({ matchOwnership: 'foreign', myTeam: 4242 }), true,
+        'without the registry ownership predicate the LLM fails protected');
+
+    const highPressId = 'Conte_WideChannels_v11';
+    const baseUse = REAL_REGISTRY.meta[highPressId].use;
+    assert.ok(!baseUse.includes(HIGH_PRESS_NOTE), 'raw registry meta has no unconditional ПИ note');
+    for (const snapshot of [
+        undefined,
+        { myTeam: 23698 },
+        { matchOwnership: 'foreign', myTeam: '23698' },
+        { matchOwnership: 'foreign', myTeam: 0 }
+    ]) {
+        const payload = LLM.buildPayload({ snapshot, ruleDecision: makeRuleDecision(), registry: REAL_REGISTRY });
+        const entry = payload.presetCatalog.find(item => item.id === highPressId);
+        assert.equal(entry.use, baseUse,
+            `LLM catalog uses base text for protected target: ${JSON.stringify(snapshot)}`);
+    }
+    const foreignSnapshot = { matchOwnership: 'foreign', myTeam: 4242 };
+    const foreignPayload = LLM.buildPayload({ snapshot: foreignSnapshot, ruleDecision: makeRuleDecision(), registry: REAL_REGISTRY });
+    const foreignEntry = foreignPayload.presetCatalog.find(item => item.id === highPressId);
+    assert.equal(foreignEntry.use, `${baseUse}. ${HIGH_PRESS_NOTE}`,
+        'LLM catalog uses the same contextual foreign text as registry.useText');
+    assert.equal(foreignEntry.use, REAL_REGISTRY.useText(highPressId, foreignSnapshot),
+        'catalog and deterministic accessor agree for the same snapshot');
 }
 
 // --- 1b. hint object conversion (Ф2a #441) -----------------------------------
@@ -483,6 +570,124 @@ function loadApi(context) {
     assert.equal(calls[0].timeoutMs, 35000);
 }
 
+// --- 6b. #491 protected-answer projection -----------------------------------
+function projectFixture(answer, options = {}) {
+    const { LLM, context } = loadModule();
+    const snapshot = options.snapshot === undefined ? { myTeam: 23698 } : options.snapshot;
+    const ruleDecision = options.ruleDecision === undefined ? makeRuleDecision() : options.ruleDecision;
+    const registry = options.registry || REAL_REGISTRY;
+    context.SLFActivePresetRegistry = registry;
+    const payload = LLM.buildPayload({ snapshot, ruleDecision, registry });
+    const projected = LLM.projectAnswer(answer, {
+        snapshot,
+        ruleDecision,
+        payload,
+        partial: options.partial === true
+    });
+    return { LLM, payload, projected, raw: answer };
+}
+
+{
+    const rawSwitch = {
+        available: true, adviceId: 'adv-switch', mode: 'switch',
+        preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+        confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
+    };
+    const { LLM, payload, projected: projectedSwitch } = projectFixture(rawSwitch);
+    assert.notEqual(projectedSwitch, rawSwitch, 'projection returns a shallow copy, not the model object');
+    assert.equal(rawSwitch.reason, 'сырой текст модели', 'projection never mutates the raw answer');
+    assert.equal(projectedSwitch.reason, PROTECTED_SWITCH_REASON, 'protected switch gets the local explanation');
+    assert.equal(projectedSwitch.reasonLocal, true, 'local reason is marked for the renderer');
+    assert.equal(projectedSwitch.adviceId, 'adv-switch', 'adviceId survives projection');
+    assert.equal(projectedSwitch.preset, 'Emery_BalancedBase_v11', 'valid preset survives projection');
+    const switchHtml = LLM.renderAnswer(projectedSwitch, { payload });
+    assert.ok(switchHtml.includes('Локальное пояснение:'), 'panel labels the projected reason as local');
+    assert.ok(switchHtml.includes(PROTECTED_SWITCH_REASON), 'panel renders the local switch explanation');
+    assert.ok(!switchHtml.includes('сырой текст модели'), 'raw model prose never reaches the panel');
+    assert.ok(switchHtml.includes('id="slf-llm-apply-btn"'), 'valid switch keeps its explicit-click apply control');
+
+    const rawAdjust = {
+        available: true, adviceId: 'adv-adjust', mode: 'adjust',
+        changes: [{ control: 'corner', value: '2' }],
+        confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
+    };
+    const { projected: projectedAdjust, payload: adjustPayload } = projectFixture(rawAdjust);
+    assert.equal(projectedAdjust.reason, PROTECTED_ADJUST_REASON, 'protected adjust names the validated change locally');
+    assert.equal(projectedAdjust.reasonLocal, true, 'local adjust reason is marked');
+    assert.equal(projectedAdjust.adviceId, 'adv-adjust', 'adjust adviceId survives projection');
+    assert.deepEqual(projectedAdjust.changes, [{ control: 'corner', value: '2' }],
+        'valid corner:"2" remains offered');
+    const adjustHtml = LLM.renderAnswer(projectedAdjust, { payload: adjustPayload });
+    assert.ok(adjustHtml.includes('id="slf-llm-apply-adjust"'), 'valid corner adjustment keeps the explicit-click control');
+    assert.ok(adjustHtml.includes('corner: 2'), 'valid corner value is rendered');
+    assert.ok(!adjustHtml.includes('сырой текст модели'), 'raw adjust prose never reaches the panel');
+
+    for (const change of [
+        { control: 'role_7', value: 'ПИ-8-угловые' },
+        { control: 'corner', value: '9недопустимо' }
+    ]) {
+        const rawMalformed = {
+            available: true, adviceId: 'adv-bad', mode: 'adjust', changes: [change],
+            confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
+        };
+        const { projected, payload: malformedPayload } = projectFixture(rawMalformed);
+        assert.equal(projected.reason, MALFORMED_CHANGE_REASON, 'malformed action gets the fixed local message');
+        assert.equal(projected.reasonLocal, true, 'fixed malformed message is marked local');
+        assert.equal(projected.mode, 'info', 'malformed action is non-actionable info');
+        assert.equal(projected.adviceId, 'adv-bad', 'malformed answer keeps its audit id');
+        assert.ok(!Object.prototype.hasOwnProperty.call(projected, 'changes'), 'rejected changes are stripped');
+        assert.ok(!Object.prototype.hasOwnProperty.call(projected, 'preset'), 'no preset action remains');
+        assert.ok(!projected.reason.includes(change.control) && !projected.reason.includes(change.value),
+            'rejected control/value is never echoed in the reason');
+        const malformedHtml = LLM.renderAnswer(projected, { payload: malformedPayload });
+        assert.ok(malformedHtml.includes(MALFORMED_CHANGE_REASON), 'fixed malformed message is rendered');
+        assert.ok(!malformedHtml.includes(change.control) && !malformedHtml.includes(change.value),
+            'rejected control/value never reaches the panel');
+        assert.ok(!malformedHtml.includes('slf-llm-apply-adjust') && !malformedHtml.includes('slf-llm-apply-btn'),
+            'malformed action has no apply control');
+    }
+
+    const canonDecision = makeRow8CanonDecision();
+    const rawCanonBlocked = {
+        available: true, adviceId: 'adv-canon', mode: 'switch',
+        preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+        confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
+    };
+    const { projected: canonBlocked, payload: canonPayload } = projectFixture(rawCanonBlocked, { ruleDecision: canonDecision });
+    assert.equal(canonBlocked.reason, MALFORMED_PRESET_REASON, 'canon-blocked switch gets the fixed local message');
+    assert.equal(canonBlocked.mode, 'info', 'canon-blocked switch is non-actionable');
+    assert.ok(!Object.prototype.hasOwnProperty.call(canonBlocked, 'preset'), 'canon-blocked preset is stripped');
+    assert.ok(!canonBlocked.reason.includes('Emery Balanced Base'), 'rejected preset label is not echoed');
+    const canonHtml = LLM.renderAnswer(canonBlocked, { payload: canonPayload });
+    assert.ok(canonHtml.includes(MALFORMED_PRESET_REASON), 'canon-blocked fixed message is rendered');
+    assert.ok(!canonHtml.includes('Emery Balanced Base') && !canonHtml.includes('slf-llm-apply-btn'),
+        'canon-blocked preset and apply control never reach the panel');
+
+    const rawPartial = { ...rawSwitch, adviceId: 'adv-partial', reason: 'сырой текст модели' };
+    const { projected: partialProjected, payload: partialPayload } = projectFixture(rawPartial, {
+        ruleDecision: null,
+        partial: true
+    });
+    assert.equal(partialProjected.reason, PROTECTED_PARTIAL_SWITCH_REASON,
+        'partial protected answer is still projected locally');
+    assert.equal(partialProjected.reasonLocal, true, 'partial local reason is marked');
+    const partialHtml = LLM.renderAnswer(partialProjected, { payload: partialPayload, partial: true });
+    assert.ok(partialHtml.includes('Предварительный совет на неполных данных'), 'partial marker survives projection');
+    assert.ok(partialHtml.includes('Локальное пояснение:'), 'partial panel labels the local reason');
+    assert.ok(!partialHtml.includes('сырой текст модели'), 'partial panel does not expose raw model prose');
+
+    const rawForeign = { ...rawSwitch, adviceId: 'adv-foreign', reason: 'foreign model prose' };
+    const { projected: foreignProjected, payload: foreignPayload } = projectFixture(rawForeign, {
+        snapshot: { matchOwnership: 'foreign', myTeam: 4242 }
+    });
+    assert.equal(foreignProjected, rawForeign, 'foreign answer is preserved unchanged');
+    assert.equal(foreignProjected.reason, 'foreign model prose', 'foreign model prose is preserved');
+    assert.equal(foreignProjected.reasonLocal, undefined, 'foreign reason is not mislabeled as local');
+    const foreignHtml = LLM.renderAnswer(foreignProjected, { payload: foreignPayload });
+    assert.ok(foreignHtml.includes('foreign model prose'), 'foreign panel keeps model prose');
+    assert.ok(!foreignHtml.includes('Локальное пояснение:'), 'foreign panel has no local-reason label');
+}
+
 // --- 7. answer meta line: model (+ provider) + latency -----------------------
 // Owner request: the meta line must show which provider served the answer when
 // the server reports it, and keep the legacy `<model> · <latency>` rendering
@@ -532,7 +737,7 @@ function loadApi(context) {
 // Requesting a fresh LLM opinion must record the same checkpoint with its own
 // source label under the manual path's guard, BEFORE the advisor request, so a
 // failed LLM call still records that the user was present in the match.
-function makeUiContext({ foreign = false, advisorRejection = null, decideRule = true } = {}) {
+function makeUiContext({ foreign = false, advisorRejection = null, decideRule = true, advisorAnswer = null, snapshotPatch = null, ruleDecision = null } = {}) {
     const checkpoints = [];
     const advisorCalls = [];
     const order = [];
@@ -559,9 +764,9 @@ function makeUiContext({ foreign = false, advisorRejection = null, decideRule = 
     ]);
     // The FRESH snapshot built by the LLM entry; the same object is mutated by
     // normalizeForeignSnapshot and handed to the checkpoint.
-    const snapshot = foreign
+    const snapshot = Object.assign(foreign
         ? { gameId: 'g-foreign', minute: 20, bucket: '16-30', score: { home: 1, away: 0 }, teams: [1, 2] }
-        : { gameId: 'g-123', minute: 20, bucket: '16-30', score: { home: 1, away: 0 }, myTeam: 1, teams: [1, 2] };
+        : { gameId: 'g-123', minute: 20, bucket: '16-30', score: { home: 1, away: 0 }, myTeam: 1, teams: [1, 2] }, snapshotPatch || {});
     // #483: normalized observation stub for the pre-LLM refresh preflight.
     // The real path fetches get_stat_desktop JSON; tests that don't care about
     // refresh semantics get a valid observation matching the fixture snapshot.
@@ -656,7 +861,9 @@ function makeUiContext({ foreign = false, advisorRejection = null, decideRule = 
             __generator561RuleScorerApplied: true,
             hasEnoughLiveData: () => ({ ok: true }),
             make: snap => {
-                if (decideRule) {
+                if (ruleDecision) {
+                    snap.ruleDecision = ruleDecision;
+                } else if (decideRule) {
                     snap.ruleDecision = {
                         action: { preset: 'Emery_BalancedBase_v11', decision: 'active_control' },
                         confidence: { level: 'medium' },
@@ -672,7 +879,7 @@ function makeUiContext({ foreign = false, advisorRejection = null, decideRule = 
                 order.push('advisor');
                 advisorCalls.push({ collection, payload });
                 if (advisorRejection) throw advisorRejection;
-                return {
+                return advisorAnswer || {
                     available: true,
                     adviceId: 'adv-1',
                     preset: 'Emery_BalancedBase_v11',
@@ -753,6 +960,9 @@ function makeAdjustButton(changes, adviceId = '') {
     assert.equal(foreignRun.checkpoints.length, 0, 'no lab checkpoint for a foreign match');
     assert.deepEqual(foreignRun.order, ['advisor'], `foreign path goes straight to the advisor: ${foreignRun.order}`);
     assert.equal(foreignRun.advisorCalls.length, 1);
+    const foreignHtml = lastNodeHtml(foreignRun, 'slf-llm-second-opinion-answer');
+    assert.ok(foreignHtml.includes('держим баланс'), 'foreign panel keeps the model reason');
+    assert.ok(!foreignHtml.includes('Локальное пояснение:'), 'foreign reason is not replaced by a local explanation');
 }
 
 // --- 9. Honest advisor error text (#454) -------------------------------------
@@ -928,13 +1138,14 @@ function lastNodeHtml(run, id) {
     );
     assert.deepEqual(
         { role: turns[1].role, text: turns[1].text },
-        { role: 'assistant', text: 'держим баланс' },
-        'assistant turn carries the model reason'
+        { role: 'assistant', text: PROTECTED_SWITCH_REASON },
+        'assistant turn carries the projected local reason'
     );
 
     const chatHtml = lastNodeHtml(run, 'slf-llm-chat');
     assert.ok(chatHtml.includes('Соперник давит справа'), 'user turn rendered');
-    assert.ok(chatHtml.includes('держим баланс'), 'assistant turn rendered');
+    assert.ok(chatHtml.includes(PROTECTED_SWITCH_REASON), 'projected assistant turn rendered');
+    assert.ok(!chatHtml.includes('держим баланс'), 'raw model reason never reaches chat history');
     assert.ok(chatHtml.includes('data-slf-llm-chat-turn="assistant"'), 'assistant turn marked');
     const sendTag = chatHtml.match(/<button[^>]*id="slf-llm-chat-send"[^>]*>/)[0];
     assert.ok(!sendTag.includes('disabled'), 'send re-enabled after a successful turn');
@@ -943,6 +1154,178 @@ function lastNodeHtml(run, id) {
     const answerHtml = lastNodeHtml(run, 'slf-llm-second-opinion-answer');
     assert.ok(answerHtml.includes('slf-llm-apply-btn'), 'answer rendered with the apply button');
     assert.ok(answerHtml.includes('Применить пресет'), 'apply label is the existing one');
+    assert.ok(answerHtml.includes(PROTECTED_SWITCH_REASON), 'answer panel renders the projected local reason');
+    assert.ok(!answerHtml.includes('держим баланс'), 'raw model reason never reaches the answer panel');
+}
+
+// --- 10a. #491: protected projection through the real UI path -----------------
+{
+    const cases = [
+        {
+            name: 'malformed action',
+            advisorAnswer: {
+                available: true, adviceId: 'adv-bad-ui', mode: 'adjust',
+                changes: [{ control: 'corner', value: '9недопустимо' }],
+                confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
+            },
+            reason: MALFORMED_CHANGE_REASON,
+            absent: ['corner', '9недопустимо'],
+            apply: false
+        },
+        {
+            name: 'canon-blocked action',
+            advisorAnswer: {
+                available: true, adviceId: 'adv-canon-ui', mode: 'switch',
+                preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+                confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
+            },
+            ruleDecision: makeRow8CanonDecision(),
+            reason: MALFORMED_PRESET_REASON,
+            absent: ['Emery Balanced Base', 'Emery_BalancedBase_v11'],
+            apply: false
+        },
+        {
+            name: 'valid corner adjustment',
+            advisorAnswer: {
+                available: true, adviceId: 'adv-corner-ui', mode: 'adjust',
+                changes: [{ control: 'corner', value: '2' }],
+                confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
+            },
+            reason: PROTECTED_ADJUST_REASON,
+            present: ['corner: 2', 'id="slf-llm-apply-adjust"'],
+            absent: [],
+            apply: true
+        }
+    ];
+
+    for (const scenario of cases) {
+        const run = makeUiContext({
+            advisorAnswer: scenario.advisorAnswer,
+            ruleDecision: scenario.ruleDecision || null
+        });
+        await run.llmButton.onclick();
+        assert.equal(run.advisorCalls.length, 1, `${scenario.name}: one advisor request`);
+        const html = lastNodeHtml(run, 'slf-llm-second-opinion-answer');
+        assert.ok(html.includes(scenario.reason), `${scenario.name}: local reason rendered`);
+        assert.ok(html.includes('Локальное пояснение:'), `${scenario.name}: local reason labeled`);
+        assert.ok(!html.includes(ROLE_PARAPHRASE), `${scenario.name}: raw model prose never rendered`);
+        for (const text of scenario.present || []) {
+            assert.ok(html.includes(text), `${scenario.name}: rendered ${text}`);
+        }
+        for (const text of scenario.absent) {
+            assert.ok(!html.includes(text), `${scenario.name}: rejected ${text} never rendered`);
+        }
+        if (scenario.apply) {
+            assert.ok(!html.includes('slf-llm-apply-btn'), `${scenario.name}: no preset apply control`);
+        } else {
+            assert.ok(!html.includes('slf-llm-apply-adjust') && !html.includes('slf-llm-apply-btn'),
+                `${scenario.name}: no apply control remains`);
+        }
+        assert.equal(scenario.advisorAnswer.reason, ROLE_PARAPHRASE,
+            `${scenario.name}: projection never mutates the raw advisor answer`);
+    }
+}
+
+{
+    // A semantic paraphrase with none of the old role/control tokens must be
+    // replaced before it reaches the panel, history, or the next request.
+    assert.ok(!/ПИ|7|8|угловые/i.test(ROLE_PARAPHRASE),
+        'paraphrase fixture contains none of the old role/control tokens');
+    const rawAnswer = {
+        available: true, adviceId: 'adv-paraphrase', mode: 'switch',
+        preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+        confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
+    };
+    const run = makeUiContext({ advisorAnswer: rawAnswer });
+    const userTurns = ['Соперник давит справа', 'Обсудим ПИ, 7, 8 и угловые'];
+
+    run.chatInput.value = userTurns[0];
+    await run.chatSend.onclick();
+    assert.deepEqual(
+        Array.from(run.advisorCalls[0].payload.dialog, ({ role, text }) => ({ role, text })),
+        [{ role: 'user', text: userTurns[0] }],
+        'first request keeps the user-authored turn unchanged'
+    );
+    let turns = run.context.STATE.llmDialogByGame['g-123'];
+    assert.deepEqual(
+        Array.from(turns, ({ role, text }) => ({ role, text })),
+        [
+            { role: 'user', text: userTurns[0] },
+            { role: 'assistant', text: PROTECTED_SWITCH_REASON }
+        ],
+        'assistant history stores only the projected explanation'
+    );
+    assert.ok(!lastNodeHtml(run, 'slf-llm-second-opinion-answer').includes(ROLE_PARAPHRASE),
+        'paraphrase never reaches the answer panel');
+    assert.ok(!lastNodeHtml(run, 'slf-llm-chat').includes(ROLE_PARAPHRASE),
+        'paraphrase never reaches the chat panel');
+
+    run.chatInput.value = userTurns[1];
+    await run.chatSend.onclick();
+    const nextPayload = run.advisorCalls[1].payload;
+    assert.deepEqual(
+        Array.from(nextPayload.dialog, ({ role, text }) => ({ role, text })),
+        [
+            { role: 'user', text: userTurns[0] },
+            { role: 'assistant', text: PROTECTED_SWITCH_REASON },
+            { role: 'user', text: userTurns[1] }
+        ],
+        'next request resends the projected assistant turn and unchanged user turns'
+    );
+    assert.ok(!JSON.stringify(nextPayload).includes(ROLE_PARAPHRASE),
+        'paraphrase never reaches the subsequent request payload');
+    turns = run.context.STATE.llmDialogByGame['g-123'];
+    assert.deepEqual(
+        Array.from(turns, ({ role, text }) => ({ role, text })),
+        [
+            { role: 'user', text: userTurns[0] },
+            { role: 'assistant', text: PROTECTED_SWITCH_REASON },
+            { role: 'user', text: userTurns[1] },
+            { role: 'assistant', text: PROTECTED_SWITCH_REASON }
+        ],
+        'user-authored turns remain unchanged across projection and resend'
+    );
+    assert.ok(!JSON.stringify(turns).includes(ROLE_PARAPHRASE),
+        'paraphrase never enters assistant history');
+    assert.equal(rawAnswer.reason, ROLE_PARAPHRASE, 'projection never mutates the raw answer');
+}
+
+{
+    // Foreign history is the contrast: model prose is preserved and resent.
+    const run = makeUiContext({ foreign: true });
+    const userTurns = ['Анализ хозяев', 'Что изменить в защите'];
+    run.chatInput.value = userTurns[0];
+    await run.chatSend.onclick();
+    let turns = run.context.STATE.llmDialogByGame['g-foreign'];
+    assert.deepEqual(
+        Array.from(turns, ({ role, text }) => ({ role, text })),
+        [
+            { role: 'user', text: userTurns[0] },
+            { role: 'assistant', text: 'держим баланс' }
+        ],
+        'foreign assistant history keeps the model reason'
+    );
+    assert.ok(lastNodeHtml(run, 'slf-llm-chat').includes('держим баланс'),
+        'foreign chat panel keeps the model reason');
+    assert.ok(!lastNodeHtml(run, 'slf-llm-chat').includes('Локальное пояснение:'),
+        'foreign history is not mislabeled as local');
+
+    run.chatInput.value = userTurns[1];
+    await run.chatSend.onclick();
+    const nextPayload = run.advisorCalls[1].payload;
+    assert.deepEqual(
+        Array.from(nextPayload.dialog, ({ role, text }) => ({ role, text })),
+        [
+            { role: 'user', text: userTurns[0] },
+            { role: 'assistant', text: 'держим баланс' },
+            { role: 'user', text: userTurns[1] }
+        ],
+        'foreign model prose and user-authored turns are resent unchanged'
+    );
+    assert.ok(lastNodeHtml(run, 'slf-llm-second-opinion-answer').includes('держим баланс'),
+        'foreign answer panel keeps the model reason');
+    assert.ok(!lastNodeHtml(run, 'slf-llm-second-opinion-answer').includes('Локальное пояснение:'),
+        'foreign answer is not replaced by a local explanation');
 }
 
 {
@@ -1007,7 +1390,7 @@ function lastNodeHtml(run, id) {
         return {
             available: true, adviceId: 'adv-2', preset: 'Emery_BalancedBase_v11',
             presetLabel: 'Emery Balanced Base', confidence: 'medium',
-            reason: 'держим баланс', model: 'test-model', latencyMs: 100
+            reason: ROLE_PARAPHRASE, model: 'test-model', latencyMs: 100
         };
     };
     const retryBtn = { id: 'slf-llm-chat-retry', disabled: false };
@@ -1021,9 +1404,16 @@ function lastNodeHtml(run, id) {
     assert.equal(retryPayload.dialog[0].text, 'жми выше');
     const turns = run.context.STATE.llmDialogByGame['g-123'];
     assert.deepEqual([...turns].map(t => t.role), ['user', 'assistant'], 'assistant added once, no duplicated user turn');
+    assert.deepEqual(
+        { role: turns[1].role, text: turns[1].text },
+        { role: 'assistant', text: PROTECTED_SWITCH_REASON },
+        'retry stores the projected local reason'
+    );
 
     answerHtml = lastNodeHtml(run, 'slf-llm-second-opinion-answer');
     assert.ok(answerHtml.includes('slf-llm-apply-btn'), 'successful retry renders the answer');
+    assert.ok(answerHtml.includes(PROTECTED_SWITCH_REASON), 'retry panel renders the projected local reason');
+    assert.ok(!answerHtml.includes(ROLE_PARAPHRASE), 'retry panel never renders raw model prose');
     assert.ok(!answerHtml.includes('slf-llm-chat-retry'), 'retry control gone after success');
 }
 
@@ -1187,7 +1577,14 @@ function lastNodeHtml(run, id) {
 // The one-shot «🤖 LLM» button and the chat send both go through
 // requestLlmSecondOpinionFresh: neither may silently refuse an early match.
 {
-    const run = makeUiContext({ decideRule: false });
+    const run = makeUiContext({
+        decideRule: false,
+        advisorAnswer: {
+            available: true, adviceId: 'adv-partial-ui', mode: 'switch',
+            preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+            confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'test-model', latencyMs: 100
+        }
+    });
     assert.equal(run.snapshot.ruleDecision, undefined, 'fixture: the ladder stamped no decision');
     // A stale decision from a previous game must not be resurrected.
     run.context.STATE.lastRuleDecision = makeRuleDecision();
@@ -1207,7 +1604,9 @@ function lastNodeHtml(run, id) {
         html.includes('Предварительный совет на неполных данных (правила не дали решения)'),
         `answer rendered with the preliminary marker: ${html}`
     );
-    assert.ok(html.includes('держим баланс'), 'model reason rendered');
+    assert.ok(html.includes(PROTECTED_PARTIAL_SWITCH_REASON), 'partial panel renders the projected local reason');
+    assert.ok(html.includes('Локальное пояснение:'), 'partial local reason is labeled');
+    assert.ok(!html.includes(ROLE_PARAPHRASE), 'partial panel never renders raw model prose');
     assert.ok(html.includes('slf-llm-apply-btn'), 'apply button kept (explicit click only)');
     assert.ok(!html.includes('LLM недоступен'), 'the old "no decision" refusal is gone');
 }
