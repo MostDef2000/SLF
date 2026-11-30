@@ -83,7 +83,7 @@ const PROTECTED_SWITCH_REASON = 'Локальная оценка ситуаци�
 const PROTECTED_PARTIAL_SWITCH_REASON = 'Локальная оценка: подходит пресет Emery Balanced Base.';
 const PROTECTED_ADJUST_REASON = 'Локальная оценка ситуации «active_control»: точечная подстройка corner: 2.';
 const MALFORMED_CHANGE_REASON = 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.';
-const MALFORMED_PRESET_REASON = 'Локальная оценка: модель предложила неподходящий пресет, совет не применён.';
+const MALFORMED_PRESET_REASON = 'Локальная оценка: Не применено — выбранный пресет не реализует строку 8 канона точно.';
 const ROLE_PARAPHRASE = 'Пусть фланговый защитник давит первым, а второй фланговый исполнитель отвечает за стандартные положения.';
 
 // Realistic shapes copied from cah-decision-core.evaluate() and the

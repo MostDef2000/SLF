@@ -423,7 +423,17 @@ const LLMSecondOpinion = {
         const preset = typeof answer.preset === 'string' ? answer.preset : '';
         const mode = typeof answer.mode === 'string' ? answer.mode : '';
         const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
-        const nonActionablePreset = { actionable: false, reason: 'Локальная оценка: модель предложила неподходящий пресет, совет не применён.' };
+        // #492: a canon-rejected switch must still explain itself with the
+        // mandated non-actionable wording («Не применено» + «канона»), naming
+        // the canon row when one is known and never echoing the rejected
+        // preset id/label or any model prose.
+        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
+        const nonActionablePreset = {
+            actionable: false,
+            reason: canonRow
+                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
+                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
+        };
         if (mode === 'adjust' || changes.length) {
             if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
                 return nonActionableChange;
