@@ -439,6 +439,9 @@ async function loadLlm() {
     assert.equal(payload.canonReference.situationText, canonDecision.situationText, 'verbatim situation text');
     assert.equal(payload.canonReference.legend.length, 8, 'all eight legend lines');
     assert.equal(payload.canonReference.vector.build_temp, '1', 'selected vector');
+    assert.ok(payload.canonReference.evidence.includes(
+        'Точного switch для строки 8 нет — переключение запрещено, предлагай adjust.'
+    ), 'row 8 reference evidence tells the advisor to adjust instead of switching');
     assert.ok(!payload.developerHints.includes(canonDecision.situationText), 'canon is NOT smuggled into developerHints');
     assert.equal(payload.developerHints.length, 1, 'developerHints keeps only page hints');
     // #477 P1-5: candidates travel in the reference channel (bounded), so the
@@ -490,6 +493,9 @@ async function loadLlm() {
         registry
     });
     assert.equal(row1Payload.canonReference.matchedId, 1);
+    assert.ok(row1Payload.canonReference.evidence.includes(
+        'Точный switch для строки 1: Emery_BalancedBase_v11.'
+    ), 'resolved row 1 reference advertises its exact switch');
     const eligibleSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'row 1', model: 'm', latencyMs: 10 });
     assert.ok(eligibleSwitch.includes('id="slf-llm-apply-btn"'), 'exact canon-mapped preset switch is actionable');
     const ineligibleSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Conte_WideChannels_v11', confidence: 'medium', reason: 'row 1', model: 'm', latencyMs: 10 });

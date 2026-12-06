@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { test } from 'node:test';
 import vm from 'node:vm';
 
 // LLM second-opinion module contract (specs/434-llm-tactical-advisor, F1).
@@ -84,6 +85,7 @@ const PROTECTED_PARTIAL_SWITCH_REASON = 'Локальная оценка: под
 const PROTECTED_ADJUST_REASON = 'Локальная оценка ситуации «active_control»: точечная подстройка corner: 2.';
 const MALFORMED_CHANGE_REASON = 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.';
 const MALFORMED_PRESET_REASON = 'Локальная оценка: Не применено — выбранный пресет не реализует строку 8 канона точно.';
+const CURRENT_PRESET_NO_OP_REASON = 'Локальная оценка ситуации «Взлом автобуса»: модель согласна с текущим пресетом — менять нечего.';
 const ROLE_PARAPHRASE = 'Пусть фланговый защитник давит первым, а второй фланговый исполнитель отвечает за стандартные положения.';
 
 // Realistic shapes copied from cah-decision-core.evaluate() and the
@@ -131,6 +133,13 @@ function makeRow8CanonDecision() {
                 vector: { build_type: '3', build_temp: '1', build_long: '2', build_fast: '3', style: '3' }
             }
         }
+    };
+}
+
+function makeRow1Canon(canon) {
+    return {
+        ...canon, id: 1, situationText: 'Равный матч',
+        vector: { build_type: '2', build_temp: '2', build_long: '2', build_fast: '2', style: '3' }
     };
 }
 
@@ -587,31 +596,89 @@ function projectFixture(answer, options = {}) {
     return { LLM, payload, projected, raw: answer };
 }
 
+// #493: exercise insertion with an already full legacy evidence budget.
+{
+    const decision = makeRow8CanonDecision();
+    const legacyEvidence = Array.from({ length: 21 }, (_, i) => `Основание ${i}`);
+    const canon = { ...decision.finalTactic.canon, evidence: [null, ...legacyEvidence] };
+    const legacyBytes = JSON.stringify(legacyEvidence.slice(0, 20));
+    const build = (LLM, canon, registry) => LLM.buildPayload({
+        snapshot: makeSnapshot(), ruleDecision: { ...decision, finalTactic: { canon } }, registry
+    });
+
+    for (const [reference, note] of [
+        [canon, 'Точного switch для строки 8 нет — переключение запрещено, предлагай adjust.'],
+        [makeRow1Canon(canon), 'Точный switch для строки 1: Emery_BalancedBase_v11.']
+    ]) {
+        test(`#493 row ${reference.id}: exact-switch note leads bounded payload evidence`, () => {
+            const { LLM } = loadModule();
+            const { evidence } = build(LLM, reference, REAL_REGISTRY).canonReference;
+            assert.equal(evidence[0], note);
+            assert.ok(evidence[0].length <= 120);
+            assert.ok(evidence.length <= 20);
+            assert.deepEqual(Array.from(evidence.slice(1)), legacyEvidence.slice(0, 19));
+        });
+    }
+
+    test('#493 evidence advertises matching exact contracts, not control or priority drift', () => {
+        const { LLM } = loadModule();
+        const exact = { canon: { row: 8, variant: 'default', exact: true } };
+        const matching = { ...canon.vector, priority: [] };
+        const registry = {
+            ...REAL_REGISTRY,
+            roleContracts: { Match: exact, DriftControl: exact, DriftPriority: exact },
+            presets: {
+                Match: matching,
+                DriftControl: { ...matching, build_temp: '2' },
+                DriftPriority: { ...matching, priority: ['left'] }
+            }
+        };
+        const { evidence } = build(LLM, canon, registry).canonReference;
+        assert.equal(evidence[0], 'Точный switch для строки 8: Match.');
+    });
+
+    test('#493 legacy canon evidence remains byte-identical without eligibility context', () => {
+        const { LLM } = loadModule();
+        // A payload cannot build without a registry; exercise the reference
+        // directly before the module has seen any registry.
+        assert.equal(JSON.stringify(LLM.buildCanonReference(canon).evidence), legacyBytes, 'no registry');
+        const { id, ...withoutId } = canon;
+        assert.equal(JSON.stringify(build(LLM, withoutId, REAL_REGISTRY).canonReference.evidence),
+            legacyBytes, 'no canon.id');
+        assert.equal(JSON.stringify(build(LLM, { ...canon, status: 'ambiguous' }, REAL_REGISTRY).canonReference.evidence),
+            legacyBytes, 'non-matched canon');
+    });
+}
+
 {
     const rawSwitch = {
         available: true, adviceId: 'adv-switch', mode: 'switch',
         preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
         confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
     };
-    const { LLM, payload, projected: projectedSwitch } = projectFixture(rawSwitch);
-    assert.notEqual(projectedSwitch, rawSwitch, 'projection returns a shallow copy, not the model object');
-    assert.equal(rawSwitch.reason, 'сырой текст модели', 'projection never mutates the raw answer');
-    assert.equal(projectedSwitch.reason, PROTECTED_SWITCH_REASON, 'protected switch gets the local explanation');
-    assert.equal(projectedSwitch.reasonLocal, true, 'local reason is marked for the renderer');
-    assert.equal(projectedSwitch.adviceId, 'adv-switch', 'adviceId survives projection');
-    assert.equal(projectedSwitch.preset, 'Emery_BalancedBase_v11', 'valid preset survives projection');
-    const switchHtml = LLM.renderAnswer(projectedSwitch, { payload });
-    assert.ok(switchHtml.includes('Локальное пояснение:'), 'panel labels the projected reason as local');
-    assert.ok(switchHtml.includes(PROTECTED_SWITCH_REASON), 'panel renders the local switch explanation');
-    assert.ok(!switchHtml.includes('сырой текст модели'), 'raw model prose never reaches the panel');
-    assert.ok(switchHtml.includes('id="slf-llm-apply-btn"'), 'valid switch keeps its explicit-click apply control');
+    test('#493 valid-current switch without canon remains actionable', () => {
+        const { LLM, payload, projected: projectedSwitch } = projectFixture(rawSwitch);
+        assert.equal(payload.currentPreset, rawSwitch.preset);
+        assert.equal(projectedSwitch.mode, 'switch');
+        assert.notEqual(projectedSwitch, rawSwitch, 'projection returns a shallow copy, not the model object');
+        assert.equal(rawSwitch.reason, 'сырой текст модели', 'projection never mutates the raw answer');
+        assert.equal(projectedSwitch.reason, PROTECTED_SWITCH_REASON, 'protected switch gets the local explanation');
+        assert.equal(projectedSwitch.reasonLocal, true, 'local reason is marked for the renderer');
+        assert.equal(projectedSwitch.adviceId, 'adv-switch', 'adviceId survives projection');
+        assert.equal(projectedSwitch.preset, 'Emery_BalancedBase_v11', 'valid preset survives projection');
+        const switchHtml = LLM.renderAnswer(projectedSwitch, { payload });
+        assert.ok(switchHtml.includes('Локальное пояснение:'), 'panel labels the projected reason as local');
+        assert.ok(switchHtml.includes(PROTECTED_SWITCH_REASON), 'panel renders the local switch explanation');
+        assert.ok(!switchHtml.includes('сырой текст модели'), 'raw model prose never reaches the panel');
+        assert.ok(switchHtml.includes('id="slf-llm-apply-btn"'), 'valid switch keeps its explicit-click apply control');
+    });
 
     const rawAdjust = {
         available: true, adviceId: 'adv-adjust', mode: 'adjust',
         changes: [{ control: 'corner', value: '2' }],
         confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
     };
-    const { projected: projectedAdjust, payload: adjustPayload } = projectFixture(rawAdjust);
+    const { LLM, projected: projectedAdjust, payload: adjustPayload } = projectFixture(rawAdjust);
     assert.equal(projectedAdjust.reason, PROTECTED_ADJUST_REASON, 'protected adjust names the validated change locally');
     assert.equal(projectedAdjust.reasonLocal, true, 'local adjust reason is marked');
     assert.equal(projectedAdjust.adviceId, 'adv-adjust', 'adjust adviceId survives projection');
@@ -648,20 +715,82 @@ function projectFixture(answer, options = {}) {
     }
 
     const canonDecision = makeRow8CanonDecision();
-    const rawCanonBlocked = {
-        available: true, adviceId: 'adv-canon', mode: 'switch',
-        preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
-        confidence: 'medium', reason: 'сырой текст модели', model: 'm', latencyMs: 100
-    };
-    const { projected: canonBlocked, payload: canonPayload } = projectFixture(rawCanonBlocked, { ruleDecision: canonDecision });
-    assert.equal(canonBlocked.reason, MALFORMED_PRESET_REASON, 'canon-blocked switch gets the fixed local message');
-    assert.equal(canonBlocked.mode, 'info', 'canon-blocked switch is non-actionable');
-    assert.ok(!Object.prototype.hasOwnProperty.call(canonBlocked, 'preset'), 'canon-blocked preset is stripped');
-    assert.ok(!canonBlocked.reason.includes('Emery Balanced Base'), 'rejected preset label is not echoed');
-    const canonHtml = LLM.renderAnswer(canonBlocked, { payload: canonPayload });
-    assert.ok(canonHtml.includes(MALFORMED_PRESET_REASON), 'canon-blocked fixed message is rendered');
-    assert.ok(!canonHtml.includes('Emery Balanced Base') && !canonHtml.includes('slf-llm-apply-btn'),
-        'canon-blocked preset and apply control never reach the panel');
+    const differentPreset = 'Guardiola_PositionalSiege_v11';
+    const rejectionText = /Не применено|канона/;
+    const emery = rawSwitch.preset;
+    for (const [name, applied, recommended, preset, reason] of [
+        ['applied preset despite different recommendation', emery, differentPreset, emery, CURRENT_PRESET_NO_OP_REASON],
+        ['applied preset without recommendation', emery, null, emery, CURRENT_PRESET_NO_OP_REASON],
+        ['different non-exact preset', emery, emery, differentPreset, MALFORMED_PRESET_REASON],
+        ['recommendation is not the applied preset', emery, differentPreset, differentPreset, MALFORMED_PRESET_REASON],
+        ['missing applied preset cannot fall back to recommendation', null, differentPreset, differentPreset, MALFORMED_PRESET_REASON]
+    ]) {
+        test(`#493 row 8 projection: ${name}`, () => {
+            const presetLabel = preset === emery ? rawSwitch.presetLabel : 'Guardiola Positional Siege';
+            const ruleDecision = {
+                ...canonDecision,
+                action: { ...canonDecision.action, preset: recommended },
+                telemetry: { currentPreset: applied }
+            };
+            const { LLM, projected, payload } = projectFixture(
+                { ...rawSwitch, adviceId: 'adv-canon', preset, presetLabel }, { ruleDecision }
+            );
+            assert.equal(payload.canonReference.matchedId, 8);
+            assert.equal(payload.currentPreset, applied);
+            assert.equal(payload.ruleDecision.preset, recommended);
+            assert.equal(projected.reason, reason);
+            assert.equal(projected.reasonLocal, true);
+            assert.equal(projected.mode, 'info', 'canon-blocked switch is non-actionable');
+            assert.ok(!Object.prototype.hasOwnProperty.call(projected, 'preset'), 'canon-blocked preset is stripped');
+            assert.ok(!Object.hasOwn(projected, 'presetLabel'), 'canon-blocked preset label is stripped');
+            assert.ok(!projected.reason.includes(presetLabel), 'rejected preset label is not echoed');
+            const html = LLM.renderAnswer(projected, { payload });
+            assert.ok(html.includes(reason), 'fixed local message is rendered');
+            assert.doesNotMatch(html, reason === CURRENT_PRESET_NO_OP_REASON ? rejectionText : /менять нечего/,
+                'the opposite outcome never renders');
+            assert.ok(!html.includes(presetLabel) && !html.includes(preset), 'canon-blocked preset never reaches the panel');
+            assert.ok(!html.includes('slf-llm-apply-btn') && !html.includes('slf-llm-apply-adjust'),
+                'canon-blocked switch exposes no apply control');
+        });
+    }
+
+    const eligibleRole = 'Guardiola_PressCooldown_v11';
+    const row8 = canonDecision.finalTactic.canon;
+    const schema = row8.schema;
+    const addition = { schema, status: 'addition', eligibleRole, situationText: 'Прессинг-усталость' };
+    for (const canon of [addition, ...['ambiguous', 'missing_inputs', 'no_match'].map(status => ({ schema, status }))]) {
+        test(`#493 ${canon.status}: ineligible proposed preset already applied is a no-op`, () => {
+            const ruleDecision = { ...canonDecision, finalTactic: { canon } };
+            const { LLM, projected, payload } = projectFixture(rawSwitch, { ruleDecision });
+            assert.equal(payload.currentPreset, rawSwitch.preset);
+            assert.equal(payload.canonReference.status, canon.status);
+            const situation = canon.situationText || 'active_control';
+            const reason = `Локальная оценка ситуации «${situation}»: модель согласна с текущим пресетом — менять нечего.`;
+            assert.equal(projected.reason, reason);
+            assert.equal(projected.mode, 'info');
+            assert.ok(!Object.hasOwn(projected, 'preset') && !Object.hasOwn(projected, 'presetLabel'));
+            const html = LLM.renderAnswer(projected, { payload });
+            assert.ok(html.includes(reason));
+            assert.doesNotMatch(html, /Не применено|канона|slf-llm-apply-(btn|adjust)/);
+        });
+    }
+
+    for (const [name, canon, preset, presetLabel] of [
+        ['eligible addition', addition, eligibleRole, 'Guardiola Press Cooldown'],
+        ['exact row 1', makeRow1Canon(row8), emery, rawSwitch.presetLabel]
+    ]) {
+        test(`#493 ${name}: valid proposed preset already applied stays actionable`, () => {
+            const ruleDecision = {
+                ...canonDecision, telemetry: { currentPreset: preset }, finalTactic: { canon }
+            };
+            const { LLM, projected, payload } = projectFixture({ ...rawSwitch, preset, presetLabel }, { ruleDecision });
+            assert.equal(payload.currentPreset, preset);
+            assert.equal(projected.mode, 'switch');
+            assert.equal(projected.preset, preset);
+            assert.equal(projected.reason, `Локальная оценка ситуации «${canon.situationText}»: подходит пресет ${presetLabel}.`);
+            assert.ok(LLM.renderAnswer(projected, { payload }).includes('id="slf-llm-apply-btn"'));
+        });
+    }
 
     const rawPartial = { ...rawSwitch, adviceId: 'adv-partial', reason: 'сырой текст модели' };
     const { projected: partialProjected, payload: partialPayload } = projectFixture(rawPartial, {
@@ -1173,15 +1302,16 @@ function lastNodeHtml(run, id) {
             apply: false
         },
         {
-            name: 'canon-blocked action',
+            name: 'canon-blocked current preset is a no-op',
             advisorAnswer: {
                 available: true, adviceId: 'adv-canon-ui', mode: 'switch',
                 preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
                 confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
             },
-            ruleDecision: makeRow8CanonDecision(),
-            reason: MALFORMED_PRESET_REASON,
-            absent: ['Emery Balanced Base', 'Emery_BalancedBase_v11'],
+            ruleDecision: { ...makeRow8CanonDecision(), action: { preset: 'Guardiola_PositionalSiege_v11' } },
+            appliedPreset: 'Emery_BalancedBase_v11',
+            reason: CURRENT_PRESET_NO_OP_REASON,
+            absent: ['Emery Balanced Base', 'Emery_BalancedBase_v11', 'Не применено', 'канона'],
             apply: false
         },
         {
@@ -1198,13 +1328,17 @@ function lastNodeHtml(run, id) {
         }
     ];
 
-    for (const scenario of cases) {
+    for (const scenario of cases) await test(`protected advisor UI: ${scenario.name}`, async () => {
         const run = makeUiContext({
             advisorAnswer: scenario.advisorAnswer,
             ruleDecision: scenario.ruleDecision || null
         });
         await run.llmButton.onclick();
         assert.equal(run.advisorCalls.length, 1, `${scenario.name}: one advisor request`);
+        if (scenario.appliedPreset) {
+            assert.equal(run.advisorCalls[0].payload.currentPreset, scenario.appliedPreset);
+            assert.equal(scenario.advisorAnswer.preset, scenario.appliedPreset);
+        }
         const html = lastNodeHtml(run, 'slf-llm-second-opinion-answer');
         assert.ok(html.includes(scenario.reason), `${scenario.name}: local reason rendered`);
         assert.ok(html.includes('Локальное пояснение:'), `${scenario.name}: local reason labeled`);
@@ -1223,7 +1357,7 @@ function lastNodeHtml(run, id) {
         }
         assert.equal(scenario.advisorAnswer.reason, ROLE_PARAPHRASE,
             `${scenario.name}: projection never mutates the raw advisor answer`);
-    }
+    });
 }
 
 {
@@ -1840,4 +1974,4 @@ function lastNodeHtml(run, id) {
         `unavailable bridge reported honestly: ${JSON.stringify(noBridge.logs)}`);
 }
 
-console.log('test-llm-second-opinion: all assertions passed');
+console.log('test-llm-second-opinion: inline assertions passed');
