@@ -16,6 +16,10 @@ ROOT = Path.cwd()
 ARTIFACT = ROOT / "releases" / "latest.user.js"
 VERSION_MANIFEST = json.loads((ROOT / "data" / "version.json").read_text(encoding="utf-8"))
 EXPECTED_VERSION = VERSION_MANIFEST["scriptVersion"]
+CURRENT_PRESET_NO_OP = (
+    "Локальная оценка ситуации «Взлом автобуса»: "
+    "модель согласна с текущим пресетом — менять нечего."
+)
 FIXTURES = ROOT / "tests" / "browser" / "fixtures"
 ARTIFACTS = ROOT / "tests" / "browser" / "artifacts"
 
@@ -141,15 +145,14 @@ def fixture_server():
         thread.join(timeout=5)
 
 
-def browser_init_script(api_mode: str) -> str:
-    # Ф2a (#441): the advisor stub returns an AVAILABLE answer carrying a preset
-    # + adviceId, so the LLM button renders #slf-llm-apply-btn with its data
-    # attributes. The preset is a real registry id so the apply path is honest.
+def browser_init_script(api_mode: str, advisor_preset: str = "Emery_BalancedBase_v11") -> str:
+    # Return an available switch to a real registry preset, so the exact
+    # bundle decides whether the proposed switch is actionable.
     advisor_answer = json.dumps({
         "available": True,
         "adviceId": "e2e-advice-123",
-        "preset": "Emery_BalancedBase_v11",
-        "presetLabel": "Emery Balanced Base",
+        "preset": advisor_preset,
+        "presetLabel": "Emery Balanced Base" if advisor_preset == "Emery_BalancedBase_v11" else "Guardiola Positional Siege",
         "confidence": "high",
         "reason": "Тестовый совет",
         "model": "test-model",
@@ -289,19 +292,22 @@ def inject_exact_artifact(page: Page):
     assert_runtime_version(page)
 
 
-def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: str, assertions):
+def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: str, assertions, advisor_preset: str = "Emery_BalancedBase_v11"):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     context = browser.new_context(locale="ru-RU")
     context.tracing.start(screenshots=True, snapshots=True, sources=True)
     page = context.new_page()
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
-    page.add_init_script(browser_init_script(api_mode))
+    page.add_init_script(browser_init_script(api_mode, advisor_preset))
 
     try:
         page.goto(base_url + path, wait_until="domcontentloaded")
         if name == "owned-live":
             page.evaluate("document.querySelector('.score_board').innerHTML = '<div class=\"indarkbig\"><span>1</span><span>0</span></div>'")
+        row8_advisor_case = name in ("owned-live", "fm2026-compact-recommendation", "fm2026-compact-different-preset-rejected")
+        if row8_advisor_case:
+            seed_applied_emery_preset(page)
         if name == "finished-ambiguous":
             page.evaluate("""() => {
                 const extra = document.createElement('span');
@@ -310,6 +316,17 @@ def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: st
                 document.querySelector('.match_content').appendChild(extra);
             }""")
         inject_exact_artifact(page)
+        if row8_advisor_case:
+            # The rule engine's signature table has legacy IDs only. Supply
+            # the real registry signature so it detects the already-set DOM
+            # controls without stubbing the decision or rewriting the payload.
+            page.evaluate(
+                """id => {
+                    window.SLFCurrentActionHintEngine.TACTIC_SIGNATURES[id] =
+                        window.SLFActivePresetRegistry.presets[id];
+                }""",
+                RELEASE_PRESET_ID,
+            )
         assertions(page)
         assert_clean_runtime(page, page_errors)
         context.tracing.stop()
@@ -413,6 +430,30 @@ def add_tactic_radio_grid(page: Page):
     )
 
 
+def seed_applied_emery_preset(page: Page):
+    # Seed the page's already-applied controls, not the advisor payload or
+    # the rule recommendation. Snapshot capture must detect Emery from the DOM.
+    page.evaluate("""
+        () => {
+          for (const name of ['press_line', 'press_intense', 'pass_risk']) {
+            document.querySelector(`input[name="${name}"]:checked`).value = '2';
+          }
+          for (const box of document.querySelectorAll('input[name^="priority_"]')) box.checked = false;
+          for (const toggle of document.querySelectorAll('.tc-seg button[data-option^="priority_"][aria-pressed]')) {
+            toggle.setAttribute('aria-pressed', 'false');
+          }
+        }""")
+
+
+def assert_row8_advisor_applied_emery(page: Page):
+    advisor_requests = [row for row in request_rows(page) if row["url"].endswith("/api/advisor")]
+    assert len(advisor_requests) == 1, advisor_requests
+    advisor_payload = json.loads(advisor_requests[0]["data"])
+    assert advisor_payload["canonReference"]["matchedId"] == 8, advisor_payload
+    assert advisor_payload["currentPreset"] == RELEASE_PRESET_ID, advisor_payload
+    return advisor_payload
+
+
 def apply_fm2026_preset(page: Page, preset_id: str):
     add_tactic_radio_grid(page)
     page.wait_for_selector("#slf-tactics-dropdown select", timeout=10000)
@@ -492,16 +533,15 @@ def assert_fm2026_priority_release(page: Page):
     assert page.evaluate(PRIORITY_READBACK_JS) == []
 
 
-def assert_fm2026_compact_recommendation(page: Page):
+def assert_fm2026_compact_recommendation(page: Page, *, expect_no_op: bool = True):
     # Ф2a (#441) — REPLACED contract. The original case asserted the compact
     # recommendation block (#slf-parser-recommendation [data-slf-rec-section=
     # "combined"]) rendered by the manual-hint click. That block is no longer
     # produced by any UI entry: the manual hint button is retired, and the LLM
     # path renders the answer container instead (it never writes the combined
     # rec block). The closest still-true contract assertion: the LLM button —
-    # the new primary entry — runs the fresh pipeline and renders the answer
-    # container, which for an available advisor answer carrying a preset carries
-    # the one-click apply button with its data attributes.
+    # the new primary entry — runs the fresh pipeline and renders the answer.
+    # Row 8 must expose no apply button for either ineligible proposal.
     # #479 R1/NFR: the dedicated parse status must stay readable in the dark
     # design — a long confirmation message must not be clipped or squeezed by
     # the flex panel.
@@ -537,12 +577,20 @@ def assert_fm2026_compact_recommendation(page: Page):
       };
     }""")
     assert structure["answer"], "LLM answer container missing"
-    # #477: with a matched canon situation, a switch to a preset that does not
-    # realize that row is not actionable. The answer must explain the refusal
-    # and must not expose the legacy apply button.
-    assert "Не применено" in (structure["answerText"] or ""), structure
-    assert "канона" in (structure["answerText"] or ""), structure
+    advisor_payload = assert_row8_advisor_applied_emery(page)
+    assert advisor_payload["ruleDecision"]["preset"] == RELEASE_PRESET_ID, advisor_payload
+    answer_text = structure["answerText"] or ""
+    if expect_no_op:
+        assert CURRENT_PRESET_NO_OP in answer_text, structure
+        assert "Не применено" not in answer_text and "канона" not in answer_text, structure
+    else:
+        # #477: a different preset that cannot realize the matched row is
+        # still rejected with the same canon-specific explanation.
+        assert "Не применено" in answer_text, structure
+        assert "канона" in answer_text, structure
+        assert CURRENT_PRESET_NO_OP not in answer_text, structure
     assert not structure["applyBtn"], f"non-canon switch must not be actionable: {structure}"
+    assert page.locator("#slf-llm-apply-adjust").count() == 0
 
 
 def assert_pitch_background_static():
@@ -697,15 +745,15 @@ def assert_owned_live(page: Page):
     assert record["tacticalLab"]["assignment"]["experimentId"] == experiment_id
     assert record["tacticalLab"]["populationVersion"] == "slf_tactical_lab_561_p04"
 
-    # Ф2a (#441) + #477: the advisor answer is click-only. With a matched canon
-    # situation (row 8 in this fixture), a switch to a preset that does not
-    # realize that row is NOT actionable — the deterministic canon wins. The
-    # answer must say so and must not expose the legacy apply button.
+    # #493: the advisor proposed the current preset for matched row 8. This
+    # is a no-op, not an actionable switch or a canon refusal.
+    assert_row8_advisor_applied_emery(page)
     assert page.locator("#slf-llm-second-opinion-answer").count() == 1
     answer_text = page.locator("#slf-llm-second-opinion-answer").text_content() or ""
-    assert "Не применено" in answer_text, answer_text
-    assert "канона" in answer_text, answer_text
+    assert CURRENT_PRESET_NO_OP in answer_text, answer_text
+    assert "Не применено" not in answer_text and "канона" not in answer_text, answer_text
     assert page.locator("#slf-llm-apply-btn").count() == 0
+    assert page.locator("#slf-llm-apply-adjust").count() == 0
 
     page.evaluate("""
       const card = document.querySelector('.control_lineup[data-player="p-lw"]');
@@ -1715,6 +1763,8 @@ def main():
         ("fm2026-lab-ready", "/game.php?id=e2e-fm2026-a&fixture=fm2026", "success", assert_fm2026_lab_ready),
         ("fm2026-priority-release", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success", assert_fm2026_priority_release),
         ("fm2026-compact-recommendation", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success", assert_fm2026_compact_recommendation),
+        ("fm2026-compact-different-preset-rejected", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success",
+         lambda page: assert_fm2026_compact_recommendation(page, expect_no_op=False), "Guardiola_PositionalSiege_v11"),
         ("hybrid-priority-preflight-rejects-button-lane", "/game.php?id=e2e-hybrid-prio&fixture=fm2026", "success", assert_hybrid_priority_preflight_rejects_button_lane),
         ("hybrid-priority-checkbox-authoritative-apply", "/game.php?id=e2e-hybrid-prio&fixture=fm2026", "success", assert_hybrid_priority_checkbox_authoritative_apply),
         ("hybrid-lab-priority-free-genome-ready", "/game.php?id=e2e-hybrid-lab&fixture=fm2026", "success", assert_hybrid_lab_ready_priority_free_genome),
@@ -1726,8 +1776,8 @@ def main():
     with fixture_server() as base_url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
-            for name, path, api_mode, assertions in cases:
-                run_case(browser, base_url, name, path, api_mode, assertions)
+            for case in cases:
+                run_case(browser, base_url, *case)
             run_weekly_form_training_case(browser)
         finally:
             browser.close()

@@ -121,6 +121,49 @@ const LLMSecondOpinion = {
                     ? item.situationText.slice(0, 200)
                     : null
             })) : [];
+        const evidence = Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [];
+        // #493: for a matched row the reference channel states the exact-switch
+        // eligibility computed from the SAME role contracts the switch
+        // validator reads, so the advisor knows whether ANY preset may realize
+        // the row (and is told to propose adjust when none can). A missing
+        // registry or canon.id adds no note: the legacy payload stays
+        // byte-identical.
+        if (canon.status === 'matched' && canon.id != null) {
+            const registry = this.__lastRegistry
+                || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
+                || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
+            const contracts = registry && typeof registry.roleContracts === 'object' && registry.roleContracts
+                ? registry.roleContracts
+                : null;
+            if (contracts) {
+                const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
+                const lanes = Array.isArray(canon.priorityLanes) ? canon.priorityLanes : [];
+                const exactIds = Object.keys(contracts)
+                    .filter(id => {
+                        const mapping = contracts[id] && contracts[id].canon;
+                        if (!mapping || typeof mapping !== 'object' || mapping.exact !== true) return false;
+                        if (Number(mapping.row) !== Number(canon.id)) return false;
+                        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) return false;
+                        // #493: mirror validateSwitchAgainstCanon's stale-mapping
+                        // guards so a drifted exact mapping is never advertised as
+                        // exact: the declared preset controls must still equal the
+                        // selected manual vector and the priority lanes must match.
+                        const controls = registry.presets && registry.presets[id];
+                        if (!controls || !vector) return false;
+                        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
+                            if (String(controls[key]) !== String(vector[key])) return false;
+                        }
+                        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
+                        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) return false;
+                        return true;
+                    })
+                    .sort();
+                const note = exactIds.length
+                    ? `Точный switch для строки ${canon.id}: ${exactIds.join(', ')}.`
+                    : `Точного switch для строки ${canon.id} нет — переключение запрещено, предлагай adjust.`;
+                evidence.unshift(note.slice(0, 120));
+            }
+        }
         return {
             version: typeof canon.version === 'string' ? canon.version : null,
             title: 'Шпаргалка: построение атаки',
@@ -130,7 +173,7 @@ const LLMSecondOpinion = {
             situationText: typeof canon.situationText === 'string' ? canon.situationText : null,
             vector: vector ? Object.assign({}, vector) : null,
             legend: Array.isArray(canon.legend) ? canon.legend.filter(line => typeof line === 'string').slice(0, 8) : [],
-            evidence: Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [],
+            evidence: evidence.slice(0, 20),
             missingInputs: Array.isArray(canon.missingInputs) ? canon.missingInputs.filter(item => typeof item === 'string').slice(0, 10) : [],
             additions: Array.isArray(canon.additions) ? canon.additions.slice(0, 5) : [],
             candidates,
@@ -445,7 +488,23 @@ const LLMSecondOpinion = {
             return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
         }
         if (mode === 'switch' || preset) {
-            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) return nonActionablePreset;
+            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) {
+                // #493: a canon-rejected switch to the APPLIED preset is a no-op,
+                // not a rejection: the model agrees with what is already applied,
+                // so say so instead of blaming the preset. The applied preset is
+                // payload.currentPreset (telemetry.currentPreset at runtime); the
+                // recommendation (ruleDecision.action.preset) is NEVER used here —
+                // falling back to it would suppress a real change when the
+                // recommendation differs from the applied preset. A missing applied
+                // preset keeps the canon rejection. A valid switch (no canon or an
+                // exact match) never reaches this check.
+                const current = (options.payload && typeof options.payload.currentPreset === 'string' && options.payload.currentPreset)
+                    || '';
+                if (preset && preset === current) {
+                    return { actionable: false, reason: `Локальная оценка${situationText}: модель согласна с текущим пресетом — менять нечего.` };
+                }
+                return nonActionablePreset;
+            }
             const label = typeof answer.presetLabel === 'string' && answer.presetLabel.trim()
                 ? answer.presetLabel.trim()
                 : preset;
