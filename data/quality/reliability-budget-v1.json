@@ -6,7 +6,7 @@
     "maxParseMilliseconds": 1500
   },
   "bundle": {
-    "expectedModules": 96
+    "expectedModules": 95
   },
   "runtimeStaticInventory": {
     "maxSetIntervalCalls": 20,
