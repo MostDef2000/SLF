@@ -1,6 +1,8 @@
 # Spec — Weekly background form training
 
-Status: Active
+Status: Disabled (kept for reference)
+
+> Disabled by #495 (2026-12-09): the owner uses the site form on the main page; the module code is kept for reference and its entry point is commented out.
 
 ## Problem and decision
 

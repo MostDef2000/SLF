@@ -4,6 +4,8 @@
 // TOP 3 BY ТТД) and submits the three coach[] picks for every eligible club.
 // HOME TEAM IS DYNAMIC: the active team is captured at cycle start and restored.
 // No page-global save function and no debug export are provided.
+// 2026-12-09 (#495): disabled at the entry point in src/app/bootstrap.js by owner
+// decision; the logic below is kept unchanged for reference.
 
 const SLFWeeklyFormTraining = (() => {
     'use strict';
