@@ -9,7 +9,8 @@
     "MIXED_ACTIVE_LEGACY": "Active module containing legacy or compatibility candidates that require symbol-level extraction before deletion.",
     "LEGACY_CANDIDATE": "Potentially obsolete symbol or state; static and runtime evidence is still required before removal.",
     "REVIEW_REQUIRED": "The automated audit found insufficient positive reachability evidence. Inclusion in the bundle is not deletion evidence; side effects and runtime patching must be inspected.",
-    "MIGRATION_ONLY": "Read-only compatibility retained solely to migrate persisted data from a published predecessor."
+    "MIGRATION_ONLY": "Read-only compatibility retained solely to migrate persisted data from a published predecessor.",
+    "DISABLED_KEPT_FOR_REFERENCE": "Code kept in the bundle for reference but no longer started by any runtime entry point; behavior intentionally inactive."
   },
   "moduleReviews": [
     {
@@ -591,11 +592,12 @@
     {
       "file": "src/modules/team-management/weekly-form-training.js",
       "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
-      "classification": "MIXED_ACTIVE_LEGACY",
+      "classification": "DISABLED_KEPT_FOR_REFERENCE",
       "evidence": [
-        "Issue #481: registered in src/app/bundle-order.json and started once from App.start() in src/app/bootstrap.js (SLFWeeklyFormTraining.start() inside a try/catch); start() installs listeners and schedules a locked coordinator run, then returns immediately.",
-        "The module performs weekly background form-training reads/writes against https://slf.fm only (top-level origin check), once per week, inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1), with dynamic active-team capture/restore and multiple guards; no page-global save function and no debug export are provided.",
-        "The only legacy-shaped marker is the source comment \"(legacy/seeded state)\" in the local-anchor precheck (isDueCheap); it documents a deliberate compatibility fallback — probe when no local anchor exists — and is not new legacy API or dead code. This entry records static/source-level review only; no live runtime verification was performed."
+        "Issue #495 (2026-12-09): still registered in src/app/bundle-order.json (files, dependencyAudit, expectedModuleCount 96) but no longer started from App.start() in src/app/bootstrap.js. The SLFWeeklyFormTraining.start() try/catch is commented out by owner decision, so the module is disabled by a commented-out entry point and kept for reference; its logic is unchanged.",
+        "Owner decision 2026-12-09: the site form on the main page is sufficient; disable the weekly form training, do not delete the module.",
+        "The form-expiry-date notice is a separate module (src/modules/team-management/team4-form-saved-choice-notice.js), untouched by #495; it keeps its own startup and rendering.",
+        "Earlier review evidence still applies to the kept code: the module implements weekly background form-training reads/writes against https://slf.fm only (top-level origin check), inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1); no page-global save function and no debug export are provided. Static/source-level review only; no live runtime verification was performed."
       ]
     },
     {

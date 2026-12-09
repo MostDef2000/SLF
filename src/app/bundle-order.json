@@ -2935,13 +2935,6 @@
             "phase": "runtime"
           },
           {
-            "file": "src/modules/team-management/weekly-form-training.js",
-            "symbols": [
-              "SLFWeeklyFormTraining"
-            ],
-            "phase": "runtime"
-          },
-          {
             "file": "src/core/config.js",
             "symbols": [
               "STATE"

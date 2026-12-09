@@ -155,14 +155,17 @@ const App = {
         // поэтому панель на transfers.php не монтировалась.
         TransferMarketAnalyzer.start();
 
+        // 2026-12-09 (#495): weekly form training disabled by owner decision — the site form on the main page is sufficient.
+        // Kept for reference; do not start. See specs/495-disable-weekly-form-training/.
+        //
         // Weekly background form training: installs listeners and schedules a
         // locked coordinator run, then returns immediately. It must not be
         // called from mountUI() — the body observer would re-run it.
-        try {
-            SLFWeeklyFormTraining.start();
-        } catch (error) {
-            console.warn('[SLF] weekly-form-training failed; continuing startup', error);
-        }
+        // try {
+        //     SLFWeeklyFormTraining.start();
+        // } catch (error) {
+        //     console.warn('[SLF] weekly-form-training failed; continuing startup', error);
+        // }
 
         PresetStorage.loadFromServerAndMerge(() => {
             if (document.readyState === 'loading') {

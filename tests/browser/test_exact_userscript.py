@@ -1731,10 +1731,11 @@ def wft_run_unknown_base_control(browser: Browser):
 
 
 def run_weekly_form_training_case(browser: Browser):
-    """ONE bounded case: cross-tab writer election + exact save contract, plus
-    the unknown-identity and unknown-base no-write controls. Requires the
-    generated releases/latest.user.js to contain weekly-form-training.js (the
-    orchestrator rebuilds the artifact from this branch before the suite)."""
+    """Disabled by #495; kept for reference for a future re-enable.
+
+    Covers cross-tab writer election, the exact save contract, and the
+    unknown-identity and unknown-base no-write controls.
+    """
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     wft_run_two_tab_sweep(browser)
     wft_run_identity_control(browser)
@@ -1778,7 +1779,9 @@ def main():
         try:
             for case in cases:
                 run_case(browser, base_url, *case)
-            run_weekly_form_training_case(browser)
+            # 2026-12-09 (#495): weekly form training is disabled at its App.start() entry point;
+            # the case asserts auto-start behavior that no longer exists. Machinery kept for a future re-enable.
+            # run_weekly_form_training_case(browser)
         finally:
             browser.close()
 
