@@ -593,20 +593,6 @@ def assert_fm2026_compact_recommendation(page: Page, *, expect_no_op: bool = Tru
     assert page.locator("#slf-llm-apply-adjust").count() == 0
 
 
-def assert_pitch_background_static():
-    # issue #375 (match-rendering-compatibility): the compatibility overlay
-    # must no longer reference the classic pitch PNG by name.  The grass
-    # texture (baked markup inpainted away) is embedded inline as a data-URI.
-    # Grep the exact built artifact — the same bytes every browser case above
-    # executes.
-    artifact_text = ARTIFACT.read_text(encoding="utf-8")
-    hits = artifact_text.count("play_field6")
-    assert hits == 0, f"play_field6 still referenced in the built bundle: {hits} hit(s)"
-    data_uris = artifact_text.count("data:image/")
-    assert data_uris >= 1, f"cleaned grass data-URI missing from the built bundle: {data_uris} data:image/ occurrence(s)"
-    print(f"[browser-e2e] passed: pitch-background-static (play_field6 hits=0, data:image/ uris={data_uris})")
-
-
 def assert_owned_live(page: Page):
     page.wait_for_selector("#slf-match-parser-panel")
     # Ф2a (#441): the manual hint button is never rendered; the LLM button is the
@@ -1771,8 +1757,6 @@ def main():
         ("hybrid-lab-priority-free-genome-ready", "/game.php?id=e2e-hybrid-lab&fixture=fm2026", "success", assert_hybrid_lab_ready_priority_free_genome),
         ("lab-exposure-finished-parse", "/game.php?id=e2e-owned&fixture=owned", "success", assert_lab_exposure_finished_parse),
     ]
-
-    assert_pitch_background_static()
 
     with fixture_server() as base_url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)

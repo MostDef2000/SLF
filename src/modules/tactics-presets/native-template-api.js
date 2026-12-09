@@ -219,8 +219,7 @@
 
         function resolvePageWindow() {
             // Userscript runs sandboxed; page globals (TACTIC_CFG, page fetch)
-            // live on unsafeWindow. Same fallback pattern as
-            // match-rendering-compatibility.js / version-badge.js.
+            // live on unsafeWindow. Same fallback pattern as version-badge.js.
             try {
                 if (typeof unsafeWindow !== 'undefined' && unsafeWindow) return unsafeWindow;
             } catch (_) { /* no userscript sandbox */ }
