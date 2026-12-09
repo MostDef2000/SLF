@@ -22,14 +22,6 @@
       ]
     },
     {
-      "file": "src/app/match-rendering-compatibility.js",
-      "classification": "ACTIVE",
-      "evidence": [
-        "Issue #278 verbatim extraction from bootstrap.js; classic match rendering adapter with fail-open invocation, body verified identical.",
-        "Self-installing module loaded immediately before the bootstrap orchestrator; registered in bundle-order dependency audit."
-      ]
-    },
-    {
       "file": "src/app/bootstrap.js",
       "classification": "ACTIVE",
       "evidence": [
@@ -594,7 +586,7 @@
       "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
       "classification": "DISABLED_KEPT_FOR_REFERENCE",
       "evidence": [
-        "Issue #495 (2026-12-09): still registered in src/app/bundle-order.json (files, dependencyAudit, expectedModuleCount 96) but no longer started from App.start() in src/app/bootstrap.js. The SLFWeeklyFormTraining.start() try/catch is commented out by owner decision, so the module is disabled by a commented-out entry point and kept for reference; its logic is unchanged.",
+        "Issue #495 (2026-12-09): still registered in src/app/bundle-order.json (files and dependencyAudit entries) but no longer started from App.start() in src/app/bootstrap.js. The SLFWeeklyFormTraining.start() try/catch is commented out by owner decision, so the module is disabled by a commented-out entry point and kept for reference; its logic is unchanged.",
         "Owner decision 2026-12-09: the site form on the main page is sufficient; disable the weekly form training, do not delete the module.",
         "The form-expiry-date notice is a separate module (src/modules/team-management/team4-form-saved-choice-notice.js), untouched by #495; it keeps its own startup and rendering.",
         "Earlier review evidence still applies to the kept code: the module implements weekly background form-training reads/writes against https://slf.fm only (top-level origin check), inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1); no page-global save function and no debug export are provided. Static/source-level review only; no live runtime verification was performed."
