@@ -1733,6 +1733,396 @@ def run_weekly_form_training_case(browser: Browser):
     )
 
 
+MANUAL_C = "20002"
+MANUAL_FORM = "/team4.php?action=form&date=1"
+MANUAL_MARKER = "slf_manual_form_fill_v1:6945"
+MANUAL_INITIAL_DATE = "01/01/2020"
+MANUAL_SAVED_DATE = "08/01/2030"
+MANUAL_SERVER_DATE = formatdate(1893456000, usegmt=True)  # 01/01/2030 UTC
+MANUAL_WINNERS = {WFT_HOME: ["101", "102", "103"], WFT_AWAY: ["202", "204", "205"]}
+MANUAL_SUBMIT = parse_qs(WFT_FORM_POST_BODY)["coach_set"][0]
+
+
+class ManualFormSyntheticSite(WeeklyFormSyntheticSite):
+    """Same-origin authenticated site; POST response and later GET are separate."""
+
+    def __init__(self, mode):
+        super().__init__("sweep")
+        self.control = mode
+        self.saved = {}
+        self.rows = []
+        self.resume_stats = None
+
+    def _headers(self, content_type):
+        return {**super()._headers(content_type), "Date": MANUAL_SERVER_DATE}
+
+    def _markup(self, template):
+        return self.TEMPLATES[template].read_text(encoding="utf-8").replace("__LOGIN_ID__", self.identity)
+
+    def _team(self):
+        return (
+            f'<div id="globalcontent" class="user-custom__team-{self.current}"></div>'
+            f'<a class="fmc-navclub" href="/roster.php?id={self.current}">Клуб</a>'
+        )
+
+    def _players(self, html):
+        if self.current == WFT_AWAY:
+            for pid in range(101, 112):
+                html = html.replace(str(pid), str(pid + 100))
+        return html
+
+    def _dashboard(self):
+        html = self._players(self._markup("home"))
+        start = html.index('<div class="fmc-tabs-host">')
+        end = html.index("    <!-- Active team:", start)
+        tabs = "".join(
+            f"""<div data-team="{club}" class="{'b' if self.current == club else ''}"
+                    onclick="setgo(this, {club}, 0, 0)">Клуб {club}</div>"""
+            for club in (WFT_HOME, WFT_AWAY, MANUAL_C)
+        )
+        return (html[:start] + f'<div class="fmc-tabs-host"><div class="lt3 fmc-tabs">{tabs}</div></div>'
+                + html[end:].replace(f"team-{WFT_HOME}", f"team-{self.current}")
+                .replace(f"roster.php?id={WFT_HOME}", f"roster.php?id={self.current}")
+                .replace("</body>", '<div class="team_general_calendar"></div></body>'))
+
+    def _form(self, trio, *, frame_get):
+        html = self._players(self._markup("form_empty"))
+        html = html.replace(f"team-{WFT_HOME}", f"team-{self.current}")
+        html = html.replace(f"roster.php?id={WFT_HOME}", f"roster.php?id={self.current}")
+        if self.current == WFT_AWAY:
+            html = html.replace("Игрок 201</a></td><td>9", "Игрок 201</a></td><td>5")
+            html = html.replace("Игрок 205</a></td><td>5", "Игрок 205</a></td><td>9")
+        control = self.control if frame_get else ""
+        target = ' target="_top"' if control == "target" else ""
+        html = html.replace('<form id="player_form">', f'<form id="player_form" method="post" action="{MANUAL_FORM}"{target}>')
+        if trio:
+            html = html.replace(MANUAL_INITIAL_DATE, MANUAL_SAVED_DATE)
+            for pid in trio:
+                html = html.replace(f'value="{pid}">', f'value="{pid}" checked>')
+        if control == "covered":
+            html = html.replace("</body>", '<div style="position:fixed;inset:0;z-index:2147483647"></div></body>')
+        site_script = """
+        <script>
+        const form = document.getElementById('player_form');
+        const submit = form.querySelector('[name=coach_set]');
+        form.addEventListener('submit', event => parent.__manualNativeSubmits.push({
+          club: CLUB, name: window.name, submitter: event.submitter === submit
+        }));
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          form.addEventListener(type, event => {
+            const el = event.target;
+            if (el !== submit && el.name !== 'coach[]') return;
+            const hit = document.elementFromPoint(event.clientX, event.clientY);
+            parent.__manualEvents.push({
+              club: CLUB, type, control: el === submit ? 'submit' : el.value,
+              point: [event.clientX, event.clientY], hit: hit === el, trusted: event.isTrusted,
+              time: parent.performance.now()
+            });
+          });
+        }
+        CANCEL
+        </script>
+        """
+        site_script = site_script.replace("CLUB", json.dumps(self.current)).replace(
+            "CANCEL", "submit.addEventListener('click', event => event.preventDefault());" if control == "canceled" else ""
+        )
+        return html.replace("</body>", site_script + "</body>")
+
+    def _html(self, route, html):
+        route.fulfill(status=200, headers=self._headers("text/html; charset=utf-8"), body=html)
+
+    def serve(self, route):
+        request = route.request
+        parsed = urlparse(request.url)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        action = query.get("action", [""])[0]
+        if parsed.path not in {"/team4.php", "/train.php", "/ajax/userset.php"}:
+            return super().serve(route)
+        row = dict(path=parsed.path, action=action, club=self.current, method=request.method,
+                   navigation=request.is_navigation_request(), child=request.frame.parent_frame is not None,
+                   body=parse_qs(request.post_data or "", keep_blank_values=True),
+                   auth="manual_fixture=owner" in request.all_headers().get("cookie", ""))
+        self.rows.append(row)
+        if not row["auth"]:
+            return route.fulfill(status=401)
+        if parsed.path == "/ajax/userset.php" and action == "goto":
+            row["destination"] = query["idteam"][0]
+            self.current = row["destination"]
+            return self._json(route, {"result": "ok"})
+        if parsed.path == "/train.php":
+            template = "train_ineligible" if self.current == MANUAL_C else "train_eligible"
+            html = self._markup(template)
+            if self.current == MANUAL_C:
+                html = html.replace("<td>1</td><td>1</td>", "<td>2</td><td>1</td>")
+            return self._html(route, html.replace("</body>", self._team() + "</body>"))
+        if action == "form":
+            trio = self.saved.get(self.current, [])
+            if request.method == "POST":
+                trio = row["body"].get("coach[]", [])
+                self.saved[self.current] = trio
+            elif self.control == "mismatch" and trio:
+                trio = ["104", "105", "106"]
+            row.update(trio=trio, date=MANUAL_SERVER_DATE,
+                       site_date=MANUAL_SAVED_DATE if trio else MANUAL_INITIAL_DATE)
+            return self._html(route, self._form(trio, frame_get=row["navigation"] and request.method == "GET"))
+        if action == "playerstats":
+            if "gamestat" in query and self.current == WFT_AWAY:
+                scores = [10, 80, 20, 90, 100, 999, 5, 4, 3, 2, 1]
+                payload = {"stat": [[pid] + [0] * 62 + [score] + [0] * 4 for pid, score in enumerate(scores, 201)]}
+                if self.control == "stop":
+                    # Keep club B between frame load and its first activation
+                    # until Playwright presses the real top-page stop button.
+                    self.resume_stats = lambda: self._json(route, payload)
+                    return
+                return self._json(route, payload)
+            return super().serve(route)
+        return self._html(route, self._dashboard())
+
+
+def manual_form_posts(site):
+    return [row for row in site.rows if row["action"] == "form" and row["method"] == "POST"]
+
+
+def manual_wait_done(page, text):
+    page.wait_for_function("text => window.__manualDone?.includes(text)", arg=text, timeout=45000)
+
+
+def manual_assert_success(page, site, notice):
+    manual_wait_done(page, "Исходный клуб восстановлен.")
+    notice.get_by_text(MANUAL_SAVED_DATE, exact=True).wait_for(timeout=5000)
+    posts = manual_form_posts(site)
+    assert [row["club"] for row in posts] == [WFT_HOME, WFT_AWAY], site.rows
+    for row in posts:
+        club = row["club"]
+        assert row["auth"] and row["child"] and row["navigation"], row
+        assert row["body"] == {"coach[]": MANUAL_WINNERS[club], "coach_set": [MANUAL_SUBMIT]}, row
+        later = site.rows[site.rows.index(row) + 1:]
+        # Verification must precede the next club switch, so the final notice
+        # refresh cannot accidentally satisfy the oracle for the home club.
+        next_switch = next((idx for idx, item in enumerate(later) if item["action"] == "goto"), len(later))
+        verification_reads = [
+            item for item in later[:next_switch]
+            if item["action"] == "form" and item["method"] == "GET" and not item["navigation"]
+        ]
+        assert verification_reads, later
+        verify = verification_reads[0]
+        assert not verify["navigation"] and verify["auth"] and verify["club"] == club, verify
+        assert verify["trio"] == MANUAL_WINNERS[club] and verify["date"] == MANUAL_SERVER_DATE, verify
+        assert verify["site_date"] == MANUAL_SAVED_DATE, verify
+    switches = [row for row in site.rows if row["action"] == "goto"]
+    assert [row["destination"] for row in switches] == [WFT_AWAY, MANUAL_C, WFT_HOME], switches
+    restore_read = site.rows[site.rows.index(switches[-1]) + 1]
+    assert restore_read["path"] == "/train.php" and restore_read["club"] == site.current == WFT_HOME, site.rows
+    assert restore_read["auth"] and restore_read["method"] == "GET", restore_read
+    assert not [row for row in site.rows if row["club"] == MANUAL_C and row["action"] == "form"], site.rows
+    assert page.evaluate("window.__manualStatus.some(s => s.includes('проверено 2'))")
+    native = page.evaluate("window.__manualNativeSubmits")
+    assert [row["club"] for row in native] == [WFT_HOME, WFT_AWAY], native
+    assert all(row["submitter"] and row["name"].startswith("slf-manual-form-run-") for row in native), native
+
+    event_types = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]
+    events = page.evaluate("window.__manualEvents")
+    assert len(events) == 40, events
+    for club in (WFT_HOME, WFT_AWAY):
+        rows = [row for row in events if row["club"] == club]
+        controls = []
+        prior_click = None
+        for idx in range(0, len(rows), 5):
+            batch = rows[idx:idx + 5]
+            assert [row["type"] for row in batch] == event_types, batch
+            assert all(row["hit"] and not row["trusted"] and row["point"] == batch[0]["point"]
+                       and row["control"] == batch[0]["control"] for row in batch), batch
+            # Browser timers may be late under CI load; never allow firing
+            # materially early, and leave slack above the 140 ms request.
+            assert 55 <= batch[2]["time"] - batch[0]["time"] <= 3000, batch
+            if prior_click is not None:
+                assert batch[0]["time"] - prior_click >= 790, batch
+            prior_click = batch[-1]["time"]
+            controls.append(batch[0]["control"])
+        assert sorted(controls[:-1]) == MANUAL_WINNERS[club] and controls[-1] == "submit", controls
+
+
+def manual_assert_frame_guard(page, site):
+    names = ["slf-manual-form-run-guard-control", "unmarked-control"]
+    try:
+        page.evaluate("""([names, url]) => {
+            for (const name of names) {
+                const frame = document.createElement('iframe');
+                frame.name = name;
+                frame.src = url;
+                document.body.appendChild(frame);
+            }
+        }""", [names, MANUAL_FORM])
+        # A provisional about:blank frame may not yet be named in Playwright.
+        # Wait for the form document and the name before looking it up.
+        page.wait_for_function("""([names, path]) => {
+            const url = new URL(path, location.href).href;
+            return names.every(name => Array.from(window.frames).some(
+                child => child.name === name && child.location.href === url
+            ));
+        }""", arg=[names, MANUAL_FORM], timeout=10000)
+        marked = page.frame(name=names[0])
+        unmarked = page.frame(name=names[1])
+        assert marked and unmarked
+        for child in (marked, unmarked):
+            child.wait_for_load_state("load", timeout=10000)
+            # Late dynamic frames can miss the harness's DOMContentLoaded
+            # injection. Ensure both controls execute the same built bytes.
+            if not child.evaluate("window.__exactArtifactEvaluated === true"):
+                child.add_script_tag(path=str(ARTIFACT))
+        # App.start() requests native presets through the GM shim; the marked
+        # child must neither start the app nor export the runtime version.
+        assert marked.evaluate("""window.name.startsWith('slf-manual-form-run-') &&
+            typeof window.SLF === 'undefined' && window.__slfRequests.length === 0""")
+        unmarked.wait_for_function(
+            "typeof window.SLF === 'object' && window.SLF?.versionInfo && window.__slfRequests.length > 0",
+            timeout=10000,
+        )
+        assert unmarked.evaluate("window.SLF.versionInfo.scriptVersion") == EXPECTED_VERSION
+        before = len(manual_form_posts(site))
+        with page.expect_response(
+            lambda r: r.request.method == "POST" and r.request.frame == marked
+            and urlparse(r.url).path == "/team4.php",
+            timeout=10000,
+        ) as submitted:
+            marked.locator("#player_form input[name=coach_set]").click()
+        assert submitted.value.ok
+        [control_post] = manual_form_posts(site)[before:]
+        assert control_post["navigation"] and control_post["child"] and control_post["club"] == WFT_HOME, control_post
+        assert page.evaluate("window.__manualNativeSubmits.at(-1)") == {
+            "club": WFT_HOME, "name": names[0], "submitter": True,
+        }
+    finally:
+        page.evaluate("""names => document.querySelectorAll('iframe').forEach(frame => {
+            if (names.includes(frame.name)) frame.remove();
+        })""", names)
+
+
+def run_manual_form_training_case(browser: Browser):
+    # Inject exactly the built bytes on each document, including the actual
+    # work iframe and its native POST response (not just a unit-test iframe).
+    init = browser_init_script("success") + """
+    window.__manualEvents = [];
+    window.__manualNativeSubmits = [];
+    window.__manualStatus = [];
+    document.addEventListener('slf:manual-form-fill-status', e => __manualStatus.push(e.detail.text));
+    document.addEventListener('slf:manual-form-fill-done', e => window.__manualDone = e.detail.text);
+    const rawGet = GM_getValue, rawSet = GM_setValue;
+    const marker = MARKER;
+    window.GM_getValue = (key, fallback = '') =>
+        key === marker ? (localStorage.getItem(key) ?? fallback) : rawGet(key, fallback);
+    window.GM_setValue = (key, value) =>
+        key === marker ? localStorage.setItem(key, value) : rawSet(key, value);
+    document.addEventListener('DOMContentLoaded', () => {
+        const script = document.createElement('script');
+        script.textContent = ARTIFACT_BYTES;
+        document.head.appendChild(script);
+        window.__exactArtifactEvaluated = true;
+    }, {once: true});
+    """.replace("MARKER", json.dumps(MANUAL_MARKER)).replace(
+        "ARTIFACT_BYTES", json.dumps(ARTIFACT.read_text(encoding="utf-8"))
+    )
+    for mode in ("success", "target", "canceled", "mismatch", "covered", "reload", "stop"):
+        context = browser.new_context(locale="ru-RU", service_workers="block")
+        try:
+            context.add_cookies([{"name": "manual_fixture", "value": "owner", "url": "https://slf.fm"}])
+            context.add_init_script(init)
+            site = ManualFormSyntheticSite(mode)
+            site.attach(context)
+            page = context.new_page()
+            page.set_default_timeout(10000)
+            errors = []
+            top_navigations = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.on("framenavigated", lambda frame: top_navigations.append(frame.url) if frame == page.main_frame else None)
+            url = "https://slf.fm/team4.php"
+            page.goto(url)
+            assert_runtime_version(page)
+            notice = page.locator("#slf-team4-form-saved-choice-notice")
+            button = notice.get_by_role("button", name="Заполнить", exact=True)
+            notice.get_by_text(MANUAL_INITIAL_DATE, exact=True).wait_for()
+            button.wait_for()
+            page.wait_for_timeout(300)
+            assert [(r["action"], r["method"], r["navigation"]) for r in site.rows] == [
+                ("", "GET", True), ("form", "GET", False),
+            ], site.rows
+            assert page.evaluate("key => !GM_getValue(key) && typeof window.SLFManualFormTraining === 'undefined'",
+                                 MANUAL_MARKER)
+
+            panel = page.locator("#slf-manual-form-training-panel")
+            owner_clicks = """
+                document.addEventListener('click', e => {
+                    if (e.target.matches('.slf-form-fill-action')) window.__ownerClick = e.isTrusted;
+                }, true);
+            """
+            page.evaluate(owner_clicks)
+            if mode == "stop":
+                with page.expect_request(
+                    lambda r: r.method == "POST" and "gamestat" in r.url and site.current == WFT_AWAY,
+                    timeout=30000,
+                ):
+                    button.click()
+            else:
+                button.click()
+            assert page.evaluate("window.__ownerClick === true")
+            panel.wait_for(state="visible")
+            panel.locator("iframe").wait_for(state="visible")
+            if mode == "stop":
+                panel.get_by_role("button", name="Остановить", exact=True).click()
+                assert site.resume_stats is not None
+                site.resume_stats()
+                manual_wait_done(page, "Остановлено: check-stop.")
+                assert "Исходный клуб восстановлен." in page.evaluate("window.__manualDone")
+                assert [r["club"] for r in manual_form_posts(site)] == [WFT_HOME], site.rows
+                events = page.evaluate("window.__manualEvents")
+                assert len(events) == 20 and all(e["club"] == WFT_HOME for e in events), events
+                switches = [r for r in site.rows if r["action"] == "goto"]
+                assert [r["destination"] for r in switches] == [WFT_AWAY, WFT_HOME], site.rows
+                restore_read = site.rows[site.rows.index(switches[-1]) + 1]
+                assert restore_read["path"] == "/train.php" and restore_read["auth"]
+                assert restore_read["club"] == site.current == WFT_HOME, site.rows
+            elif mode == "reload":
+                page.wait_for_function("""key => {
+                    const marker = JSON.parse(GM_getValue(key) || 'null');
+                    return marker?.phase === 'editing' && marker.homeId !== marker.targetId;
+                }""", arg=MANUAL_MARKER, timeout=30000)
+                assert page.url == url and top_navigations == [url], top_navigations
+                page.reload()
+                recovery = notice.get_by_role("button", name="Вернуть исходный клуб", exact=True)
+                recovery.wait_for()
+                assert site.current == WFT_AWAY and len(manual_form_posts(site)) == 1, site.rows
+                assert [r["destination"] for r in site.rows if r["action"] == "goto"] == [WFT_AWAY], site.rows
+                recovery.click()
+                manual_wait_done(page, "Исходный клуб восстановлен.")
+                assert top_navigations == [url, url], top_navigations
+                assert site.current == WFT_HOME and len(manual_form_posts(site)) == 1, site.rows
+                assert [r["destination"] for r in site.rows if r["action"] == "goto"] == [WFT_AWAY, WFT_HOME], site.rows
+            elif mode == "success":
+                manual_assert_success(page, site, notice)
+                manual_assert_frame_guard(page, site)
+            else:
+                expected = {
+                    "target": "Остановлено: target.",
+                    "covered": "Остановлено: check-covered-child.",
+                    "canceled": "Сохранение не подтверждено:",
+                    "mismatch": "Сохранение не подтверждено:",
+                }[mode]
+                manual_wait_done(page, expected)
+                assert len(manual_form_posts(site)) == (1 if mode == "mismatch" else 0), site.rows
+                clicks = page.evaluate("__manualEvents.filter(e => e.control === 'submit' && e.type === 'click')")
+                assert len(clicks) == (1 if mode in {"canceled", "mismatch"} else 0), clicks
+                assert not [r for r in site.rows if r["action"] == "goto"], site.rows
+                assert "Исходный клуб восстановлен." in page.evaluate("window.__manualDone")
+            if mode != "reload":
+                assert page.url == url and top_navigations == [url], top_navigations
+            panel.wait_for(state="detached")
+            assert page.evaluate("key => !GM_getValue(key)", MANUAL_MARKER)
+            assert_clean_runtime(page, errors)
+            print(f"[browser-e2e] passed: manual-form-training/{mode}", flush=True)
+        finally:
+            context.close()
+
+
 def main():
     cases = [
         ("owned-live", "/game.php?id=e2e-owned&fixture=owned", "success", assert_owned_live),
@@ -1766,10 +2156,11 @@ def main():
             # 2026-12-09 (#495): weekly form training is disabled at its App.start() entry point;
             # the case asserts auto-start behavior that no longer exists. Machinery kept for a future re-enable.
             # run_weekly_form_training_case(browser)
+            run_manual_form_training_case(browser)
         finally:
             browser.close()
 
-    print(f"[browser-e2e] passed all: cases={len(cases)} version={EXPECTED_VERSION}")
+    print(f"[browser-e2e] passed all: cases={len(cases) + 1} version={EXPECTED_VERSION}")
 
 
 if __name__ == "__main__":
