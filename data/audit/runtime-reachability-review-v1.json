@@ -589,7 +589,18 @@
         "Issue #495 (2026-12-09): still registered in src/app/bundle-order.json (files and dependencyAudit entries) but no longer started from App.start() in src/app/bootstrap.js. The SLFWeeklyFormTraining.start() try/catch is commented out by owner decision, so the module is disabled by a commented-out entry point and kept for reference; its logic is unchanged.",
         "Owner decision 2026-12-09: the site form on the main page is sufficient; disable the weekly form training, do not delete the module.",
         "The form-expiry-date notice is a separate module (src/modules/team-management/team4-form-saved-choice-notice.js), untouched by #495; it keeps its own startup and rendering.",
-        "Earlier review evidence still applies to the kept code: the module implements weekly background form-training reads/writes against https://slf.fm only (top-level origin check), inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1); no page-global save function and no debug export are provided. Static/source-level review only; no live runtime verification was performed."
+        "Earlier review evidence still applies to the kept code: the module implements weekly background form-training reads/writes against https://slf.fm only (top-level origin check), inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1); no page-global save function and no debug export are provided. Static/source-level review only; no live runtime verification was performed.",
+        "Issue #499 (2026-12-10): the frozen read-only facade SLFWeeklyFormTraining.read (parsers and projections only, no fetch/save/storage/scheduler) is consumed by src/modules/team-management/manual-form-training.js; the weekly start() entry point stays disabled, so the classification above is unchanged."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/manual-form-training.js",
+      "auditStatus": "ACTIVE_EVIDENCE",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #499 (2026-12-10): owner-initiated one-click form training; registered in src/app/bundle-order.json files and dependencyAudit, and reached at runtime from src/modules/team-management/team4-form-saved-choice-notice.js (requires SLFManualFormTraining, phase runtime).",
+        "Its only entry points are requestFill/requestRecovery, invoked by trusted clicks from the notice; there is no background timer, no automatic run, no auto-resume after reload, and no page-global export (bundle-local const only).",
+        "All mutations are owner-triggered and guard-bounded (cross-tab lock slf:weekly-form-training:v1, durable run marker, visible iframe work area, independent fresh-read verification, guarded restore); no symbol is a deletion candidate. Static/source-level review only; no live runtime verification was performed."
       ]
     },
     {

@@ -94,8 +94,9 @@
     "src/modules/team-management/team-loan-limit-helper.js",
     "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
     "src/modules/team-management/team4-championship-table-swap.js",
-    "src/modules/team-management/team4-form-saved-choice-notice.js",
     "src/modules/team-management/weekly-form-training.js",
+    "src/modules/team-management/manual-form-training.js",
+    "src/modules/team-management/team4-form-saved-choice-notice.js",
     "src/modules/team-management/team4-leadership-upgrade-indicator.js",
     "src/app/header-matches-layout-compatibility.js",
     "src/app/bootstrap.js"
@@ -103,7 +104,7 @@
   "dependencyAudit": {
     "schema": "slf_module_dependency_audit_v1",
     "status": "complete",
-    "expectedModuleCount": 95,
+    "expectedModuleCount": 96,
     "modules": [
       {
         "file": "src/core/domain.js",
@@ -2769,7 +2770,15 @@
           "SLFTeam4FormSavedChoiceNotice"
         ],
         "public": [],
-        "requires": [],
+        "requires": [
+          {
+            "file": "src/modules/team-management/manual-form-training.js",
+            "symbols": [
+              "SLFManualFormTraining"
+            ],
+            "phase": "runtime"
+          }
+        ],
         "hostCapabilities": [
           "MutationObserver",
           "URLSearchParams",
@@ -2810,6 +2819,40 @@
           "console",
           "GM_getValue",
           "GM_setValue"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/manual-form-training.js",
+        "declares": [
+          "SLFManualFormTraining"
+        ],
+        "public": [
+          "SLFManualFormTraining"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/team-management/weekly-form-training.js",
+            "symbols": [
+              "SLFWeeklyFormTraining"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "navigator",
+          "fetch",
+          "document",
+          "window",
+          "location",
+          "setTimeout",
+          "clearTimeout",
+          "console",
+          "GM_getValue",
+          "GM_setValue",
+          "DOMParser",
+          "URL",
+          "URLSearchParams",
+          "CustomEvent"
         ]
       },
       {

@@ -189,7 +189,10 @@ if (header.includes(VERSION_TOKEN)) throw new Error('userscript version token wa
 if (!header.includes(`@updateURL    ${UPDATE_URL}`)) throw new Error('updateURL mismatch');
 if (!header.includes(`@downloadURL  ${DOWNLOAD_URL}`)) throw new Error('downloadURL mismatch');
 
-let body = "\n(function () {\n    'use strict';\n" + runtimeBlock(version);
+// Manual form-training helper frame (#499): the visible same-origin work
+// iframe must never boot a second copy of the whole bundle.
+const HELPER_FRAME_GUARD = "    if (window.top !== window && String(window.name).indexOf('slf-manual-form-run-') === 0) return;\n";
+let body = "\n(function () {\n    'use strict';\n" + HELPER_FRAME_GUARD + runtimeBlock(version);
 for (const rel of bundle.files) body += `\n\n// >>> ${rel}\n${sourceForBundle(rel)}\n// <<< ${rel}\n`;
 body += runtimeBlock(version, true) + '\n})();\n';
 const userscript = `${header.trimEnd()}\n${body}`;

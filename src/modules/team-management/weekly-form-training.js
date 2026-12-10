@@ -249,6 +249,13 @@ const SLFWeeklyFormTraining = (() => {
         return { expiry, expireText: norm(expireBox && expireBox.textContent), submitValue, controls, usablePids, checkedPids, needBase, formMap, formReason };
     }
 
+    // Narrow read-only projection of the ПОСЛЕ column for the manual fill flow:
+    // it deliberately exposes no checked state and no submit-control decision.
+    function readFormValues(doc) {
+        const form = parseFormDocument(doc);
+        return { formMap: form.formMap, formReason: form.formReason, expiry: form.expiry, expireText: form.expireText };
+    }
+
     function extractAssignedObject(text, name) {
         const source = String(text || '');
         const pattern = new RegExp(`(?:^|[^A-Za-z0-9_$])(?:var|let|const|window\\.)?\\s*${name}\\s*=\\s*`, 'm');
@@ -571,6 +578,30 @@ const SLFWeeklyFormTraining = (() => {
         return [...ids];
     }
 
+    // Pure parsing portion of the ТТД chain response (gamestat JSON text).
+    function parseTtdRows(text) {
+        let json;
+        try { json = JSON.parse(String(text == null ? '' : text)); } catch (_) { return { ok: false, reason: 'gamestat-json' }; }
+        if (!json || !Array.isArray(json.stat)) return { ok: false, reason: 'gamestat-schema' };
+        const rows = [];
+        for (const row of json.stat) {
+            // A structurally invalid row outside the selected five cannot change
+            // the result: skip it instead of aborting the whole fetch. rankCandidates
+            // still requires exactly one valid non-negative integer ТТД per selected PID.
+            if (!Array.isArray(row) || row.length !== STAT_ROW_LENGTH) continue;
+            const pid = String(row[0] == null ? '' : row[0]).trim();
+            if (!/^\d+$/.test(pid) || pid === '0') continue;
+            const raw = row[TTD_MAPPING.index];
+            let ttd = null;
+            if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+                const value = Number(raw);
+                if (Number.isInteger(value) && value >= 0) ttd = value;
+            }
+            rows.push({ pid, ttd });
+        }
+        return { ok: true, rows };
+    }
+
     async function fetchTtd() {
         let page;
         try { page = await httpGet(PLAYERSTATS_URL, { cacheBust: true }); } catch (_) { return { ok: false, reason: 'playerstats-transport' }; }
@@ -589,26 +620,9 @@ const SLFWeeklyFormTraining = (() => {
         try { stat = await httpPostForm(GAMESTAT_URL, body); } catch (_) { return { ok: false, reason: 'gamestat-transport', serverNow }; }
         serverNow = stat.serverNow || serverNow;
         if (!stat.ok) return { ok: false, reason: 'gamestat-http', serverNow };
-        let json;
-        try { json = JSON.parse(stat.text); } catch (_) { return { ok: false, reason: 'gamestat-json', serverNow }; }
-        if (!json || !Array.isArray(json.stat)) return { ok: false, reason: 'gamestat-schema', serverNow };
-        const rows = [];
-        for (const row of json.stat) {
-            // A structurally invalid row outside the selected five cannot change
-            // the result: skip it instead of aborting the whole fetch. rankCandidates
-            // still requires exactly one valid non-negative integer ТТД per selected PID.
-            if (!Array.isArray(row) || row.length !== STAT_ROW_LENGTH) continue;
-            const pid = String(row[0] == null ? '' : row[0]).trim();
-            if (!/^\d+$/.test(pid) || pid === '0') continue;
-            const raw = row[TTD_MAPPING.index];
-            let ttd = null;
-            if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
-                const value = Number(raw);
-                if (Number.isInteger(value) && value >= 0) ttd = value;
-            }
-            rows.push({ pid, ttd });
-        }
-        return { ok: true, rows, serverNow };
+        const parsed = parseTtdRows(stat.text);
+        if (!parsed.ok) return { ok: false, reason: parsed.reason, serverNow };
+        return { ok: true, rows: parsed.rows, serverNow };
     }
 
     function rankCandidates(xiPids, formMap, ttdRows) {
@@ -1082,5 +1096,26 @@ const SLFWeeklyFormTraining = (() => {
         }
     }
 
-    return { start };
+    // Frozen read-only facade for the manual one-click fill module (#499).
+    // Pure readers/parsers only: no fetch helper, no gotoTeam, no storage, no
+    // scheduler and no save capability is exposed.
+    const read = Object.freeze({
+        identityOkFromHtml,
+        isNewDarkDesign,
+        readActiveTeam,
+        parseSwitcher,
+        readMatchDayFromText,
+        matchGuard,
+        parseDateHeader,
+        parseDateText,
+        expiryIsFuture,
+        parseEligibility,
+        parseLineupPids,
+        readFormValues,
+        extractGameIds,
+        parseTtdRows,
+        rankCandidates
+    });
+
+    return { start, read };
 })();
