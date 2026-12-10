@@ -25,6 +25,10 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
             #${NOTICE_ID} { grid-column:1/-1; width:100%; margin:0 0 6px; padding:5px 8px; background:#202020; border:1px solid #4d4d4d; border-radius:5px; color:#ddd; font:11px Verdana,Arial,sans-serif; text-align:center; box-sizing:border-box; }
             #${NOTICE_ID} a { color:#9cff57; font-weight:700; text-decoration:underline; }
             #${NOTICE_ID} b { color:#fff; }
+            #${NOTICE_ID} button.slf-form-fill-action { margin-left:6px; padding:1px 8px; cursor:pointer; font:11px Verdana,Arial,sans-serif; color:#111; background:#9cff57; border:1px solid #6fbf2f; border-radius:4px; }
+            #${NOTICE_ID} button.slf-form-fill-action:disabled { opacity:.55; cursor:default; }
+            #${NOTICE_ID} .slf-form-fill-status { display:block; margin-top:3px; color:#bbb; }
+            #${NOTICE_ID} .slf-form-fill-status:empty { display:none; }
             html[data-slf-design="fm2026"] .team-body > .team-dash > #${NOTICE_ID} { order:-1; margin:0; }
         `;
         document.head.appendChild(style);
@@ -47,6 +51,61 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
         return { savedUntil: state.savedUntil, checkedCount: state.checkedPids.length };
     }
 
+    // Bundle-local manual form-training symbol (#499): no window export.
+    function manualApi() {
+        try {
+            if (typeof SLFManualFormTraining === 'undefined' || !SLFManualFormTraining) return null;
+            return SLFManualFormTraining;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function manualState() {
+        const api = manualApi();
+        try {
+            const state = api && typeof api.describeState === 'function' ? api.describeState() : null;
+            return {
+                busy: Boolean(state && state.busy),
+                pendingRecovery: Boolean(state && state.pendingRecovery),
+                malformedMarker: Boolean(state && state.malformedMarker),
+                storageUnavailable: Boolean(state && state.storageUnavailable)
+            };
+        } catch (_) {
+            return { busy: false, pendingRecovery: false, malformedMarker: false, storageUnavailable: false };
+        }
+    }
+
+    function applyActionState(button, state) {
+        if (!button) return;
+        if (state.malformedMarker) button.textContent = 'Сбросить маркер';
+        else if (state.pendingRecovery) button.textContent = 'Вернуть исходный клуб';
+        else button.textContent = 'Заполнить';
+        button.disabled = Boolean(state.busy || state.storageUnavailable);
+    }
+
+    function bindNotice(notice) {
+        const button = notice.querySelector('button.slf-form-fill-action');
+        if (!button) return;
+        const state = manualState();
+        applyActionState(button, state);
+        if (state.storageUnavailable) {
+            const line = notice.querySelector('.slf-form-fill-status');
+            if (line) line.textContent = 'Хранилище расширения недоступно.';
+        }
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            const api = manualApi();
+            if (!api) return;
+            // Current state at click time, never a captured one.
+            const state = manualState();
+            if (state.busy || state.storageUnavailable) return;
+            if (state.malformedMarker && typeof api.requestResetMarker === 'function') api.requestResetMarker(event);
+            else if (state.pendingRecovery) api.requestRecovery(event);
+            else api.requestFill(event);
+        });
+    }
+
     function render(state) {
         ensureStyle();
         document.getElementById(NOTICE_ID)?.remove();
@@ -56,8 +115,9 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
         notice.id = NOTICE_ID;
         const label = state.savedUntil ? 'Форма сохранена до' : state.checkedCount > 0 ? 'Форма выбрана' : 'Форма не выбрана';
         const suffix = state.savedUntil ? `: <b>${state.savedUntil}</b>` : state.checkedCount > 0 ? ': <b>срок не найден</b>' : '';
-        notice.innerHTML = `<a href="${FORM_URL}">${label}</a>${suffix}`;
+        notice.innerHTML = `<a href="${FORM_URL}">${label}</a>${suffix} <button type="button" class="slf-form-fill-action">Заполнить</button><span class="slf-form-fill-status" role="status"></span>`;
         target.insertAdjacentElement('afterbegin', notice);
+        bindNotice(notice);
         return true;
     }
 
@@ -70,6 +130,29 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
             console.warn('[SLF Team4 Form Notice] failed', error);
         }
     }
+
+    document.addEventListener('slf:manual-form-fill-status', event => {
+        const detail = (event && event.detail) || {};
+        const notice = document.getElementById(NOTICE_ID);
+        if (!notice) return;
+        const line = notice.querySelector('.slf-form-fill-status');
+        if (line) line.textContent = String(detail.text || '');
+        const button = notice.querySelector('button.slf-form-fill-action');
+        if (!button) return;
+        if (detail.busy) button.disabled = true;
+        else applyActionState(button, manualState());
+    });
+    // A finished run re-reads the site form so the rendered date is fresh;
+    // the terminal message survives the re-render.
+    document.addEventListener('slf:manual-form-fill-done', event => {
+        const text = String((event && event.detail && event.detail.text) || '');
+        Promise.resolve(start()).finally(() => {
+            if (!text) return;
+            const notice = document.getElementById(NOTICE_ID);
+            const line = notice && notice.querySelector('.slf-form-fill-status');
+            if (line) line.textContent = text;
+        });
+    });
 
     const api = { FORM_URL, FETCH_URL, getMountTarget, readChoiceDocument, parseSavedChoiceState, render, start };
     window.SLFTeam4FormSavedChoiceNotice = api;

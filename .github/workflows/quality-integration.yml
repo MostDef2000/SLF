@@ -155,6 +155,8 @@ jobs:
           node tools/test-manual-telemetry-legacy-boundary.mjs
           node tools/test-manual-telemetry-final-boundary.mjs
           node tests/test-match-result-transport-compaction.mjs
+          node tests/test-weekly-form-training.mjs
+          node tests/test-manual-form-training.mjs
 
       - name: Run reachability audit
         run: |
