@@ -19,6 +19,7 @@ import os
 import re
 import statistics
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -163,6 +164,36 @@ def normalize_api_payload(payload: Any) -> List[Dict[str, Any]]:
         if dict_values and all(isinstance(x, dict) for x in dict_values):
             return dict_values  # type: ignore[return-value]
     return []
+
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_api_base(api_base: str) -> str:
+    """Validate the effective API base URL before any fetch or cache fallback.
+
+    Rules: the scheme must be http or https; plain http is allowed only for
+    loopback hosts (127.0.0.1, localhost, ::1); any non-loopback host requires
+    https; malformed URLs and misleading hosts are rejected.
+
+    The error message never echoes the raw value or its userinfo, so a token
+    pasted into the URL cannot leak into logs.
+    """
+    try:
+        parts = urllib.parse.urlsplit(api_base)
+        _ = parts.port  # raises ValueError for an invalid/out-of-range port
+    except ValueError:
+        raise ApiError("invalid API base URL: could not parse it")
+    if parts.scheme not in ("http", "https"):
+        raise ApiError("invalid API base URL: scheme must be http or https")
+    if not parts.hostname:
+        raise ApiError("invalid API base URL: missing host")
+    if parts.username is not None or parts.password is not None:
+        raise ApiError("invalid API base URL: credentials in the URL are not allowed")
+    if parts.hostname not in LOOPBACK_HOSTS and parts.scheme != "https":
+        raise ApiError(
+            f"invalid API base URL: http is only allowed for loopback hosts; use https for {parts.hostname}")
+    return api_base
 
 
 def fetch_collection(api_base: str, token: str, collection: str, timeout: int = 60) -> List[Dict[str, Any]]:
@@ -845,7 +876,7 @@ def build_manifest(out_base: Path, files: Mapping[str, str], collection_counts: 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Build SLF read-only AI exports from private VPS API collections.")
-    parser.add_argument("--api-base", default=os.getenv("SLF_API_BASE", "http://77.105.142.206:5000/api"))
+    parser.add_argument("--api-base", default=os.getenv("SLF_API_BASE", "http://127.0.0.1:5000/api"))
     parser.add_argument("--api-token", default=os.getenv("SLF_API_TOKEN", ""))
     parser.add_argument("--out", default="/var/www/html/slf_ai")
     parser.add_argument("--collections", default=",".join(DEFAULT_COLLECTIONS), help="Comma-separated API collections to fetch.")
@@ -854,6 +885,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--no-cache-write", action="store_true")
     parser.add_argument("--fail-fast", action="store_true")
     args = parser.parse_args(argv)
+
+    if not args.skip_api:
+        # Reject a bad base before any fetch or cache fallback (offline
+        # --skip-api runs never need a base).
+        try:
+            validate_api_base(args.api_base)
+        except ApiError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     out_base = Path(args.out)
     cache_dir = Path(args.cache_dir)

@@ -1,7 +1,7 @@
 {
   "schema": "slf_forum_official_claims_v1",
   "generatedAt": "2026-11-09T03:22:00Z",
-  "generatedBy": "delivery orchestrator session (Peace Duke), owner-approved read-only research scope; 2026-11-08 full-crawl curation pass (Dave/Eywa posts, slf.fm); 2026-11-09 wave-3 curation pass (2026-only profile-tab crawl: z1s/Eywa/Forward/Dave, slf.fm)",
+  "generatedBy": "SLF delivery session, owner-approved read-only research scope; 2026-11-08 full-crawl curation pass (Dave/Eywa posts, slf.fm); 2026-11-09 wave-3 curation pass (2026-only profile-tab crawl: z1s/Eywa/Forward/Dave, slf.fm)",
   "authorityRule": "Dave = developer: his answers are treated as truth (owner directive). Eywa = official admin source (forum admin badge observed). z1s = founder: words treated as truth as-is (owner directive). Forward = community contributor (advanced user close to administration) — NOT an official source; his claims are one user's account, not project statements. All are account-reported claims, NOT independently verified engine laws.",
   "provenance": {
     "method": "unauthenticated reads of public forum pages; pages archived verbatim",

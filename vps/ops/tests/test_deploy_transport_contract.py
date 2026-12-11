@@ -11,7 +11,7 @@ LAUNCHER = ROOT / "deploy" / "vps" / "slf-deploy-launcher"
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy-vps.yml"
 DEPLOY_CODE = ROOT / "vps" / "ops" / "deploy-code.sh"
 
-# Byte-exact unified contract strings (lifesim/deploy/deploy-engine:326,332;
+# Byte-exact unified contract strings (deploy-engine:326,332;
 # content/deploy/deploy-wrapper:335 prints the same fixed substrings).
 MARKER_ACCEPTED = "DEPLOYMENT_ACCEPTED sha=${sha} previous=${prev}"
 MARKER_ROLLED_BACK = "DEPLOY_ROLLED_BACK sha=${sha} previous=${prev}"

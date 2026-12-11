@@ -6,10 +6,10 @@ name: SLF VPS Deploy
 # touch forces a re-parse; no behavior change.
 
 # SLF VPS production deploy (T7 of specs/deploy-unification/ in the
-# workspace repo ai-playground; adapted from the PROVEN lifesim pattern,
-# lifesim/.github/workflows/deploy.yml).
+# workspace repo ai-playground; adapted from the PROVEN push-model deploy
+# pattern).
 #
-# Trust model (honest, mirroring lifesim):
+# Trust model (honest):
 #   * workflow_dispatch ONLY. No push, no pull_request, no schedule trigger.
 #     The dispatch inputs accept a full 40-hex commit SHA — never a branch
 #     name or free-text ref.
