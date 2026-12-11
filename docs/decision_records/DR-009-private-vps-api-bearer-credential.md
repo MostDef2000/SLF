@@ -59,3 +59,4 @@ deployment must create the replacement on the VPS, install the environment and
 service configuration, restart and verify the API, update the local userscript
 credential, and verify both reads and writes before the old value is considered
 revoked.
+History reset 2026-12-11: publication history was rebuilt from a clean baseline; the old bearer value remains rotated/revoked and is preserved only in the private archive.
