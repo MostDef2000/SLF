@@ -10,10 +10,9 @@ invariants only; it does not restate or loosen the global rules.
 ## Release model
 `SLF Release` (`.github/workflows/build-latest-release.yml`) builds deterministic
 latest-only artifacts from `src/**` and publishes them to the generated `release`
-branch; the Tampermonkey update URL depends on `release`. `main` carries the same
-generated state periodically (one-time synchronization after the 2026-12-11 history
-reset) — routine releases update only `release`. Version policy: latest-only, no
-archive files.
+branch; the Tampermonkey update URL depends on `release`. `main` carried the same
+generated state up to a one-time synchronization after the 2026-12-11 history reset;
+routine releases update only `release`. Version policy: latest-only, no archive files.
 
 ## Deploy gate
 `SLF VPS Deploy` is workflow_dispatch only, with a full 40-hex SHA that must be an
