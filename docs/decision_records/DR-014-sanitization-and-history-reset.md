@@ -15,6 +15,15 @@ The two historical 64-character bearer values that appeared in pre-reset history
 
 This is evidence of rejection at the tested edge. It is NOT proof of universal revocation: the values could still be accepted by another endpoint, a stale backup, a cached credential, or a service that shares the same secret store. Treat them as compromised-but-rejected-at-the-edge, never as safe.
 
+## Gitleaks evidence on the new history
+
+The new history is scanned with the pinned gitleaks v8.30.1 under two policies:
+
+- the candidate CI policy (the `GITLEAKS_CONFIG_TOML` carried by `.github/workflows/quality-integration.yml`) yields **zero findings**;
+- an independent default-rules scan yields **exactly one finding**: an adjudicated false positive — `generic-api-key` at `vps/exporter-rag/slf_preset_evidence_561.py`, where the public collection name `match_results_v2` is passed to `fetch_collection` next to the token argument (adjudicated 2026-10-05 in #302, re-adjudicated for this reset in #503). The exception is bound to the baseline commit, the `generic-api-key` rule, the exact path and the exact value; a different secret at the same path, and any repeat of the call at a later commit, remains detectable.
+
+Acceptance wording: **one adjudicated false positive, zero unadjudicated findings** — not "zero raw findings". The scanner version, binary hash, candidate commit IDs and the policy digest are recorded in the cutover manifest and the reset RUNBOOK evidence at execution time.
+
 ## History reset mechanics
 
 The working-tree sanitization (this record's PRs) lands on `main` first. The reset then rebuilds the published history in three stages, executed once:
