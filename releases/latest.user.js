@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLF Tactics Helper (+VPS Sync + Match Telemetry)
 // @namespace    http://tampermonkey.net/
-// @version      4.4.388
+// @version      4.4.404
 // @description  Modular SLF helper: tactics, manual match telemetry, TM + SLF transfer analyzer
 // @author       You
 // @match        https://slf.fm/
@@ -33,18 +33,19 @@
 
 (function () {
     'use strict';
+    if (window.top !== window && String(window.name).indexOf('slf-manual-form-run-') === 0) return;
 
     // BEGIN SLF RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.388',
-        scriptVersion: '4.4.388',
+        version: '4.4.404',
+        scriptVersion: '4.4.404',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.388',
+        scriptVersion: '4.4.404',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF RUNTIME VERSION EXPORT
@@ -1258,8 +1259,7 @@ const DomUtils = {
 
         function resolvePageWindow() {
             // Userscript runs sandboxed; page globals (TACTIC_CFG, page fetch)
-            // live on unsafeWindow. Same fallback pattern as
-            // match-rendering-compatibility.js / version-badge.js.
+            // live on unsafeWindow. Same fallback pattern as version-badge.js.
             try {
                 if (typeof unsafeWindow !== 'undefined' && unsafeWindow) return unsafeWindow;
             } catch (_) { /* no userscript sandbox */ }
@@ -4491,10 +4491,13 @@ const DomUtils = {
             return status === 'live' || status === 'halftime' || status === 'unknown';
         },
 
-        readMinuteInfo() {
-            const text = document.body.innerText || '';
-            const m = text.match(/ид[её]т\s+'?(\d{1,3})(?:\+(\d{1,2}))?\s*мин/i);
-            if (!m) {
+        // #483: shared clock semantics for the DOM text path and the
+        // desktop-JSON observation path. `baseMinute` must be a finite integer
+        // >= 1; `stoppageMinute` is optional non-negative integer (0 = none).
+        // Invalid input yields the degenerate "no clock" record (never throws).
+        minuteInfoFromParts(baseMinute, stoppageMinute = 0) {
+            const base = Number(baseMinute);
+            if (!Number.isFinite(base) || !Number.isInteger(base) || base < 1) {
                 return {
                     rawMinute: null,
                     baseMinute: null,
@@ -4504,18 +4507,26 @@ const DomUtils = {
                 };
             }
 
-            const baseMinute = Number(m[1]);
-            const stoppageMinute = m[2] ? Number(m[2]) : 0;
-            const rawMinute = stoppageMinute ? `${baseMinute}+${stoppageMinute}` : String(baseMinute);
-            const effectiveMinute = MatchTimingModel.clampMinute(baseMinute);
+            const stopRaw = Number(stoppageMinute);
+            const stoppage = Number.isFinite(stopRaw) && stopRaw > 0 ? Math.floor(stopRaw) : 0;
+            const rawMinute = stoppage ? `${base}+${stoppage}` : String(base);
+            const effectiveMinute = MatchTimingModel.clampMinute(base);
 
             return {
                 rawMinute,
-                baseMinute,
-                stoppageMinute,
+                baseMinute: base,
+                stoppageMinute: stoppage,
                 effectiveMinute,
-                isStoppage: stoppageMinute > 0 || baseMinute > MatchTimingModel.OFFICIAL_MATCH_MINUTES
+                isStoppage: stoppage > 0 || base > MatchTimingModel.OFFICIAL_MATCH_MINUTES
             };
+        },
+
+        readMinuteInfo() {
+            const text = document.body.innerText || '';
+            const m = text.match(/ид[её]т\s+'?(\d{1,3})(?:\+(\d{1,2}))?\s*мин/i);
+            if (!m) return this.minuteInfoFromParts(null);
+
+            return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
         },
 
         readMinute() {
@@ -4610,7 +4621,25 @@ const DomUtils = {
 // 6. Match Stats Parser
 // ============================================================
 
+// #483: classified refresh error shared by the desktop-observation path and
+// its callers (SnapshotEngine / the LLM advisor UI). `kind` is the machine
+// contract; the UI maps it to a user-facing message. Never carry secret data.
+function slfMatchRefreshError(kind, message, extra) {
+    const error = new Error(message || kind || 'match refresh failed');
+    error.kind = kind || 'unavailable';
+    if (extra && typeof extra === 'object') {
+        Object.assign(error, extra);
+    }
+    return error;
+}
+
 const MatchStatsParser = {
+    // #483: same-origin desktop observation endpoint. The raw game.php HTML is
+    // NO-GO (score/.stat-* empty, filled by JS from JSON); this endpoint is the
+    // single fresh observation source used before an LLM advisor request.
+    DESKTOP_ENDPOINT: '/ajax/game4.php',
+    DESKTOP_REFRESH_TIMEOUT_MS: 5000,
+
     readTeamNames() {
         // FM2026 "g3" layout (issue #313) scopes the match teams inside
         // .g3-scoreline.  Prefer those nodes so foreign roster.php links that
@@ -4649,6 +4678,54 @@ const MatchStatsParser = {
             .filter(Boolean);
 
         return [...new Set(ids)];
+    },
+
+    // #488: capture the two match team ids in semantic home/away order. The
+    // desktop JSON may answer with an explicit empty live[] while the per-team
+    // tables under `t` are still present, so the refresh needs an identity
+    // source independent of live[]. Preferred source: the scoreline roster
+    // links (home then away). Fallback: the positional .gn1/.gn2 goals nodes.
+    // Generic stat-<id>-* nodes are deliberately NOT used: their document order
+    // does not prove which side is home.
+    _positiveRosterLinkId(link) {
+        if (!link) return null;
+        const href = typeof link.getAttribute === 'function' ? link.getAttribute('href') : link.href;
+        const m = String(href == null ? '' : href).match(/[?&]id=(\d+)/);
+        if (!m) return null;
+        const id = Number(m[1]);
+        return Number.isInteger(id) && id > 0 ? id : null;
+    },
+
+    _positiveGoalsNodeId(node) {
+        if (!node || !node.classList) return null;
+        for (const cls of node.classList) {
+            const m = /^stat-(\d+)-goals$/.exec(String(cls));
+            if (m) {
+                const id = Number(m[1]);
+                return Number.isInteger(id) && id > 0 ? id : null;
+            }
+        }
+        return null;
+    },
+
+    readMatchTeamIds() {
+        const g3HomeId = this._positiveRosterLinkId(
+            document.querySelector('.g3-scoreline .g3-team--home a[href*="roster.php?id="]')
+        );
+        const g3AwayId = this._positiveRosterLinkId(
+            document.querySelector('.g3-scoreline .g3-team--away a[href*="roster.php?id="]')
+        );
+        if (g3HomeId != null && g3AwayId != null) {
+            return [g3HomeId, g3AwayId];
+        }
+
+        const gn1Id = this._positiveGoalsNodeId(document.querySelector('.g3-score .gn1'));
+        const gn2Id = this._positiveGoalsNodeId(document.querySelector('.g3-score .gn2'));
+        if (gn1Id != null && gn2Id != null) {
+            return [gn1Id, gn2Id];
+        }
+
+        return null;
     },
 
     detectMyTeamId(ids, teamNames = null) {
@@ -4714,8 +4791,404 @@ const MatchStatsParser = {
 
     readShotsTable() {
         return [];
+    },
+
+    // #483: build the same-origin desktop-observation URL with the full param
+    // set the live page itself uses. `goal_count=NaN` is part of the native
+    // request shape (probe-confirmed); the cache-bust param is fresh per call.
+    buildDesktopUrl(gameId, cacheBust = Date.now()) {
+        const params = new URLSearchParams();
+        params.set('action', 'get_stat_desktop');
+        params.set('game_id', String(gameId == null ? '' : gameId));
+        params.set('comment_last_id', '0');
+        params.set('last_upd', '0');
+        params.set('goal_count', 'NaN');
+        params.set('shot_id', '0');
+        params.set('event', '0');
+        params.set('launch_id', '0');
+        params.set('target_side', '0');
+        params.set('comment_id', '0');
+        if (cacheBust != null) params.set('_slf', String(cacheBust));
+        return `${this.DESKTOP_ENDPOINT}?${params.toString()}`;
+    },
+
+    _stripTags(value) {
+        return String(value == null ? '' : value).replace(/<[^>]*>/g, '');
+    },
+
+    // Strict numeric decoding: preserves 0, accepts numeric strings / numbers
+    // and HTML-wrapped numeric text, rejects blank, boolean, non-finite and
+    // non-numeric input. HTML percentage vectors use _decodeVector instead.
+    _decodeStrict(value, label) {
+        if (value === null || value === undefined) {
+            throw slfMatchRefreshError('invalid_observation', `${label} is missing`);
+        }
+        if (typeof value === 'boolean') {
+            throw slfMatchRefreshError('invalid_observation', `${label} is boolean`);
+        }
+        if (typeof value === 'number') {
+            if (!Number.isFinite(value)) {
+                throw slfMatchRefreshError('invalid_observation', `${label} is not finite`);
+            }
+            return value;
+        }
+        if (typeof value !== 'string') {
+            throw slfMatchRefreshError('invalid_observation', `${label} is not a number`);
+        }
+        const text = this._stripTags(value).trim();
+        if (!text) {
+            throw slfMatchRefreshError('invalid_observation', `${label} is blank`);
+        }
+        if (!/^-?\d+(?:\.\d+)?$/.test(text)) {
+            throw slfMatchRefreshError('invalid_observation', `${label} is not numeric`);
+        }
+        const parsed = Number(text);
+        if (!Number.isFinite(parsed)) {
+            throw slfMatchRefreshError('invalid_observation', `${label} is not finite`);
+        }
+        return parsed;
+    },
+
+    // #488: real def_height/press_height values arrive as HTML percentages
+    // such as `<b class="green">+24%</b>`. Strip the markup, trim, and first
+    // validate the COMPLETE residual shape as one optional sign, digits and at
+    // most one optional trailing '%'. Only after that guard passes drop the
+    // suffix (and the single '+' the strict decoder does not accept) and
+    // delegate; this ordering is what stops mixed-sign input such as `+-24%`
+    // from normalising into `-24`. No other field uses this relaxation.
+    _decodeVector(value, label) {
+        if (typeof value === 'string') {
+            const text = this._stripTags(value).trim();
+            if (!/^[+-]?\d+(?:\.\d+)?%?$/.test(text)) {
+                throw slfMatchRefreshError('invalid_observation', `${label} is not a numeric vector`);
+            }
+            let raw = text.endsWith('%') ? text.slice(0, -1) : text;
+            if (raw.startsWith('+')) raw = raw.slice(1);
+            value = raw;
+        }
+        return this._decodeStrict(value, label);
+    },
+
+    _decodeOptional(value, label) {
+        if (value === null || value === undefined) return null;
+        if (typeof value === 'string' && !this._stripTags(value).trim()) return null;
+        return this._decodeStrict(value, label);
+    },
+
+    _tryNumber(value) {
+        try {
+            return this._decodeStrict(value, 'value');
+        } catch (_) {
+            return null;
+        }
+    },
+
+    _minuteInfoFromObservation(value) {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            return MatchStateParser.minuteInfoFromParts(value, 0);
+        }
+        if (typeof value === 'string') {
+            const m = value.trim().match(/^(\d{1,3})(?:\s*\+\s*(\d{1,2}))?$/);
+            if (m) return MatchStateParser.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
+        }
+        return null;
+    },
+
+    _firstTeamId(...candidates) {
+        for (const candidate of candidates) {
+            const n = Number(candidate);
+            if (Number.isFinite(n) && Number.isInteger(n) && n > 0) return n;
+        }
+        return null;
+    },
+
+    // #488: a captured DOM identity pair is usable only as exactly two distinct
+    // positive integer ids. null means "unavailable" (no fallback attempted);
+    // anything else malformed throws a classified invalid_observation.
+    _validatedDomTeamIds(value) {
+        if (value == null) return null;
+        const valid = Array.isArray(value)
+            ? value.map(id => (typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null))
+            : null;
+        if (!valid || valid.length !== 2 || valid[0] == null || valid[1] == null || valid[0] === valid[1]) {
+            throw slfMatchRefreshError('invalid_observation', 'captured DOM team ids are not two distinct positive integers');
+        }
+        return valid;
+    },
+
+    // Team counters mapped to the existing readFullStats field names. Power is
+    // intentionally absent: it is DOM-static (power2/legacy power) and is
+    // merged back in by SnapshotEngine.build(fresh).
+    _normalizeTeamCounters(team, label) {
+        const req = (value, field) => this._decodeStrict(value, `${label}.${field}`);
+        return {
+            possession: req(team.pos, 'pos'),
+            shots: req(team.shots, 'shots'),
+            onTarget: req(team.ontarget, 'ontarget'),
+            xG: req(team.xG, 'xG'),
+            accuratePasses: req(team['1'], '1') + req(team['2'], '2'),
+            inaccuratePasses: req(team['-1'], '-1') + req(team['-2'], '-2'),
+            actions: req(team.ttx, 'ttx'),
+            badActionsPct: req(team.defective, 'defective'),
+            defVector: this._decodeVector(team.def_height, `${label}.def_height`),
+            pressVector: this._decodeVector(team.press_height, `${label}.press_height`),
+            fouls: req(team['-7'], '-7'),
+            corners: this._decodeOptional(team['14'], `${label}.14`),
+            offsides: this._decodeOptional(team['-10'], `${label}.-10`),
+            woodwork: this._decodeOptional(team['16'], `${label}.16`),
+            individualActions: this._decodeOptional(team.ind3, `${label}.ind3`),
+            // Probe did not confirm a confident support mapping: stay honest.
+            support: null
+        };
+    },
+
+    _eventTextOf(item) {
+        if (typeof item === 'string') return this._stripTags(item);
+        if (typeof item === 'number' && Number.isFinite(item)) return String(item);
+        if (item && typeof item === 'object') {
+            for (const key of ['text', 'comment', 'message', 'title', 'description']) {
+                const value = item[key];
+                if (typeof value === 'string' && value.trim()) return this._stripTags(value);
+            }
+        }
+        return '';
+    },
+
+    _normalizeEventsText(comments, events) {
+        const primary = Array.isArray(comments) && comments.length ? comments
+            : (Array.isArray(events) ? events : []);
+        return primary
+            .map(item => this._eventTextOf(item).replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+            .slice(0, 30);
+    },
+
+    // #483: validate + normalize one desktop observation. Returns the private
+    // normalized record or throws a classified slfMatchRefreshError. Never uses
+    // the stale top-level `score`; goals come from t[teamId].goals.
+    // #488: `domTeamIds` is the home/away pair captured from the DOM BEFORE the
+    // fetch. It is used only as an explicitly-empty-live fallback and to reject
+    // a live/DOM identity conflict; exact-live behavior is unchanged.
+    normalizeDesktopObservation(payload, expectedGameId, domTeamIds = null) {
+        const expected = expectedGameId == null ? '' : String(expectedGameId);
+        if (!expected) {
+            throw slfMatchRefreshError('identity_mismatch', 'missing expected game id');
+        }
+
+        let raw = payload;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)
+            && raw.data && typeof raw.data === 'object' && !('t' in raw) && !('live' in raw)) {
+            raw = raw.data;
+        }
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            throw slfMatchRefreshError('non_json', 'observation payload is not an object');
+        }
+
+        const rawStatus = raw.status;
+        const finishFlag = raw.finish === true || raw.finish === 1 || raw.finish === '1' || raw.finish === 'true';
+        const finalStatus = typeof rawStatus === 'string' && /finish|окончен|заверш|final/i.test(rawStatus);
+        if (finishFlag || finalStatus) {
+            throw slfMatchRefreshError('finished', 'match is finished');
+        }
+        if (rawStatus === 0 || rawStatus === '0') {
+            throw slfMatchRefreshError('not_started', 'match has not started');
+        }
+
+        // #488: `live` must exist and be an array. A missing/non-array live is
+        // NOT an empty live list: it fails closed instead of triggering the DOM
+        // fallback.
+        if (!Array.isArray(raw.live)) {
+            throw slfMatchRefreshError('invalid_observation', 'live list is not an array');
+        }
+        const liveMatches = raw.live.filter(item => item && String(item.id) === expected);
+        if (liveMatches.length > 1) {
+            throw slfMatchRefreshError('invalid_observation', 'duplicate live entries for the game id');
+        }
+
+        let homeId;
+        let awayId;
+        // The captured DOM pair is validated unconditionally, before the exact
+        // live entry is considered: malformed captured identity (wrong length,
+        // non-numeric, non-distinct) rejects the observation even when a valid
+        // exact-live entry exists. Intentional strict fail-closed tradeoff — a
+        // broken identity capture is never silently ignored.
+        const domPair = this._validatedDomTeamIds(domTeamIds);
+        if (liveMatches.length === 1) {
+            // Exact-live path: one unambiguous entry for this game. It must
+            // still carry two distinct positive team ids, and when a DOM pair
+            // was captured it must agree with it.
+            const entry = liveMatches[0];
+            homeId = this._firstTeamId(entry.team_1, entry.home, entry.team1);
+            awayId = this._firstTeamId(entry.team_2, entry.away, entry.team2);
+            if (homeId == null || awayId == null || homeId === awayId) {
+                throw slfMatchRefreshError('invalid_observation', 'live entry has no distinct team ids');
+            }
+            if (domPair && (domPair[0] !== homeId || domPair[1] !== awayId)) {
+                throw slfMatchRefreshError('identity_mismatch', 'live and DOM team ids disagree');
+            }
+        } else {
+            // No exact entry: fallback is allowed ONLY for an explicitly empty
+            // live list. A non-empty list that lacks this game is a conflict and
+            // must never be silently overridden by DOM ids.
+            if (raw.live.length > 0) {
+                throw slfMatchRefreshError('identity_mismatch', 'game id not found in live list');
+            }
+            if (!domPair) {
+                throw slfMatchRefreshError('identity_mismatch', 'game id not found in live list');
+            }
+            [homeId, awayId] = domPair;
+        }
+
+        const tables = raw.t;
+        if (!tables || typeof tables !== 'object' || Array.isArray(tables)) {
+            throw slfMatchRefreshError('invalid_observation', 'no team stats table');
+        }
+        const homeTable = tables[String(homeId)];
+        const awayTable = tables[String(awayId)];
+        if (!homeTable || typeof homeTable !== 'object' || !awayTable || typeof awayTable !== 'object') {
+            throw slfMatchRefreshError('invalid_observation', 'missing per-team stats');
+        }
+
+        const halftime = raw.halftime === true
+            || (typeof rawStatus === 'string' && /halftime|перерыв|первый\s+тайм\s+заверш/i.test(rawStatus));
+        const pauseSignal = raw.paused === true
+            || raw.stop_update === true
+            || (typeof rawStatus === 'string' && /paus|suspend|приостанов|пауза/i.test(rawStatus));
+        if (pauseSignal && !halftime) {
+            throw slfMatchRefreshError('paused', 'match is paused/suspended');
+        }
+
+        const minuteInfo = this._minuteInfoFromObservation(raw.minute);
+        if (!minuteInfo || minuteInfo.effectiveMinute == null) {
+            throw slfMatchRefreshError(pauseSignal ? 'paused' : 'unavailable', 'match clock is not interpretable');
+        }
+
+        const score = {
+            home: this._decodeStrict(homeTable.goals, 'home.goals'),
+            away: this._decodeStrict(awayTable.goals, 'away.goals')
+        };
+
+        const stats = [
+            { teamId: homeId, stats: this._normalizeTeamCounters(homeTable, 'home') },
+            { teamId: awayId, stats: this._normalizeTeamCounters(awayTable, 'away') }
+        ];
+
+        // xT is only accepted when the shape is confidently {home,away} numbers;
+        // the probe did not confirm an xT field, so anything else stays null.
+        let xT = null;
+        const xt = raw.xt;
+        if (xt && typeof xt === 'object' && !Array.isArray(xt)) {
+            const home = this._tryNumber(xt.home);
+            const away = this._tryNumber(xt.away);
+            if (home != null && away != null) xT = { home, away };
+        }
+
+        return {
+            gameId: expected,
+            status: halftime ? 'halftime' : 'live',
+            minuteInfo,
+            teams: [homeId, awayId],
+            score,
+            stats,
+            xT,
+            // readShotsTable() returns [] today; keep the same compatible shape
+            // instead of inventing a row schema from the unconfirmed shots[].
+            shotsTable: [],
+            eventsText: this._normalizeEventsText(raw.game_comments, raw.events)
+        };
+    },
+
+    // #483: same-origin GET with a hard deadline that covers the body read.
+    // Injectable fetchImpl for tests. Every failure is a classified error:
+    // timeout | network | http_status | non_json | invalid_observation | ...
+    async fetchDesktopObservation(options = {}) {
+        const settings = options && typeof options === 'object' ? options : {};
+        const gameId = settings.gameId == null ? '' : String(settings.gameId);
+        if (!gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'missing game id for refresh');
+        }
+        // #488: capture the semantic team-id pair synchronously BEFORE any
+        // await, and hand normalize an immutable snapshot. A DOM mutation while
+        // the request is in flight must not change the identity used for it.
+        // Adversarial-review fix (#488): an unexpected DOM failure during the
+        // capture must surface as a classified fail-closed invalid_observation
+        // and abort before any network request, not leak as a raw error.
+        let domTeamIds = null;
+        try {
+            const capturedDomTeamIds = this.readMatchTeamIds();
+            domTeamIds = Array.isArray(capturedDomTeamIds)
+                ? Object.freeze(capturedDomTeamIds.slice())
+                : null;
+        } catch (error) {
+            if (error && error.kind) throw error;
+            throw slfMatchRefreshError(
+                'invalid_observation',
+                `failed to capture DOM team ids: ${error && error.message ? error.message : 'unknown DOM error'}`
+            );
+        }
+        const fetchImpl = typeof settings.fetchImpl === 'function'
+            ? settings.fetchImpl
+            : (typeof fetch === 'function' ? fetch.bind(typeof globalThis !== 'undefined' ? globalThis : null) : null);
+        if (!fetchImpl) {
+            throw slfMatchRefreshError('network', 'fetch is unavailable');
+        }
+        const timeoutMs = Number.isFinite(settings.timeoutMs) && settings.timeoutMs > 0
+            ? settings.timeoutMs
+            : this.DESKTOP_REFRESH_TIMEOUT_MS;
+        const url = settings.url || this.buildDesktopUrl(gameId, settings.cacheBust != null ? settings.cacheBust : Date.now());
+
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timer = null;
+        let timedOut = false;
+        // The deadline wraps the request AND the body read: a single timer
+        // rejects the raced promise and aborts the in-flight fetch.
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true;
+                if (controller) { try { controller.abort(); } catch (_) {} }
+                reject(slfMatchRefreshError('timeout', 'match refresh timed out'));
+            }, timeoutMs);
+        });
+
+        const race = promise => Promise.race([promise, deadline]);
+
+        try {
+            const init = {
+                method: 'GET',
+                cache: 'no-store',
+                credentials: 'same-origin',
+                redirect: 'error',
+                headers: { 'Accept': 'application/json' }
+            };
+            if (controller) init.signal = controller.signal;
+
+            const response = await race(Promise.resolve(fetchImpl(url, init)));
+            if (!response || typeof response !== 'object') {
+                throw slfMatchRefreshError('network', 'empty refresh response');
+            }
+            if (response.ok === false) {
+                throw slfMatchRefreshError('http_status', `refresh HTTP ${response.status}`, { status: response.status });
+            }
+            const bodyText = await race(Promise.resolve(response.text()));
+            let payload;
+            try {
+                payload = JSON.parse(String(bodyText == null ? '' : bodyText));
+            } catch (_) {
+                throw slfMatchRefreshError('non_json', 'refresh response is not JSON (login/redirect page?)');
+            }
+            return this.normalizeDesktopObservation(payload, gameId, domTeamIds);
+        } catch (error) {
+            if (error && error.kind) throw error;
+            if (timedOut || (error && error.name === 'AbortError')) {
+                throw slfMatchRefreshError('timeout', 'match refresh timed out');
+            }
+            throw slfMatchRefreshError('network', error && error.message ? error.message : 'match refresh failed');
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
 };
+
 
     // ============================================================
 // <<< src/modules/match-reading/match-stats-parser.js
@@ -4962,10 +5435,18 @@ const SnapshotEngine = {
     _pendingMatchResultRequests: new Map(),
     _sentMatchResultKeys: new Set(),
 
-    build() {
-        const ids = MatchStatsParser.getAllTeamIds();
+    // #483: optional `fresh` is a normalized desktop observation produced by
+    // MatchStatsParser.normalizeDesktopObservation. When present, every
+    // match-derived rule input (gameId/status/minute/score/teams/stats/xT/
+    // shotsTable/eventsText) comes from that single fresh observation, while
+    // DOM-only inputs (team names/aliases, same-team power, developer hints,
+    // lineup/formation, current tactic) are still read from the page. With no
+    // argument the original DOM path is unchanged.
+    build(fresh = null) {
+        const observation = fresh && typeof fresh === 'object' && Array.isArray(fresh.teams) ? fresh : null;
+        const ids = observation ? observation.teams.slice() : MatchStatsParser.getAllTeamIds();
         const teamNames = MatchStatsParser.readTeamNames();
-        const minuteInfo = MatchStateParser.readMinuteInfo();
+        const minuteInfo = observation ? observation.minuteInfo : MatchStateParser.readMinuteInfo();
         const minute = minuteInfo.effectiveMinute;
         const generationWindow = MatchStateParser.getGenerationWindow(minute);
         const visibleDeveloperHints = DeveloperHintParser.readHints();
@@ -4991,28 +5472,30 @@ const SnapshotEngine = {
         const generatorExpectedPerformance = typeof GeneratorExpectedPerformanceParser !== 'undefined'
             ? GeneratorExpectedPerformanceParser.parse(developerHints || [])
             : null;
-        const eventsText = MatchStatsParser.readEventsText();
-        const rawStatus = MatchStateParser.getStatus();
+        const eventsText = observation ? observation.eventsText : MatchStatsParser.readEventsText();
+        const rawStatus = observation ? observation.status : MatchStateParser.getStatus();
 
         // Some live pages do not expose the exact status text at kick-off/refresh.
         // If the page already has match data, keep the live parser active instead of waiting on "unknown".
-        const hasLiveEvidence =
+        // A fresh observation always carries an already-classified status.
+        const hasLiveEvidence = !observation && (
             minute != null ||
             ids.length >= 2 ||
             eventsText.length > 1 ||
-            !!MatchStatsParser.readXT();
+            !!MatchStatsParser.readXT()
+        );
 
-        const status = rawStatus === 'unknown' && hasLiveEvidence
-            ? 'live'
-            : rawStatus;
+        const status = observation
+            ? observation.status
+            : (rawStatus === 'unknown' && hasLiveEvidence ? 'live' : rawStatus);
 
         return {
             ts: Date.now(),
 
-            gameId: MatchStateParser.getGameId(),
+            gameId: observation ? observation.gameId : MatchStateParser.getGameId(),
             status,
             rawStatus,
-            statusAssumedLive: rawStatus === 'unknown' && status === 'live',
+            statusAssumedLive: observation ? false : (rawStatus === 'unknown' && status === 'live'),
 
             minute,
             minuteRaw: minuteInfo.rawMinute,
@@ -5029,8 +5512,8 @@ const SnapshotEngine = {
                 model: '36_real_minutes_generation_windows_v1'
             },
 
-            score: MatchStateParser.readScore(),
-            xT: MatchStatsParser.readXT(),
+            score: observation ? observation.score : MatchStateParser.readScore(),
+            xT: observation ? observation.xT : MatchStatsParser.readXT(),
 
             teams: ids,
             teamNames,
@@ -5039,7 +5522,7 @@ const SnapshotEngine = {
             lineupRows: SquadParser.readLineupRows(),
             formation: SquadParser.readFormation(),
 
-            shotsTable: MatchStatsParser.readShotsTable(),
+            shotsTable: observation ? observation.shotsTable : MatchStatsParser.readShotsTable(),
             eventsText,
             developerHints,
             generatorQualitySignal,
@@ -5047,11 +5530,43 @@ const SnapshotEngine = {
             generatorDetailMetrics,
             currentTactic: getCurrentTactic(),
 
-            stats: ids.map(id => ({
-                teamId: id,
-                stats: MatchStatsParser.readFullStats(id)
-            }))
+            stats: observation
+                ? observation.stats.map(entry => ({
+                    teamId: entry.teamId,
+                    // Power is DOM-static per team; override only that field.
+                    stats: Object.assign({}, entry.stats, {
+                        power: MatchStatsParser.readFullStats(entry.teamId).power
+                    })
+                }))
+                : ids.map(id => ({
+                    teamId: id,
+                    stats: MatchStatsParser.readFullStats(id)
+                }))
         };
+    },
+
+    // #483: fresh-observation seam used by the LLM advisor preflight. Captures
+    // the current URL game id synchronously (never a cached snapshot
+    // preference), fetches the same-origin desktop JSON, and re-validates
+    // identity before returning. Any failure throws a classified error.
+    async fetchFreshObservation(options = {}) {
+        const settings = options && typeof options === 'object' ? options : {};
+        const gameId = settings.gameId != null && String(settings.gameId) !== ''
+            ? String(settings.gameId)
+            : String((typeof MatchStateParser?.getGameId === 'function' ? MatchStateParser.getGameId() : '') || '');
+        if (!gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'no current match id');
+        }
+        const observation = await MatchStatsParser.fetchDesktopObservation({
+            gameId,
+            fetchImpl: settings.fetchImpl,
+            timeoutMs: settings.timeoutMs,
+            cacheBust: settings.cacheBust
+        });
+        if (!observation || String(observation.gameId) !== gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'observation identity changed');
+        }
+        return observation;
     },
 
     getScoreKey(score) {
@@ -5970,7 +6485,7 @@ const SnapshotEngine = {
         };
 
         const originalBuild = SnapshotEngine.build.bind(SnapshotEngine);
-        SnapshotEngine.build = function buildWithTacticTelemetry() { return enrich(originalBuild(), 'snapshot_build'); };
+        SnapshotEngine.build = function buildWithTacticTelemetry(...args) { return enrich(originalBuild(...args), 'snapshot_build'); };
         const originalBuildSnapshotRecord = SnapshotEngine.buildSnapshotRecord.bind(SnapshotEngine);
         SnapshotEngine.buildSnapshotRecord = function buildSnapshotRecordWithTacticTelemetry(snapshot) { return originalBuildSnapshotRecord(enrich(snapshot, 'match_snapshot')); };
         const originalSendMatchResult = SnapshotEngine.sendMatchResult.bind(SnapshotEngine);
@@ -9852,7 +10367,7 @@ TacticalKnowledgePack.init();
     ];
     const ACTIVE=new Set(['standard',...ACTIVE_PRESET_NAMES]);
 
-    const PRESETS={"Emery_BalancedBase_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"2","build_long":"2","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Mourinho_CleanCounter_v11":{"def_line":"1","press_line":"2","def_width":"2","press_intense":"2","build_type":"1","build_temp":"3","build_long":"3","build_fast":"3","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Guardiola_PressEscape_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"1","build_long":"1","build_fast":"2","style":"3","pass_risk":"2","dribble":"1","cross":"1","corner":"1","shot":"2","priority":[]},"Arteta_SafePossession_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"2","build_long":"1","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Guardiola_PressCooldown_v11":{"def_line":"1","press_line":"2","def_width":"2","press_intense":"1","build_type":"1","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"1","dribble":"1","cross":"1","corner":"1","shot":"1","priority":[]},"Guardiola_ControlledPush_v11":{"def_line":"2","press_line":"3","def_width":"2","press_intense":"3","build_type":"2","build_temp":"3","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"2","corner":"1","shot":"3","priority":[]},"Guardiola_PositionalSiege_v11":{"def_line":"3","press_line":"3","def_width":"3","press_intense":"4","build_type":"2","build_temp":"2","build_long":"2","build_fast":"3","style":"5","pass_risk":"4","dribble":"3","cross":"3","corner":"1","shot":"3","priority":[]},"Conte_WideChannels_v11":{"def_line":"2","press_line":"2","def_width":"3","press_intense":"3","build_type":"3","build_temp":"2","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"3","corner":"1","shot":"2","priority":["left","right"]},"Klopp_LateGegenpress_v11":{"def_line":"3","press_line":"3","def_width":"2","press_intense":"4","build_type":"3","build_temp":"3","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"3","corner":"1","shot":"3","priority":[]},"Simeone_CompactLead_v11":{"def_line":"1","press_line":"2","def_width":"1","press_intense":"2","build_type":"1","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"2","dribble":"1","cross":"2","corner":"1","shot":"1","priority":[]},"Simeone_EmergencyBlock_v11":{"def_line":"1","press_line":"1","def_width":"1","press_intense":"1","build_type":"1","build_temp":"1","build_long":"2","build_fast":"1","style":"1","pass_risk":"1","dribble":"1","cross":"1","corner":"1","shot":"1","priority":[]},"Allegri_LeadOutlet_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"1","build_type":"2","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"1","dribble":"1","cross":"2","corner":"1","shot":"1","priority":[]},"Flick_LeadPressHold_v12":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"3","build_type":"2","build_temp":"1","build_long":"2","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]}};
+    const PRESETS={"Emery_BalancedBase_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"2","build_long":"2","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Mourinho_CleanCounter_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"1","build_temp":"3","build_long":"2","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Guardiola_PressEscape_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"1","build_long":"1","build_fast":"2","style":"3","pass_risk":"2","dribble":"1","cross":"1","corner":"1","shot":"2","priority":[]},"Arteta_SafePossession_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"2","build_type":"2","build_temp":"2","build_long":"1","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]},"Guardiola_PressCooldown_v11":{"def_line":"1","press_line":"2","def_width":"2","press_intense":"1","build_type":"1","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"1","dribble":"1","cross":"1","corner":"1","shot":"1","priority":[]},"Guardiola_ControlledPush_v11":{"def_line":"2","press_line":"3","def_width":"2","press_intense":"3","build_type":"2","build_temp":"3","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"2","corner":"1","shot":"3","priority":[]},"Guardiola_PositionalSiege_v11":{"def_line":"3","press_line":"3","def_width":"3","press_intense":"4","build_type":"2","build_temp":"2","build_long":"2","build_fast":"3","style":"5","pass_risk":"4","dribble":"3","cross":"3","corner":"1","shot":"3","priority":[]},"Conte_WideChannels_v11":{"def_line":"2","press_line":"2","def_width":"3","press_intense":"3","build_type":"3","build_temp":"2","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"3","corner":"1","shot":"2","priority":["left","right"]},"Klopp_LateGegenpress_v11":{"def_line":"3","press_line":"3","def_width":"2","press_intense":"4","build_type":"3","build_temp":"3","build_long":"2","build_fast":"3","style":"4","pass_risk":"3","dribble":"3","cross":"3","corner":"1","shot":"3","priority":[]},"Simeone_CompactLead_v11":{"def_line":"1","press_line":"2","def_width":"1","press_intense":"2","build_type":"1","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"2","dribble":"1","cross":"2","corner":"1","shot":"1","priority":[]},"Simeone_EmergencyBlock_v11":{"def_line":"1","press_line":"1","def_width":"1","press_intense":"1","build_type":"1","build_temp":"1","build_long":"2","build_fast":"1","style":"1","pass_risk":"1","dribble":"1","cross":"1","corner":"1","shot":"1","priority":[]},"Allegri_LeadOutlet_v11":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"1","build_type":"2","build_temp":"2","build_long":"2","build_fast":"2","style":"2","pass_risk":"1","dribble":"1","cross":"2","corner":"1","shot":"1","priority":[]},"Flick_LeadPressHold_v12":{"def_line":"2","press_line":"2","def_width":"2","press_intense":"3","build_type":"2","build_temp":"1","build_long":"2","build_fast":"2","style":"3","pass_risk":"2","dribble":"2","cross":"2","corner":"1","shot":"2","priority":[]}};
     const LABELS={"standard":"Стандартная 4-2-3-1_att1","Emery_BalancedBase_v11":"Unai Emery — Balanced Base","Mourinho_CleanCounter_v11":"José Mourinho — Clean Counter","Guardiola_PressEscape_v11":"Pep Guardiola — Press Escape","Arteta_SafePossession_v11":"Mikel Arteta — Safe Possession [manual only]","Guardiola_PressCooldown_v11":"Pep Guardiola — Press Cooldown","Guardiola_ControlledPush_v11":"Pep Guardiola — Controlled Push","Guardiola_PositionalSiege_v11":"Pep Guardiola — Positional Siege","Conte_WideChannels_v11":"Antonio Conte — Wide Channels","Klopp_LateGegenpress_v11":"Jürgen Klopp — Late Gegenpress","Simeone_CompactLead_v11":"Diego Simeone — Compact Lead","Simeone_EmergencyBlock_v11":"Diego Simeone — Emergency Block","Allegri_LeadOutlet_v11":"Massimiliano Allegri — Lead Outlet","Flick_LeadPressHold_v12":"Hansi Flick — Lead Press Hold"};
     const FIXED_FORMATION_PROFILE={"id":"fixed_4231_cd1_cd3_rw_or_rm","canonicalPositions":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"rightWingAlternatives":["rw","rm"],"formationVariants":{"rw":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"rm":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rm","st2"]},"rightWingLock":"user_pre_match_selection","presetSwitchChangesFormation":false,"preMatchConfirmationRequired":false};
     const FORMATIONS={"Emery_BalancedBase_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Mourinho_CleanCounter_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Guardiola_PressEscape_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Arteta_SafePossession_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Guardiola_PressCooldown_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Guardiola_ControlledPush_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Guardiola_PositionalSiege_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Conte_WideChannels_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Klopp_LateGegenpress_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Simeone_CompactLead_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Simeone_EmergencyBlock_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Allegri_LeadOutlet_v11":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"],"Flick_LeadPressHold_v12":["gk","ld","cd1","cd3","rd","dm2","cm2","lw","am1","rw","st2"]};
@@ -9866,13 +10381,49 @@ TacticalKnowledgePack.init();
     const STYLE_GROUPS=[{style:'5',label:'Атака+ · _att2',suffix:'_att2'},{style:'4',label:'Атака · _att1',suffix:'_att1'},{style:'3',label:'Обычный · _neutr',suffix:'_neutr'},{style:'2',label:'Защита · _def1',suffix:'_def1'},{style:'1',label:'Защ+ · _def2',suffix:'_def2'}];
     const DISPLAY_ORDER=Object.keys(DISPLAY_META).sort((a,b)=>Number(DISPLAY_META[b].style)-Number(DISPLAY_META[a].style)||(a==='standard'?-1:b==='standard'?1:String(DISPLAY_META[a].trainer).localeCompare(String(DISPLAY_META[b].trainer),'en')||String(LABELS[a]).localeCompare(String(LABELS[b]),'en')));
     const META={"Emery_BalancedBase_v11":{"group":"balance","rank":3,"role":"default_start","title":"Unai Emery — Balanced Base","idea":"Плавное продвижение с сохранением структуры","use":"Старт матча при отсутствии выраженного тактического кризиса","risk":"Сила этого варианта пока не доказана матчами"},"Mourinho_CleanCounter_v11":{"group":"balance","rank":3,"role":"pressure_counter","title":"José Mourinho — Clean Counter","idea":"Компактная контратака через свободный первый пас","use":"Подтверждённый выход из давления","risk":"Не применять, если первый пас перекрыт"},"Guardiola_PressEscape_v11":{"group":"balance","rank":2,"role":"pressure_escape","title":"Pep Guardiola — Press Escape","idea":"Короткий выход из прессинга","use":"Давление соперника без чистого контрвыхода","risk":"Может снижать темп продвижения"},"Arteta_SafePossession_v11":{"group":"balance","rank":1,"role":"possession_control","title":"Mikel Arteta — Safe Possession [manual only]","idea":"Низкорисковая циркуляция без перестроения игроков","use":"Только ручная диагностика","risk":"Не рекомендовать автоматически: три отрицательных матча"},"Guardiola_PressCooldown_v11":{"group":"defensive","rank":2,"role":"press_cooldown","title":"Pep Guardiola — Press Cooldown","idea":"Снизить энергозатраты прессинга","use":"Усталость без необходимости срочно догонять","risk":"Не для позднего отставания"},"Guardiola_ControlledPush_v11":{"group":"attack","rank":3,"role":"controlled_chase","title":"Pep Guardiola — Controlled Push","idea":"Умеренное наращивание атак без смены состава","use":"Нужен гол, но нет оснований для all-in","risk":"Возможен рост потерь"},"Guardiola_PositionalSiege_v11":{"group":"attack","rank":4,"role":"positional_siege","title":"Pep Guardiola — Positional Siege","idea":"Позиционный дожим на прежней четвёрке защитников","use":"Поздний дожим без угрозы контратак","risk":"Высокий риск переходов соперника"},"Conte_WideChannels_v11":{"group":"balance","rank":4,"role":"width_attack","title":"Antonio Conte — Wide Channels","idea":"Атаки через LW и RW/RM при прежней линии обороны","use":"Центр закрыт, фланги качественны","risk":"Пустые подачи/контратаки"},"Klopp_LateGegenpress_v11":{"group":"attack","rank":4,"role":"late_high_pressure","title":"Jürgen Klopp — Late Gegenpress","idea":"Краткий всплеск прессинга без смены схемы","use":"Позднее отставание при хорошей физике","risk":"Усталость и потери"},"Simeone_CompactLead_v11":{"group":"defensive","rank":4,"role":"protect_lead","title":"Diego Simeone — Compact Lead","idea":"Закрыть пространство, сохранить прежние 11 позиций","use":"Позднее преимущество без срочной осады","risk":"При чрезмерной пассивности возможен навал"},"Simeone_EmergencyBlock_v11":{"group":"defensive","rank":5,"role":"emergency_lock","title":"Diego Simeone — Emergency Block","idea":"Временный низкий блок без перестановок","use":"Экстренное давление, следующий отрезок пересмотреть","risk":"Нельзя держать без пересмотра"},"Allegri_LeadOutlet_v11":{"group":"defensive","rank":3,"role":"protect_lead_with_outlet","title":"Massimiliano Allegri — Lead Outlet","idea":"Удержание с безопасным выходом первым пасом","use":"Позднее преимущество при доступном выходе","risk":"Без первого паса лучше компактная защита"},"Flick_LeadPressHold_v12":{"group":"defensive","rank":3,"role":"lead_press_hold","title":"Hansi Flick — Lead Press Hold","idea":"Удержание преимущества активным прессингом вместо пассивного блока","use":"Преимущество в один гол против прессинга выше плана, окно 60–85 минут","risk":"Дорогой прессинг: не применять при усталости, браке или угрозе переходов"}};
-    // C324/C379 (#405 F7): high press (press_intense>=3) needs 1–3 ПИ roles,
-    // and with a CD pair the ПИ role on a CD does not work. User-facing note
-    // appended to the preset usage guidance (it flows into recommendation
-    // reasons via meta.use) — NOT a hard veto, NOT an entry-condition change;
+    // C324/C379 (#405 F7) / #491: high press (press_intense>=3) needs 1–3 ПИ
+    // roles, and with a CD pair the ПИ role on a CD does not work. This note is
+    // NOT appended unconditionally to every preset's use text. It is exposed
+    // only for an explicitly foreign (non-owner) target via the contextual
+    // useText accessor below — NOT a hard veto, NOT an entry-condition change;
     // PRESETS numeric vectors are untouched.
     const HIGH_PRESS_ROLE_NOTE='Для высокого прессинга назначьте 1–3 ПИ; при паре CD роль ПИ у CD не работает (C324, C379)';
-    Object.entries(PRESETS).forEach(([name,preset])=>{if(Number(preset.press_intense)>=3&&META[name])META[name]=Object.assign({},META[name],{use:`${META[name].use}. ${HIGH_PRESS_ROLE_NOTE}`});});
+    // #491 ownership predicate, read from the REQUEST snapshot. Protected means:
+    // own team, missing identity, or a contradiction. Foreign behaviour is
+    // allowed only for an explicit foreign ownership whose resolved target is
+    // NOT one of the owner's seven CONFIG.MY_TEAMS ids. The seven ids live in
+    // config.js; no second team list is introduced here.
+    const ownTeamIds=()=>{try{return (typeof CONFIG!=='undefined'&&CONFIG&&CONFIG.MY_TEAMS)?Object.values(CONFIG.MY_TEAMS).map(Number).filter(Number.isFinite):null;}catch(_){return null;}};
+    // #491 hardening: a resolved target id must be an explicit finite positive
+    // number or a plain decimal digit string. Coercion is deliberately NOT used
+    // here — Number(true)===1 and Number('0x10')===16 would otherwise turn a
+    // non-identity into a "resolved" foreign id.
+    const resolveTargetId=raw=>{
+        if(typeof raw==='number')return raw;
+        if(typeof raw==='string'&&/^\d+$/.test(raw))return Number(raw);
+        return NaN;
+    };
+    const isProtectedOwnership=snapshot=>{
+        if(!snapshot||typeof snapshot!=='object')return true;
+        if(snapshot.matchOwnership!=='foreign')return true;
+        const target=resolveTargetId(snapshot.myTeam);
+        if(!Number.isFinite(target)||target<=0)return true;
+        const own=ownTeamIds();
+        if(!own||!own.length)return true;    // no provable own list -> protected (empty MY_TEAMS is unavailable, not "no own ids")
+        if(own.includes(target))return true; // known own ID always protected
+        return false;                        // explicit foreign + resolved non-owner
+    };
+    // Single contextual «use» accessor (#491): base text by default; the
+    // high-press ПИ note is appended only for a high-press preset AND a
+    // positively identified foreign target. Shared by the deterministic
+    // recommendation reason and the LLM preset catalog so both agree.
+    const useTextFor=(name,snapshot)=>{
+        const meta=META[name];
+        const base=meta&&typeof meta.use==='string'?meta.use:'';
+        const highPress=Number(PRESETS[name]&&PRESETS[name].press_intense)>=3;
+        if(highPress&&!isProtectedOwnership(snapshot))return base?`${base}. ${HIGH_PRESS_ROLE_NOTE}`:HIGH_PRESS_ROLE_NOTE;
+        return base;
+    };
     const TRAITS={"Emery_BalancedBase_v11":{"requires":[],"avoids":["late_emergency_chase","transition_crisis"],"attackLanes":["center","left","right"],"build":"fixed_lineup_patient_progression","tempo":"medium","press":"low","risk":"low"},"Mourinho_CleanCounter_v11":{"requires":["confirmed_counter_exit"],"avoids":["counter_exit_blocked","press_fatigue","high_bad_actions"],"attackLanes":["left","right","center"],"build":"confirmed_counter_outlet","tempo":"medium_high","press":"low","risk":"medium"},"Guardiola_PressEscape_v11":{"requires":["pressure_without_counter_exit"],"avoids":["urgent_chase"],"attackLanes":["center"],"build":"press_resistant_control","tempo":"low","press":"low","risk":"low"},"Arteta_SafePossession_v11":{"requires":["manual_selection_only"],"avoids":["late_emergency_chase"],"attackLanes":["center","left","right"],"build":"structural_control","tempo":"medium","press":"medium","risk":"medium"},"Guardiola_PressCooldown_v11":{"requires":["press_fatigue"],"avoids":["late_emergency_chase"],"attackLanes":["center","right"],"build":"cooldown_outlet","tempo":"low","press":"very_low","risk":"low"},"Guardiola_ControlledPush_v11":{"requires":["need_goal_or_attack_need"],"avoids":["very_high_bad_actions"],"attackLanes":["center","left","right"],"build":"controlled_push","tempo":"high","press":"medium","risk":"medium_high"},"Guardiola_PositionalSiege_v11":{"requires":["attacking_momentum","transition_control"],"avoids":["transition_threat","press_fatigue"],"attackLanes":["center","left","right"],"build":"fixed_back_four_positional_siege","tempo":"high","press":"high","risk":"very_high"},"Conte_WideChannels_v11":{"requires":["wide_quality","center_closed"],"avoids":["own_crosses_bad","opponent_crosses_dangerous"],"attackLanes":["left","right"],"build":"fixed_lineup_wide_channels","tempo":"medium_high","press":"medium","risk":"high"},"Klopp_LateGegenpress_v11":{"requires":["late_need_goal","fitness"],"avoids":["press_fatigue","high_bad_actions","transition_threat"],"attackLanes":["center","left","right"],"build":"gegenpress_424","tempo":"very_high","press":"very_high","risk":"very_high"},"Simeone_CompactLead_v11":{"requires":["protect_lead"],"avoids":["urgent_chase"],"attackLanes":["left","right"],"build":"compact442","tempo":"low","press":"low","risk":"low"},"Simeone_EmergencyBlock_v11":{"requires":["mandatory_reassessment_next_window"],"avoids":["permanent_losing_state"],"attackLanes":[],"build":"temporary_emergency_lock","tempo":"very_low","press":"very_low","risk":"very_low"},"Allegri_LeadOutlet_v11":{"requires":["protect_lead","safe_first_pass"],"avoids":["urgent_chase"],"attackLanes":["left","right","center"],"build":"safe_lead_outlet","tempo":"low","press":"very_low","risk":"low"},"Flick_LeadPressHold_v12":{"requires":["lead_one_goal","opponent_press_vector_high"],"avoids":["transition_threat","high_bad_actions"],"attackLanes":["center","left","right"],"build":"lead_press_hold_4231","tempo":"high","press":"high","risk":"medium_high"}};
     const ROLE_CONTRACTS={"Emery_BalancedBase_v11":{"presetId":"Emery_BalancedBase_v11","role":"default_start","primarySituation":"default_start","allowedSituations":["default_start"],"entryConditions":["balanced_opposition","same_fixed_lineup"],"exitConditions":[],"hardVetoes":[],"riskClass":"low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Mourinho_CleanCounter_v11":{"presetId":"Mourinho_CleanCounter_v11","role":"pressure_counter","primarySituation":"pressure_counter","allowedSituations":["pressure_counter","pressure_escape"],"entryConditions":["confirmed_counter_exit","только подтверждённый чистый контрвыход"],"exitConditions":[],"hardVetoes":["подтверждённый чистый выход","нет блокировки первого паса"],"riskClass":"medium","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Guardiola_PressEscape_v11":{"presetId":"Guardiola_PressEscape_v11","role":"pressure_escape","primarySituation":"pressure_escape","allowedSituations":["pressure_escape"],"entryConditions":["pressure_without_counter_exit","давление без открытого контрвыхода"],"exitConditions":[],"hardVetoes":[],"riskClass":"low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Arteta_SafePossession_v11":{"presetId":"Arteta_SafePossession_v11","role":"possession_control","primarySituation":"possession_control","allowedSituations":["possession_control"],"entryConditions":["manual_only","underperforming_in_three_user_matches"],"exitConditions":[],"hardVetoes":["manual_only_diagnostic"],"riskClass":"low","fallbackEligible":false,"manualOnly":true,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Guardiola_PressCooldown_v11":{"presetId":"Guardiola_PressCooldown_v11","role":"press_cooldown","primarySituation":"press_cooldown","allowedSituations":["press_cooldown","pressure_escape","default_start"],"entryConditions":["press_fatigue","усталость/рост брака"],"exitConditions":[],"hardVetoes":[],"riskClass":"low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Guardiola_ControlledPush_v11":{"presetId":"Guardiola_ControlledPush_v11","role":"controlled_chase","primarySituation":"controlled_chase","allowedSituations":["controlled_chase","positional_siege","default_start"],"entryConditions":["need_goal_or_attack_need","нужен гол без экстренного all-in"],"exitConditions":[],"hardVetoes":[],"riskClass":"medium_high","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Guardiola_PositionalSiege_v11":{"presetId":"Guardiola_PositionalSiege_v11","role":"positional_siege","primarySituation":"positional_siege","allowedSituations":["positional_siege","controlled_chase","late_high_pressure"],"entryConditions":["attacking_momentum","transition_control","моментум при контроле переходов"],"exitConditions":[],"hardVetoes":["запрещено при угрозе переходов и усталости"],"riskClass":"very_high","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Conte_WideChannels_v11":{"presetId":"Conte_WideChannels_v11","role":"width_attack","primarySituation":"width_attack","allowedSituations":["width_attack","positional_siege"],"entryConditions":["wide_quality","center_closed","закрытый центр, качественные фланги"],"exitConditions":[],"hardVetoes":[],"riskClass":"high","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Klopp_LateGegenpress_v11":{"presetId":"Klopp_LateGegenpress_v11","role":"late_high_pressure","primarySituation":"late_high_pressure","allowedSituations":["late_high_pressure","positional_siege"],"entryConditions":["late_need_goal","fitness","позднее отставание и хорошая физика"],"exitConditions":[],"hardVetoes":["только поздняя погоня","физика должна быть достаточна"],"riskClass":"very_high","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Simeone_CompactLead_v11":{"presetId":"Simeone_CompactLead_v11","role":"protect_lead","primarySituation":"protect_lead","allowedSituations":["protect_lead","emergency_lock","default_start"],"entryConditions":["protect_lead","небольшое преимущество без осады"],"exitConditions":[],"hardVetoes":[],"riskClass":"low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Simeone_EmergencyBlock_v11":{"presetId":"Simeone_EmergencyBlock_v11","role":"emergency_lock","primarySituation":"emergency_lock","allowedSituations":["emergency_lock","protect_lead"],"entryConditions":["mandatory_reassessment_next_window","экстренная осада при отсутствии выхода"],"exitConditions":[],"hardVetoes":["только временная экстренная оборона"],"riskClass":"very_low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Allegri_LeadOutlet_v11":{"presetId":"Allegri_LeadOutlet_v11","role":"protect_lead_with_outlet","primarySituation":"protect_lead_with_outlet","allowedSituations":["protect_lead_with_outlet","protect_lead","default_start"],"entryConditions":["protect_lead","safe_first_pass","преимущество и доступен первый пас"],"exitConditions":[],"hardVetoes":[],"riskClass":"low","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"},"Flick_LeadPressHold_v12":{"presetId":"Flick_LeadPressHold_v12","role":"lead_press_hold","primarySituation":"lead_press_hold","allowedSituations":["lead_press_hold","protect_lead"],"entryConditions":["lead_one_goal","opponent_press_vector_high","преимущество в один гол против прессинга выше плана"],"exitConditions":[],"hardVetoes":["вне окна 60–85 минут при преимуществе","вектор прессинга соперника ниже +20%"],"riskClass":"medium_high","fallbackEligible":false,"manualOnly":false,"fixedLineupProfileId":"fixed_4231_cd1_cd3_rw_or_rm"}};
     // Issue #477 — documented canon crosswalk between the 13 active coach
@@ -9978,7 +10529,7 @@ TacticalKnowledgePack.init();
     if(typeof RecommendationEngine!=='undefined'&&RecommendationEngine)RecommendationEngine.getPresetLadder=group=>(LADDERS[group]||[]).slice();
     if(typeof CurrentActionHintEngine!=='undefined'&&CurrentActionHintEngine)CurrentActionHintEngine.PRESET_AUDIT_TIER=Object.fromEntries(Object.entries(AUDIT).map(([k,v])=>[k,Array.isArray(v)?v.slice():v]));
 
-    window.SLFActivePresetRegistry={fixedLineupProfile:JSON.parse(JSON.stringify(FIXED_FORMATION_PROFILE)),defaultPresetId:"Emery_BalancedBase_v11",legacyAliases:Object.assign({},LEGACY_PRESET_ALIASES),resolvePresetId,suiteVersion:SUITE_VERSION,recommendationSchema:RECOMMENDATION_SCHEMA,generatorVersion:'5.61',defaultRiskAppetite:DEFAULT_RISK_APPETITE,active:ACTIVE_PRESET_NAMES.slice(),removed:REMOVED_PRESET_NAMES.slice(),retiredActive:V8_RETIRED_PRESET_NAMES.slice(),presets:clonePresets(PRESETS),labels:Object.assign({},LABELS),meta:Object.assign({},META),traits:cloneTraits(TRAITS),formations:Object.fromEntries(Object.entries(FORMATIONS).map(([n,p])=>[n,p.slice()])),schemeStates:Object.assign({},SCHEME_STATES),presetSchemeState:Object.assign({},PRESET_SCHEME_STATE),ladders:Object.fromEntries(Object.entries(LADDERS).map(([k,v])=>[k,v.slice()])),displayMeta:Object.assign({},DISPLAY_META),displayOrder:DISPLAY_ORDER.slice(),styleGroups:STYLE_GROUPS.map(x=>Object.assign({},x)),auditTier:AUDIT,fallbackPolicy:'5.61-tactical-suite-v12-hold-current',
+    window.SLFActivePresetRegistry={fixedLineupProfile:JSON.parse(JSON.stringify(FIXED_FORMATION_PROFILE)),defaultPresetId:"Emery_BalancedBase_v11",legacyAliases:Object.assign({},LEGACY_PRESET_ALIASES),resolvePresetId,suiteVersion:SUITE_VERSION,recommendationSchema:RECOMMENDATION_SCHEMA,generatorVersion:'5.61',defaultRiskAppetite:DEFAULT_RISK_APPETITE,active:ACTIVE_PRESET_NAMES.slice(),removed:REMOVED_PRESET_NAMES.slice(),retiredActive:V8_RETIRED_PRESET_NAMES.slice(),presets:clonePresets(PRESETS),labels:Object.assign({},LABELS),meta:Object.assign({},META),useText:useTextFor,isProtectedOwnership,isForeignTarget:snapshot=>!isProtectedOwnership(snapshot),traits:cloneTraits(TRAITS),formations:Object.fromEntries(Object.entries(FORMATIONS).map(([n,p])=>[n,p.slice()])),schemeStates:Object.assign({},SCHEME_STATES),presetSchemeState:Object.assign({},PRESET_SCHEME_STATE),ladders:Object.fromEntries(Object.entries(LADDERS).map(([k,v])=>[k,v.slice()])),displayMeta:Object.assign({},DISPLAY_META),displayOrder:DISPLAY_ORDER.slice(),styleGroups:STYLE_GROUPS.map(x=>Object.assign({},x)),auditTier:AUDIT,fallbackPolicy:'5.61-tactical-suite-v12-hold-current',
         situations:["default_start","pressure_counter","pressure_escape","possession_control","press_cooldown","controlled_chase","positional_siege","width_attack","late_high_pressure","protect_lead","emergency_lock","protect_lead_with_outlet","lead_press_hold"],
         // Canonical control keys live in config.js (TACTIC_CONTROL_KEYS); inline
         // fallback keeps the registry standalone-safe in bare test sandboxes.
@@ -10241,7 +10792,7 @@ TacticalKnowledgePack.init();
         return { context:c, situation, classifiedSituation:telemetry.classifiedSituation, situationTrace:telemetry.situationTrace, all, eligible };
     }
 
-    function choose(context = {}) {
+    function choose(context = {}, snapshot = null) {
         const ranked = rank(context);
         // v11: no implicit preset fallback — без безопасного кандидата решение hold_current.
         if (!ranked.eligible[0]) {
@@ -10263,12 +10814,18 @@ TacticalKnowledgePack.init();
         const selected = ranked.eligible[0];
         const runnerUp = ranked.eligible[1] || null;
         const margin = runnerUp ? selected.score - runnerUp.score : selected.score;
+        // #491: the contextual use accessor appends the high-press ПИ note only
+        // for a positively identified foreign target; own/missing targets get
+        // the base text.
+        const useText = registry.useText
+            ? registry.useText(selected.preset, snapshot)
+            : (registry.meta?.[selected.preset]?.use || 'tactical suite v11');
         return {
             name:selected.preset,
             situation:ranked.situation,
             classifiedSituation:ranked.classifiedSituation,
             situationTrace:ranked.situationTrace,
-            reason:`${ranked.situation}: ${registry.meta?.[selected.preset]?.use || 'tactical suite v11'}`,
+            reason:`${ranked.situation}: ${useText || 'tactical suite v11'}`,
             selected,
             runnerUp,
             margin,
@@ -10312,7 +10869,7 @@ TacticalKnowledgePack.init();
     engine.run = function runTacticalSuiteV11(snapshot, context = {}) {
         const result = originalRun(snapshot, context) || {};
         const mergedContext = Object.assign({}, result?.moment?.context || {}, context);
-        const selected = choose(mergedContext);
+        const selected = choose(mergedContext, snapshot);
         result.schema = SCHEMA;
         result.situationKey = selected.situation;
         // Situation telemetry (additive fields only — recommendations, scores
@@ -12671,8 +13228,12 @@ TacticalKnowledgePack.init();
             parseBtn.onclick = () => {
                 const snapshot = SnapshotEngine.build();
                 void SnapshotEngine.sendMatchResult(snapshot)
-                    .then(() => this.addParserLog('Финальный результат отправлен'))
+                    .then(() => {
+                        this.updateParserStatus('Результат отправлен ✓');
+                        this.addParserLog('Финальный результат отправлен');
+                    })
                     .catch(error => {
+                        this.updateParserStatus(`Ошибка: ${error?.kind || 'unknown'}`);
                         this.addParserLog(`Ошибка отправки результата: ${error?.kind || 'unknown'}`);
                         console.warn('[SLF API] final result send error', error);
                     });
@@ -12721,7 +13282,7 @@ TacticalKnowledgePack.init();
             const statusBox = document.createElement('div');
             statusBox.id = 'slf-parser-status';
             statusBox.textContent = 'ожидание';
-            statusBox.style.cssText = 'color:#9f9;font-size:12px;';
+            statusBox.style.cssText = 'color:#9f9;font-size:12px;white-space:nowrap;flex:0 0 auto;overflow:visible;';
 
             const recBox = document.createElement('div');
 recBox.id = 'slf-parser-recommendation';
@@ -14046,6 +14607,49 @@ const LLMSecondOpinion = {
                     ? item.situationText.slice(0, 200)
                     : null
             })) : [];
+        const evidence = Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [];
+        // #493: for a matched row the reference channel states the exact-switch
+        // eligibility computed from the SAME role contracts the switch
+        // validator reads, so the advisor knows whether ANY preset may realize
+        // the row (and is told to propose adjust when none can). A missing
+        // registry or canon.id adds no note: the legacy payload stays
+        // byte-identical.
+        if (canon.status === 'matched' && canon.id != null) {
+            const registry = this.__lastRegistry
+                || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
+                || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
+            const contracts = registry && typeof registry.roleContracts === 'object' && registry.roleContracts
+                ? registry.roleContracts
+                : null;
+            if (contracts) {
+                const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
+                const lanes = Array.isArray(canon.priorityLanes) ? canon.priorityLanes : [];
+                const exactIds = Object.keys(contracts)
+                    .filter(id => {
+                        const mapping = contracts[id] && contracts[id].canon;
+                        if (!mapping || typeof mapping !== 'object' || mapping.exact !== true) return false;
+                        if (Number(mapping.row) !== Number(canon.id)) return false;
+                        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) return false;
+                        // #493: mirror validateSwitchAgainstCanon's stale-mapping
+                        // guards so a drifted exact mapping is never advertised as
+                        // exact: the declared preset controls must still equal the
+                        // selected manual vector and the priority lanes must match.
+                        const controls = registry.presets && registry.presets[id];
+                        if (!controls || !vector) return false;
+                        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
+                            if (String(controls[key]) !== String(vector[key])) return false;
+                        }
+                        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
+                        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) return false;
+                        return true;
+                    })
+                    .sort();
+                const note = exactIds.length
+                    ? `Точный switch для строки ${canon.id}: ${exactIds.join(', ')}.`
+                    : `Точного switch для строки ${canon.id} нет — переключение запрещено, предлагай adjust.`;
+                evidence.unshift(note.slice(0, 120));
+            }
+        }
         return {
             version: typeof canon.version === 'string' ? canon.version : null,
             title: 'Шпаргалка: построение атаки',
@@ -14055,7 +14659,7 @@ const LLMSecondOpinion = {
             situationText: typeof canon.situationText === 'string' ? canon.situationText : null,
             vector: vector ? Object.assign({}, vector) : null,
             legend: Array.isArray(canon.legend) ? canon.legend.filter(line => typeof line === 'string').slice(0, 8) : [],
-            evidence: Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [],
+            evidence: evidence.slice(0, 20),
             missingInputs: Array.isArray(canon.missingInputs) ? canon.missingInputs.filter(item => typeof item === 'string').slice(0, 10) : [],
             additions: Array.isArray(canon.additions) ? canon.additions.slice(0, 5) : [],
             candidates,
@@ -14193,11 +14797,17 @@ const LLMSecondOpinion = {
 
         const catalog = active.slice(0, this.MAX_CATALOG_ENTRIES).map(id => {
             const meta = (registry.meta && registry.meta[id]) || {};
+            // #491: one contextual accessor — base use text by default; the
+            // high-press ПИ note only for a positively identified foreign
+            // target. Falls back to the raw meta.use for registries without it.
+            const useText = typeof registry.useText === 'function'
+                ? registry.useText(id, snapshot)
+                : (typeof meta.use === 'string' ? meta.use : '');
             return {
                 id,
                 label: (registry.labels && registry.labels[id]) || id,
                 idea: typeof meta.idea === 'string' ? meta.idea : '',
-                use: typeof meta.use === 'string' ? meta.use : '',
+                use: typeof useText === 'string' ? useText : '',
                 risk: typeof meta.risk === 'string' ? meta.risk : ''
             };
         }).filter(entry => entry.id);
@@ -14284,6 +14894,129 @@ const LLMSecondOpinion = {
         return Api.postJson(this.ENDPOINT_COLLECTION, payload, 'llm-advisor', this.REQUEST_TIMEOUT_MS);
     },
 
+    // #491 answer projection. Runs exactly once, immediately after the advisor
+    // request and before rendering. For a protected (own-team) target it
+    // replaces arbitrary model prose with a locally composed explanation built
+    // from the validated situation/change data; foreign targets keep the model
+    // prose. It is a pure transformation: the input answer is never mutated,
+    // adviceId / preset / changes survive for a valid action, and a malformed
+    // action becomes a fixed non-actionable message whose rejected field is
+    // never echoed.
+    isProtectedTargetFor(snapshot) {
+        const registry = this.__lastRegistry
+            || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
+            || null;
+        if (registry && typeof registry.isProtectedOwnership === 'function') {
+            return registry.isProtectedOwnership(snapshot) === true;
+        }
+        // No ownership predicate available: fail safe to protected.
+        return true;
+    },
+
+    malformedChange(change) {
+        if (!change || typeof change !== 'object') return true;
+        const control = change.control;
+        if (typeof control !== 'string' || !Object.prototype.hasOwnProperty.call(this.CONTROL_DOMAINS, control)) return true;
+        const text = typeof change.value === 'string' ? change.value.trim() : '';
+        if (!/^\d{1,2}$/.test(text)) return true;
+        const [low, high] = this.CONTROL_DOMAINS[control];
+        return Number(text) < low || Number(text) > high;
+    },
+
+    localSituationLabel(ruleDecision, canon) {
+        try {
+            if (canon && typeof canon.situationText === 'string' && canon.situationText.trim()) {
+                return canon.situationText.trim();
+            }
+            if (canon && canon.id != null) return `строка ${canon.id}`;
+            if (ruleDecision && ruleDecision.action
+                && typeof ruleDecision.action.decision === 'string' && ruleDecision.action.decision) {
+                return ruleDecision.action.decision;
+            }
+            if (ruleDecision && typeof ruleDecision.situationKey === 'string' && ruleDecision.situationKey) {
+                return ruleDecision.situationKey;
+            }
+            if (ruleDecision && typeof ruleDecision.classifiedSituation === 'string' && ruleDecision.classifiedSituation) {
+                return ruleDecision.classifiedSituation;
+            }
+        } catch (_) { /* local label only, never throws */ }
+        return '';
+    },
+
+    composeLocalExplanation(answer, options = {}) {
+        const ruleDecision = options.ruleDecision || null;
+        const canon = this.resolveCanonFor(options);
+        const situation = this.localSituationLabel(ruleDecision, canon);
+        const situationText = situation ? ` ситуации «${situation}»` : '';
+        const changes = Array.isArray(answer.changes) ? answer.changes : [];
+        const preset = typeof answer.preset === 'string' ? answer.preset : '';
+        const mode = typeof answer.mode === 'string' ? answer.mode : '';
+        const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
+        // #492: a canon-rejected switch must still explain itself with the
+        // mandated non-actionable wording («Не применено» + «канона»), naming
+        // the canon row when one is known and never echoing the rejected
+        // preset id/label or any model prose.
+        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
+        const nonActionablePreset = {
+            actionable: false,
+            reason: canonRow
+                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
+                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
+        };
+        if (mode === 'adjust' || changes.length) {
+            if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
+                return nonActionableChange;
+            }
+            if (!this.validateAdjustAgainstCanon(changes, canon).ok) return nonActionableChange;
+            const rows = changes
+                .map(change => `${change.control}: ${String(change.value).trim()}`)
+                .join(', ');
+            return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
+        }
+        if (mode === 'switch' || preset) {
+            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) {
+                // #493: a canon-rejected switch to the APPLIED preset is a no-op,
+                // not a rejection: the model agrees with what is already applied,
+                // so say so instead of blaming the preset. The applied preset is
+                // payload.currentPreset (telemetry.currentPreset at runtime); the
+                // recommendation (ruleDecision.action.preset) is NEVER used here —
+                // falling back to it would suppress a real change when the
+                // recommendation differs from the applied preset. A missing applied
+                // preset keeps the canon rejection. A valid switch (no canon or an
+                // exact match) never reaches this check.
+                const current = (options.payload && typeof options.payload.currentPreset === 'string' && options.payload.currentPreset)
+                    || '';
+                if (preset && preset === current) {
+                    return { actionable: false, reason: `Локальная оценка${situationText}: модель согласна с текущим пресетом — менять нечего.` };
+                }
+                return nonActionablePreset;
+            }
+            const label = typeof answer.presetLabel === 'string' && answer.presetLabel.trim()
+                ? answer.presetLabel.trim()
+                : preset;
+            return { actionable: true, reason: `Локальная оценка${situationText}: подходит пресет ${label}.` };
+        }
+        return { actionable: true, reason: `Локальная оценка${situationText}: готового действия нет, оставьте текущую тактику.` };
+    },
+
+    projectAnswer(answer, options = {}) {
+        if (!answer || typeof answer !== 'object' || answer.available !== true) return answer;
+        if (!this.isProtectedTargetFor(options && options.snapshot)) return answer;
+        const projected = Object.assign({}, answer);
+        const local = this.composeLocalExplanation(projected, options);
+        projected.reason = local.reason;
+        // Marker so no consumer mistakes the local explanation for a model
+        // quotation (renderer adds a «Локальное пояснение» label).
+        projected.reasonLocal = true;
+        if (local.actionable === false) {
+            delete projected.changes;
+            delete projected.preset;
+            delete projected.presetLabel;
+            projected.mode = 'info';
+        }
+        return projected;
+    },
+
     renderAnswer(answer, options = {}) {
         if (!answer || answer.available !== true) {
             const message = this.escapeHtml((answer && answer.error) || 'LLM недоступен');
@@ -14297,7 +15030,12 @@ const LLMSecondOpinion = {
             : '';
         const label = this.escapeHtml(answer.presetLabel || answer.preset || '');
         const confidence = this.escapeHtml(answer.confidence || '');
-        const reason = this.escapeHtml(answer.reason || '');
+        const reasonEscaped = this.escapeHtml(answer.reason || '');
+        // #491: a locally composed explanation must never read as a model
+        // quotation — label it explicitly when the answer was projected.
+        const reason = answer.reasonLocal
+            ? `<span style="opacity:.72;">Локальное пояснение:</span> ${reasonEscaped}`
+            : reasonEscaped;
         // Show which model served the answer AND (when the server reports it)
         // the upstream provider. The provider is optional — an older server or
         // an upstream payload without it must keep the pre-existing
@@ -14452,6 +15190,14 @@ if (typeof window !== 'undefined') {
     'use strict';
 
     const GENERATOR_VERSION = '5.61';
+
+    // #483: pre-LLM forced match-data refresh. Every advisor entry (button,
+    // chat send, chat retry) fetches one fresh desktop observation, builds the
+    // snapshot from it and reruns the rules BEFORE building the payload.
+    const LLM_REFRESH_TIMEOUT_MS = 5000;
+    const LLM_REFRESH_FAILED_TEXT = 'Не удалось обновить данные матча. Запрос к советнику не отправлен. Повторите попытку.';
+    const LLM_REFRESH_STALE_TACTIC_TEXT = 'Тактика изменилась во время обновления данных. Запрос не отправлен. Повторите попытку.';
+
 
     function getFallbackTargetTeam(snapshot) {
         const teams = Array.isArray(snapshot?.teams) ? snapshot.teams : [];
@@ -15329,16 +16075,7 @@ if (typeof window !== 'undefined') {
         llmBtn.textContent = '🤖 LLM';
         llmBtn.title = 'Второе мнение от LLM по текущему состоянию матча. Только совет — тактика применяется только по явному клику.';
         llmBtn.style.cssText = 'padding:5px 8px;background:#254;color:#fff;border:1px solid #4a7;border-radius:3px;cursor:pointer;';
-        llmBtn.onclick = async () => {
-            llmBtn.disabled = true;
-            try {
-                await requestLlmSecondOpinionFresh();
-            } catch (error) {
-                console.error('[SLF] LLM second opinion failed', error);
-            } finally {
-                llmBtn.disabled = false;
-            }
-        };
+        llmBtn.onclick = () => runLlmSecondOpinionButton();
 
         const status = document.getElementById('slf-parser-status');
         panel.insertBefore(llmBtn, status || null);
@@ -15425,7 +16162,18 @@ if (typeof window !== 'undefined') {
         }
         LLMSecondOpinion.mountAnswer('<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#999;padding:7px 9px;font-size:12px;">🤖 Думает…</div>');
         try {
-            const answer = await LLMSecondOpinion.requestSecondOpinion(payload);
+            const rawAnswer = await LLMSecondOpinion.requestSecondOpinion(payload);
+            // #491: project the answer exactly once, immediately after the
+            // request and before any mount. For protected (own-team) targets the
+            // model prose is replaced by a locally composed explanation; the
+            // SAME projected object feeds the panel, the chat history and the
+            // next request.
+            const answer = LLMSecondOpinion.projectAnswer(rawAnswer, {
+                snapshot,
+                ruleDecision,
+                payload,
+                partial
+            });
             LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload }));
             return answer || null;
         } catch (error) {
@@ -15515,15 +16263,193 @@ if (typeof window !== 'undefined') {
     // One chat turn = one advisor request carrying the WHOLE accumulated
     // dialogue. The answer still renders through the unchanged renderAnswer
     // (with the «Применить пресет» button) — nothing is applied automatically.
+    // #483: send/retry/button share one guarded transaction that refreshes the
+    // match data before the payload is built.
+
+    // User-facing text for a preflight (refresh/validation) failure. Advisor
+    // dispatch failures keep their own classification in requestLlmSecondOpinion.
+    function llmRefreshErrorText(error) {
+        const kind = error && error.kind;
+        switch (kind) {
+            case 'not_started':
+                return 'Матч ещё не начался — советник пока недоступен.';
+            case 'finished':
+                return 'Матч завершён — live-советы недоступны.';
+            case 'stale_tactic':
+                return LLM_REFRESH_STALE_TACTIC_TEXT;
+            case 'paused':
+                return 'Матч на паузе или статус недоступен. Обновите страницу и повторите попытку.';
+            default:
+                return LLM_REFRESH_FAILED_TEXT;
+        }
+    }
+
+    function llmRefreshRetryable(error) {
+        const kind = error && error.kind;
+        return kind !== 'not_started' && kind !== 'finished';
+    }
+
+    function currentMatchId() {
+        try {
+            return typeof MatchStateParser !== 'undefined' && typeof MatchStateParser.getGameId === 'function'
+                ? String(MatchStateParser.getGameId() || '')
+                : '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function llmControlsSignature(tactic) {
+        try { return JSON.stringify(tactic || null); } catch (_) { return ''; }
+    }
+
+    function currentForeignTargetSignature() {
+        const selector = typeof document !== 'undefined' ? document.getElementById('slf-foreign-match-target') : null;
+        return selector ? String(selector.value || '') : '';
+    }
+
+    function setLlmControlsBusy(busy) {
+        if (typeof document === 'undefined') return;
+        for (const [id, prop] of [
+            ['slf-llm-second-opinion-btn', 'disabled'],
+            ['slf-llm-chat-send', 'disabled'],
+            ['slf-llm-chat-input', 'disabled']
+        ]) {
+            const node = document.getElementById(id);
+            if (node) node[prop] = busy === true;
+        }
+    }
+
+    function mountPreflightFailure(error, chat) {
+        if (typeof LLMSecondOpinion === 'undefined') return;
+        const html = LLMSecondOpinion.renderAnswer({
+            available: false,
+            error: llmRefreshErrorText(error)
+        });
+        LLMSecondOpinion.mountAnswer(chat && llmRefreshRetryable(error) ? llmChatRetryHtml(html) : html);
+    }
+
+    // #483 preflight: ONE fresh observation -> validated snapshot -> rules.
+    // Everything here is synchronous with respect to the guard acquired by the
+    // caller (no stale fallback, no cached snapshot).
+    async function llmAdvisorPreflight(gameId) {
+        const observation = await SnapshotEngine.fetchFreshObservation({ gameId, timeoutMs: LLM_REFRESH_TIMEOUT_MS });
+        if (!observation || String(observation.gameId) !== gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'identity changed after refresh');
+        }
+        // Recheck the URL identity before any build side effects.
+        if (currentMatchId() !== gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'match changed during refresh');
+        }
+
+        const controlsBefore = llmControlsSignature(safeGetCurrentTactic());
+        const targetBefore = currentForeignTargetSignature();
+
+        const snapshot = normalizeForeignSnapshot(SnapshotEngine.build(observation));
+        if (!snapshot || String(snapshot.gameId || '') !== gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'snapshot identity mismatch');
+        }
+        snapshot.recommendationSource = 'llm_second_opinion';
+        snapshot.generatorVersion = GENERATOR_VERSION;
+
+        if (typeof STATE !== 'undefined' && STATE.tacticalLabRuntime?.checkpoint && snapshot.matchOwnership !== 'foreign') {
+            await STATE.tacticalLabRuntime.checkpoint('llm_second_opinion', snapshot);
+        }
+        // Never continue into a different match after the checkpoint await.
+        if (currentMatchId() !== gameId) {
+            throw slfMatchRefreshError('identity_mismatch', 'match changed during checkpoint');
+        }
+
+        // Rules run on the fresh snapshot; the payload then reads the live
+        // controls. If controls or the selected foreign side moved across the
+        // checkpoint, rules and payload would describe different tactics/sides.
+        buildManualRecommendationHtml(snapshot);
+        const partial = !snapshot.ruleDecision;
+
+        const controlsAfter = llmControlsSignature(safeGetCurrentTactic());
+        const targetAfter = currentForeignTargetSignature();
+        if (controlsAfter !== controlsBefore || targetAfter !== targetBefore) {
+            throw slfMatchRefreshError('stale_tactic', 'tactics changed during refresh');
+        }
+        return { snapshot, partial };
+    }
+
+    let llmRefreshBusy = false;
+
+    // Shared guarded transaction used by the button, chat send and chat retry.
+    // Guarantees: one advisor POST at most, no cached answer on refresh failure,
+    // no duplicate dialogue turn, guard released in `finally`.
+    async function requestLlmSecondOpinionFresh(options = {}) {
+        const settings = options && typeof options === 'object' ? options : {};
+        const mode = settings.mode === 'send' || settings.mode === 'retry' ? settings.mode : 'button';
+        const chat = mode !== 'button';
+        const dialog = Array.isArray(settings.dialog) ? settings.dialog.slice() : [];
+        if (typeof LLMSecondOpinion === 'undefined' || typeof SnapshotEngine === 'undefined') return null;
+
+        // Single guard for button + send + retry; acquired before any await.
+        if (llmRefreshBusy || llmChatBusy) return null;
+        const gameId = settings.gameId != null && String(settings.gameId) !== ''
+            ? String(settings.gameId)
+            : currentMatchId();
+        if (!gameId) {
+            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer({
+                available: false,
+                error: 'Диалог доступен только на странице матча'
+            }));
+            return null;
+        }
+
+        llmRefreshBusy = true;
+        llmChatBusy = true;
+        setLlmControlsBusy(true);
+        renderLlmChatWindow(gameId);
+        try {
+            let preflight;
+            try {
+                preflight = await llmAdvisorPreflight(gameId);
+            } catch (error) {
+                console.error('[SLF] LLM fresh-data refresh failed', error);
+                mountPreflightFailure(error, chat);
+                return null;
+            }
+
+            // Separate stage: the advisor's own error classification (inside
+            // requestLlmSecondOpinion) is preserved unchanged.
+            const answer = await requestLlmSecondOpinion(preflight.snapshot, dialog, {
+                partial: preflight.partial,
+                chat
+            });
+            if (chat && answer && answer.available === true) {
+                const summary = typeof answer.reason === 'string' && answer.reason.trim()
+                    ? answer.reason
+                    : `${answer.presetLabel || answer.preset || 'совет'} (уверенность: ${answer.confidence || '?'})`;
+                rememberLlmDialogTurn(gameId, 'assistant', summary, Date.now());
+            }
+            return answer;
+        } finally {
+            llmRefreshBusy = false;
+            llmChatBusy = false;
+            setLlmControlsBusy(false);
+            // No late mount in a different game.
+            if (currentMatchId() === gameId) renderLlmChatWindow(gameId);
+        }
+    }
+
+    async function runLlmSecondOpinionButton() {
+        try {
+            await requestLlmSecondOpinionFresh({ mode: 'button' });
+        } catch (error) {
+            console.error('[SLF] LLM second opinion failed', error);
+        }
+    }
+
     async function sendLlmChatTurn() {
-        if (llmChatBusy) return null;
+        if (llmRefreshBusy || llmChatBusy) return null;
         if (typeof LLMSecondOpinion === 'undefined' || typeof SnapshotEngine === 'undefined') return null;
         const input = document.getElementById('slf-llm-chat-input');
         const text = input && typeof input.value === 'string' ? input.value.trim() : '';
         if (!text) return null; // blank input is ignored
-        const snapshot = normalizeForeignSnapshot(SnapshotEngine.build());
-        if (!snapshot) return null;
-        const gameId = snapshot.gameId ? String(snapshot.gameId) : '';
+        const gameId = currentMatchId();
         if (!gameId) {
             // Without a match id the dialogue would be shared across matches
             // and sent with gameId:null — refuse honestly, store nothing.
@@ -15533,20 +16459,20 @@ if (typeof window !== 'undefined') {
             }));
             return null;
         }
+        // Record the user turn exactly once, before the refresh; a failed
+        // refresh keeps it so «Повторить» can resend the same dialogue.
         const dialog = rememberLlmDialogTurn(gameId, 'user', text, Date.now());
         if (input) input.value = '';
-        return runLlmChatRequest(gameId, snapshot, dialog);
+        return requestLlmSecondOpinionFresh({ mode: 'send', gameId, dialog });
     }
 
-    // #471: explicit retry of the LAST dialogue — the stored turns go out
-    // as-is, no new user turn is appended (a retry never duplicates the
-    // user's words). Same busy gating and render path as a normal send.
+    // #471/#483: explicit retry of the LAST dialogue — the stored turns go out
+    // as-is, no new user turn is appended (a retry never duplicates the user's
+    // words). Same guard and render path as a normal send.
     async function retryLlmChatTurn() {
-        if (llmChatBusy) return null;
+        if (llmRefreshBusy || llmChatBusy) return null;
         if (typeof LLMSecondOpinion === 'undefined' || typeof SnapshotEngine === 'undefined') return null;
-        const snapshot = normalizeForeignSnapshot(SnapshotEngine.build());
-        if (!snapshot) return null;
-        const gameId = snapshot.gameId ? String(snapshot.gameId) : '';
+        const gameId = currentMatchId();
         if (!gameId) return null; // no match id -> nothing to resend
         const dialog = llmDialogForGame(gameId).slice();
         if (!dialog.length || dialog[dialog.length - 1].role !== 'user') {
@@ -15554,74 +16480,7 @@ if (typeof window !== 'undefined') {
             // turn must be the unanswered user remark.
             return null;
         }
-        return runLlmChatRequest(gameId, snapshot, dialog);
-    }
-
-    // Request+render part shared by Send and «Повторить»: one busy-gated
-    // advisor request with the given dialogue; an assistant turn is recorded
-    // only on available:true, a failure adds no fake turn.
-    async function runLlmChatRequest(gameId, snapshot, dialog) {
-        llmChatBusy = true;
-        renderLlmChatWindow(gameId);
-        let answer = null;
-        try {
-            answer = await requestLlmSecondOpinionFresh({ snapshot, dialog, chat: true });
-        } catch (error) {
-            console.error('[SLF] LLM chat request failed', error);
-        } finally {
-            llmChatBusy = false;
-        }
-        if (answer && answer.available === true) {
-            // Honest assistant turn: the model's own reason (or a compact
-            // preset/confidence summary). A failed request adds no fake turn.
-            const summary = typeof answer.reason === 'string' && answer.reason.trim()
-                ? answer.reason
-                : `${answer.presetLabel || answer.preset || 'совет'} (уверенность: ${answer.confidence || '?'})`;
-            rememberLlmDialogTurn(gameId, 'assistant', summary, Date.now());
-        }
-        renderLlmChatWindow(gameId);
-        return answer;
-    }
-
-    // Ф2a (#441): self-sufficient entry — the LLM button no longer depends on
-    // a manual hint click. Builds a fresh snapshot, runs the SAME rule ladder
-    // the manual hint runs (RecommendationEngine.make stamps
-    // snapshot.ruleDecision) and feeds it straight into the advisor flow.
-    // Phase 1 (#459): accepts an optional prebuilt snapshot and dialogue so the
-    // chat reuses this exact path instead of duplicating snapshot logic.
-    async function requestLlmSecondOpinionFresh(options = {}) {
-        const settings = options && typeof options === 'object' ? options : {};
-        const dialog = Array.isArray(settings.dialog) ? settings.dialog : [];
-        if (typeof LLMSecondOpinion === 'undefined' || typeof Api === 'undefined'
-            || typeof SnapshotEngine === 'undefined') return null;
-        const snapshot = settings.snapshot || normalizeForeignSnapshot(SnapshotEngine.build());
-        if (!snapshot) {
-            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer({
-                available: false,
-                error: 'Snapshot матча недоступен'
-            }));
-            return null;
-        }
-        snapshot.recommendationSource = 'llm_second_opinion';
-        snapshot.generatorVersion = GENERATOR_VERSION;
-        // Ф2c recovery (#441): the retired manual hint was the only lab
-        // checkpoint on the live path; without it the lab activation never
-        // records lastSeenMinute and the exit loses exposure (toMinute /
-        // durationMinutes null). Record presence from the LLM entry, under the
-        // same guard as the manual path — BEFORE the advisor request, so a
-        // failed LLM call still records that the user was present.
-        if (typeof STATE !== 'undefined' && STATE.tacticalLabRuntime?.checkpoint && snapshot.matchOwnership !== 'foreign') {
-            await STATE.tacticalLabRuntime.checkpoint('llm_second_opinion', snapshot);
-        }
-        // Same pipeline the manual hint runs; make() stamps ruleDecision when
-        // the data supports one.
-        buildManualRecommendationHtml(snapshot);
-        // #461: an early match (phase collect) may have no rules decision yet.
-        // The advisor still gets a marked partial payload instead of a refusal;
-        // its answer is shown with the honest preliminary marker and is never
-        // auto-applied.
-        const partial = !snapshot.ruleDecision;
-        return requestLlmSecondOpinion(snapshot, dialog, { partial, chat: settings.chat === true });
+        return requestLlmSecondOpinionFresh({ mode: 'retry', gameId, dialog });
     }
 
     // Ф2a (#441): one-click apply of the suggested preset. Runs ONLY on an
@@ -15825,6 +16684,21 @@ if (typeof window !== 'undefined') {
     };
 
     mount();
+
+    // Test seam: same convention as `window.SLFLLMSecondOpinion`. Exposes the
+    // guarded transaction entry points to the vm/browser harness; it grants no
+    // production behavior — callers still go through the DOM controls.
+    if (typeof window !== 'undefined') {
+        window.SLFStrategyTaskAInternals = {
+            requestLlmSecondOpinionFresh,
+            runLlmSecondOpinionButton,
+            sendLlmChatTurn,
+            retryLlmChatTurn,
+            llmDialogForGame,
+            rememberLlmDialogTurn,
+            llmRefreshErrorText
+        };
+    }
 })();
 
 // ============================================================
@@ -16034,9 +16908,9 @@ if (typeof window !== 'undefined') {
     }
 
     const originalBuild = SnapshotEngine.build.bind(SnapshotEngine);
-    SnapshotEngine.build = function buildWithNormalizedTransitionSource() {
+    SnapshotEngine.build = function buildWithNormalizedTransitionSource(...args) {
         const hint = consumeTransitionSourceHint();
-        return normalizeTransitionSources(originalBuild(), hint);
+        return normalizeTransitionSources(originalBuild(...args), hint);
     };
 
     const originalSendMatchResult = SnapshotEngine.sendMatchResult.bind(SnapshotEngine);
@@ -17096,8 +17970,8 @@ if (typeof window !== 'undefined') {
         }, 0);
     }
 
-    SnapshotEngine.build = function buildWithTacticalPhaseV2() {
-        const snapshot = buildBeforeV2();
+    SnapshotEngine.build = function buildWithTacticalPhaseV2(...args) {
+        const snapshot = buildBeforeV2(...args);
         if (!snapshot || !location.pathname.includes('/game.php')) return snapshot;
         if (!snapshot.myTeam || snapshot.matchOwnership === 'foreign') return snapshot;
         const phaseResult = reconcilePhase(snapshot);
@@ -29234,6 +30108,2196 @@ SLFTeam4ChampionshipTableSwap.start();
 // <<< src/modules/team-management/team4-championship-table-swap.js
 
 
+// >>> src/modules/team-management/weekly-form-training.js
+// Team Management: weekly background form training (owner decision 2026-11-26)
+// Runs on any top-level https://slf.fm page, once per week, inside one cross-tab
+// navigator.locks election. Reads the starting XI, ranks it (TOP 5 BY FORM, then
+// TOP 3 BY ТТД) and submits the three coach[] picks for every eligible club.
+// HOME TEAM IS DYNAMIC: the active team is captured at cycle start and restored.
+// No page-global save function and no debug export are provided.
+// 2026-12-09 (#495): disabled at the entry point in src/app/bootstrap.js by owner
+// decision; the logic below is kept unchanged for reference.
+
+const SLFWeeklyFormTraining = (() => {
+    'use strict';
+
+    const LOG_PREFIX = '[SLF Weekly Form Training]';
+    const EXPECTED_USER_ID = '6945';
+    const LOCK_NAME = 'slf:weekly-form-training:v1';
+    const STATE_KEY_PREFIX = 'slf_weekly_form_training_v1:';
+    const ACTIVITY_KEY = 'slf_weekly_form_activity_v1';
+    const ACTIVITY_CHANNEL = 'slf:weekly-form-training:activity';
+    const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+    const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const QUIET_MS = 120 * 1000;
+    const RETRY_MS = 15 * 60 * 1000;
+    const MAX_RETRIES = 2;
+    const WAKE_MS = 5 * 60 * 1000;
+    const FORM_URL = '/team4.php?action=form&date=1';
+    const LINEUP_URL = '/team4.php?action=lineup';
+    const TRAIN_TEAM_URL = '/train.php?action=team';
+    const PLAYERSTATS_URL = '/team4.php?action=playerstats';
+    // Live-confirmed gamelist endpoint (GET, no body). Returns JSON
+    // {"list":[[gid, "/game.php?id=<gid>", ...], ...]}.
+    const GAMELIST_URL = '/team4.php?action=playerstats&team_id=&season=0&gamelist&gametype%5B%5D=3';
+    const GAMESTAT_URL = '/team4.php?action=playerstats&team_id=&season=0&gamestat';
+    const STAT_ROW_LENGTH = 68;
+    // Captured contract: row[0] is the PID, row[63] is «ТТД всего».
+    const TTD_MAPPING = Object.freeze({ label: 'ТТД всего', index: 63 });
+
+    let started = false;
+    let wakeTimer = 0;
+    let activityChannel = null;
+    let memoryActivity = 0;
+    let lastRecordedActivity = 0;
+
+    const norm = value => String(value == null ? '' : value).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+
+    function report(code, detail) {
+        try {
+            if (detail === undefined) console.warn(`${LOG_PREFIX} ${code}`);
+            else console.warn(`${LOG_PREFIX} ${code}`, detail);
+        } catch (_) {}
+    }
+
+    function errorCode(error) {
+        return String(error && (error.code || error.name) || 'error');
+    }
+
+    function isTopLevel() {
+        try { return window.top === window.self; } catch (_) { return false; }
+    }
+
+    function isWriterOrigin() {
+        try { return location.origin === 'https://slf.fm'; } catch (_) { return false; }
+    }
+
+    function pageWindow() {
+        try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow) return unsafeWindow; } catch (_) {}
+        return window;
+    }
+
+    function readLoginIdFromDom() {
+        const pw = pageWindow();
+        try { if (pw && pw.foot_login_id != null) return String(pw.foot_login_id); } catch (_) {}
+        try { if (typeof window !== 'undefined' && window && window.foot_login_id != null) return String(window.foot_login_id); } catch (_) {}
+        try {
+            if (typeof document !== 'undefined' && document && document.scripts) {
+                for (const script of document.scripts) {
+                    const match = /(?:^|[^A-Za-z0-9_$])(?:let|const|var)\s+foot_login_id\s*=\s*(\d+)/.exec(script.textContent || '');
+                    if (match) return match[1];
+                }
+            }
+        } catch (_) {}
+        return '';
+    }
+
+    function readLoginIdFromHtml(html) {
+        const match = /(?:^|[^A-Za-z0-9_$])(?:let|const|var)\s+foot_login_id\s*=\s*(\d+)/.exec(String(html || ''));
+        return match ? match[1] : '';
+    }
+
+    function identityOkFromDom() {
+        return readLoginIdFromDom() === EXPECTED_USER_ID;
+    }
+
+    function identityOkFromHtml(html) {
+        return readLoginIdFromHtml(html) === EXPECTED_USER_ID;
+    }
+
+    function isNewDarkDesign(doc) {
+        try {
+            const body = doc && doc.body;
+            if (!(body && body.classList && body.classList.contains('dark-theme'))) return false;
+            return Boolean(doc.querySelector('.fm-topbar, .fm-stage, .content-ui__wrapper'));
+        } catch (_) { return false; }
+    }
+
+    function admissionOk() {
+        if (!isTopLevel() || !isWriterOrigin()) return false;
+        if (typeof document === 'undefined' || document.readyState === 'loading') return false;
+        if (!identityOkFromDom()) return false;
+        return isNewDarkDesign(document);
+    }
+
+    function extractPidFromHref(href) {
+        const match = /[?&]id=(\d+)/.exec(String(href || ''));
+        return match && match[1] !== '0' ? match[1] : '';
+    }
+
+    function parseSwitcher(doc) {
+        const nodes = [...doc.querySelectorAll('div.fmc-tabs-host > div.lt3.fmc-tabs > div[data-team]')];
+        const seen = new Set();
+        const result = [];
+        for (const node of nodes) {
+            const id = String(node.getAttribute('data-team') || '').trim();
+            if (!/^\d+$/.test(id) || id === '0' || seen.has(id)) continue;
+            if (!/setgo\s*\(/.test(String(node.getAttribute('onclick') || ''))) continue;
+            seen.add(id);
+            result.push({ id, active: node.classList.contains('b') });
+        }
+        return result;
+    }
+
+    function readActiveTeam(doc) {
+        const gc = doc.querySelector('#globalcontent');
+        const ids = [...String(gc && gc.className || '').matchAll(/user-custom__team-(\d+)/g)]
+            .map(match => match[1]).filter(id => id !== '0');
+        // Exactly one unique non-zero team marker is required: two different
+        // active-team IDs are ambiguous and must abort, never "last wins".
+        const unique = [...new Set(ids)];
+        if (unique.length !== 1) return '';
+        const classId = unique[0];
+        const nav = doc.querySelector('.fmc-navclub[href*="/roster.php?id="]');
+        const navId = extractPidFromHref(nav && nav.getAttribute('href'));
+        if (!classId || !navId || classId !== navId) return '';
+        return classId;
+    }
+
+    function parseLineupPids(doc) {
+        const pitch = doc.querySelector('.fcpitch');
+        if (!pitch) return { ok: false, reason: 'pitch-missing' };
+        const links = [...pitch.querySelectorAll('a[href*="player.php?action=view&id="]')];
+        const pids = links.map(link => extractPidFromHref(link.getAttribute('href'))).filter(Boolean);
+        if (links.length !== 11 || pids.length !== 11 || new Set(pids).size !== 11) {
+            return { ok: false, reason: 'xi-incomplete' };
+        }
+        return { ok: true, pids };
+    }
+
+    function parseStrictNumber(text) {
+        const cleaned = String(text == null ? '' : text).replace(/\u00a0/g, ' ').replace(/\s+/g, '').replace(/%$/, '');
+        if (!/^[+-]?\d+(?:[.,]\d+)?$/.test(cleaned)) return null;
+        const value = Number(cleaned.replace(',', '.'));
+        return Number.isFinite(value) ? value : null;
+    }
+
+    function parseDateText(text) {
+        const match = /\b(\d{2})[-./](\d{2})[-./](\d{4})\b/.exec(String(text || ''));
+        if (!match) return null;
+        const day = Number(match[1]);
+        const month = Number(match[2]);
+        const year = Number(match[3]);
+        if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+        return { raw: match[0], epoch: Date.UTC(year, month - 1, day), day, month, year };
+    }
+
+    function parseDateHeader(value) {
+        const parsed = Date.parse(String(value || ''));
+        return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function expiryIsFuture(expiry, serverNow) {
+        if (!expiry || !serverNow) return false;
+        const now = new Date(serverNow);
+        const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        return expiry.epoch > today;
+    }
+
+    function parseEligibility(doc) {
+        const table = doc.querySelector('table.tt-base');
+        if (!table) return { blocked: true, reason: 'tt-base-missing' };
+        const rows = [...table.querySelectorAll('tr')];
+        const currentCell = [...table.querySelectorAll('th,td')].find(cell => cell.classList.contains('is-current'));
+        if (!currentCell) return { blocked: true, reason: 'current-column-missing' };
+        const column = currentCell.cellIndex;
+        if (column < 0) return { blocked: true, reason: 'current-column-missing' };
+        const formRow = rows.find(row => /Тренировки\s+формы\s+игроков/i.test(norm(row.textContent)));
+        if (!formRow) return { blocked: true, reason: 'form-training-row-missing' };
+        const cell = formRow.children[column];
+        if (!cell) return { blocked: true, reason: 'capacity-missing' };
+        const capacity = parseStrictNumber(cell.textContent);
+        if (capacity === null || !Number.isInteger(capacity)) return { blocked: true, reason: 'capacity-unparseable' };
+        return { eligible: capacity === 3, ineligible: capacity !== 3, capacity };
+    }
+
+    function parseFormDocument(doc) {
+        const root = doc.querySelector('#player_form') || doc;
+        const expireBox = root.querySelector('#coach_set .coach_expire') || root.querySelector('.coach_expire');
+        const expiry = parseDateText(expireBox && expireBox.textContent);
+        const submit = root.querySelector('input[name="coach_set"][type="submit"]')
+            || root.querySelector('input[name="coach_set"]')
+            || root.querySelector('button[name="coach_set"]');
+        const submitValue = submit ? String(submit.getAttribute('value') || submit.value || '').trim() : '';
+        const controls = [...root.querySelectorAll('input[name="coach[]"], input.coachd')].filter(element => {
+            const type = String(element.getAttribute('type') || element.type || 'checkbox').toLowerCase();
+            return type === 'checkbox' && !element.disabled;
+        });
+        const usablePids = new Set(controls.map(element => String(element.getAttribute('value') || element.value || '').trim()).filter(Boolean));
+        const checked = [...root.querySelectorAll('input.coachd:checked, input[name="coach[]"]:checked, input.coachd[checked], input[name="coach[]"][checked]')];
+        const checkedPids = [...new Set(checked.map(element => String(element.getAttribute('value') || element.value || '').trim()).filter(Boolean))];
+        const needBase = Boolean(doc.querySelector('div.need_base[data-base="1"]'));
+        const tables = [...root.querySelectorAll('table')];
+        let formTable = null;
+        let headerRow = null;
+        for (const table of tables) {
+            const candidate = [...table.querySelectorAll('tr')]
+                .find(row => [...row.children].some(cell => /ПОСЛЕ/i.test(norm(cell.textContent))));
+            if (candidate) { formTable = table; headerRow = candidate; break; }
+        }
+        let formMap = null;
+        let formReason = '';
+        if (!headerRow) {
+            formReason = 'after-column-missing';
+        } else {
+            const afterIndex = [...headerRow.children].findIndex(cell => /ПОСЛЕ/i.test(norm(cell.textContent)));
+            if (afterIndex < 0) {
+                formReason = 'after-column-missing';
+            } else {
+                formMap = new Map();
+                for (const row of [...formTable.querySelectorAll('tr')]) {
+                    if (row === headerRow) continue;
+                    const link = row.querySelector('a[href*="player.php?action=view&id="]') || row.querySelector('a[href*="player.php"]');
+                    const pid = extractPidFromHref(link && link.getAttribute('href'));
+                    if (!pid) continue;
+                    const value = parseStrictNumber(row.children[afterIndex] && row.children[afterIndex].textContent);
+                    if (value === null) continue;
+                    if (formMap.has(pid)) { formReason = `duplicate-form:${pid}`; break; }
+                    formMap.set(pid, value);
+                }
+            }
+        }
+        return { expiry, expireText: norm(expireBox && expireBox.textContent), submitValue, controls, usablePids, checkedPids, needBase, formMap, formReason };
+    }
+
+    // Narrow read-only projection of the ПОСЛЕ column for the manual fill flow:
+    // it deliberately exposes no checked state and no submit-control decision.
+    function readFormValues(doc) {
+        const form = parseFormDocument(doc);
+        return { formMap: form.formMap, formReason: form.formReason, expiry: form.expiry, expireText: form.expireText };
+    }
+
+    function extractAssignedObject(text, name) {
+        const source = String(text || '');
+        const pattern = new RegExp(`(?:^|[^A-Za-z0-9_$])(?:var|let|const|window\\.)?\\s*${name}\\s*=\\s*`, 'm');
+        const match = pattern.exec(source);
+        if (!match) return { found: false };
+        let index = match.index + match[0].length;
+        while (index < source.length && /\s/.test(source[index])) index++;
+        if (source.startsWith('null', index)) return { found: true, literal: null };
+        if (source[index] !== '{') return { found: false };
+        let depth = 0;
+        let quote = '';
+        let escaped = false;
+        for (let i = index; i < source.length; i++) {
+            const char = source[i];
+            if (quote) {
+                if (escaped) escaped = false;
+                else if (char === '\\') escaped = true;
+                else if (char === quote) quote = '';
+                continue;
+            }
+            if (char === '"' || char === "'" || char === '`') { quote = char; continue; }
+            if (char === '{') depth++;
+            else if (char === '}') {
+                depth--;
+                if (depth === 0) return { found: true, literal: source.slice(index, i + 1) };
+            }
+        }
+        return { found: false };
+    }
+
+    function parseMatchDayFields(literal) {
+        const read = name => {
+            const match = new RegExp(`\\b${name}\\s*:\\s*['"]?(-?\\d+)['"]?`).exec(literal);
+            return match ? Number(match[1]) : undefined;
+        };
+        return { final: read('final'), online: read('online'), unix: read('unix') };
+    }
+
+    function normalizeMatchDay(today, next) {
+        const day = value => {
+            if (value === null || value === undefined) return null;
+            if (typeof value !== 'object') return undefined;
+            const final = Number(value.final);
+            const online = Number(value.online);
+            const unix = Number(value.unix);
+            if (!Number.isFinite(final) || !Number.isFinite(online) || !Number.isFinite(unix)) return undefined;
+            return { final, online, unix };
+        };
+        const todayDay = day(today);
+        const nextDay = day(next);
+        if (todayDay === undefined || nextDay === undefined) return { known: false };
+        return { known: true, today: todayDay, next: nextDay };
+    }
+
+    function readMatchDayFromText(text) {
+        const today = extractAssignedObject(text, 'fm_md_today');
+        const next = extractAssignedObject(text, 'fm_md_next');
+        if (!today.found || !next.found) return { known: false };
+        return normalizeMatchDay(
+            today.literal === null ? null : parseMatchDayFields(today.literal),
+            next.literal === null ? null : parseMatchDayFields(next.literal)
+        );
+    }
+
+    function readMatchDayFromWindow() {
+        const pw = pageWindow();
+        try {
+            if (!('fm_md_today' in pw) || !('fm_md_next' in pw)) return { known: false };
+            return normalizeMatchDay(pw.fm_md_today, pw.fm_md_next);
+        } catch (_) { return { known: false }; }
+    }
+
+    function readMatchDayFromDocument(doc, text) {
+        if (doc === document) {
+            const fromWindow = readMatchDayFromWindow();
+            if (fromWindow.known) return fromWindow;
+        }
+        return readMatchDayFromText(text || (doc && doc.documentElement && doc.documentElement.outerHTML) || '');
+    }
+
+    function matchGuard(matchDay, serverNow) {
+        if (!matchDay || !matchDay.known) return { safe: false, reason: 'matchday-unknown' };
+        const today = matchDay.today;
+        const next = matchDay.next;
+        if (today !== null && today.final !== 1) return { safe: false, reason: 'match-in-progress' };
+        if (next === null) return { safe: true };
+        if (next.online === 1) return { safe: false, reason: 'next-match-online' };
+        const nextMs = next.unix > 1e12 ? next.unix : next.unix * 1000;
+        if (!(nextMs > serverNow)) return { safe: false, reason: 'next-match-due' };
+        return { safe: true };
+    }
+
+    function noteExternalActivity(ts) {
+        const value = Number(ts) || 0;
+        if (value > memoryActivity) memoryActivity = value;
+    }
+
+    function recordActivity(ts) {
+        const value = Number(ts) || Date.now();
+        if (value > memoryActivity) memoryActivity = value;
+        if (value - lastRecordedActivity < 1000) return;
+        lastRecordedActivity = value;
+        try { if (typeof GM_setValue === 'function') GM_setValue(ACTIVITY_KEY, value); } catch (_) {}
+        try { localStorage.setItem(ACTIVITY_KEY, String(value)); } catch (_) {}
+        try { if (activityChannel) activityChannel.postMessage(value); } catch (_) {}
+    }
+
+    function lastActivity() {
+        let gm = 0;
+        let ls = 0;
+        try { if (typeof GM_getValue === 'function') gm = Number(GM_getValue(ACTIVITY_KEY, 0)) || 0; } catch (_) {}
+        try { ls = Number(localStorage.getItem(ACTIVITY_KEY)) || 0; } catch (_) {}
+        return Math.max(gm, ls, memoryActivity);
+    }
+
+    function hasActiveEdit() {
+        try {
+            const element = document.activeElement;
+            if (!element) return false;
+            const tag = String(element.tagName || '').toUpperCase();
+            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable === true;
+        } catch (_) { return true; }
+    }
+
+    function activityGuard(now) {
+        if (hasActiveEdit()) return false;
+        return now - lastActivity() >= QUIET_MS;
+    }
+
+    function installActivityTracking() {
+        const onLocal = event => {
+            if (event && event.isTrusted === false) return;
+            recordActivity(Date.now());
+        };
+        ['pointerdown', 'keydown', 'wheel', 'input', 'submit', 'focusin'].forEach(type => {
+            try { window.addEventListener(type, onLocal, { capture: true, passive: true }); } catch (_) {}
+        });
+        try {
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) recordActivity(Date.now()); });
+        } catch (_) {}
+        try {
+            window.addEventListener('storage', event => {
+                if (event && event.key === ACTIVITY_KEY) noteExternalActivity(Number(event.newValue) || 0);
+            });
+        } catch (_) {}
+        if (typeof BroadcastChannel === 'function') {
+            try {
+                activityChannel = new BroadcastChannel(ACTIVITY_CHANNEL);
+                activityChannel.onmessage = event => noteExternalActivity(Number(event.data) || 0);
+            } catch (_) { activityChannel = null; }
+        }
+    }
+
+    function stateKey(userId) {
+        return `${STATE_KEY_PREFIX}${userId}`;
+    }
+
+    function defaultState(userId) {
+        return { v: 1, userId, startedAt: 0, lastCompletedAt: 0, completedLocalAt: 0, retryAfter: 0, retryCount: 0, restorePending: false, phase: 'idle', homeTeamId: '', clubs: {} };
+    }
+
+    const CLUB_STATUSES = new Set(['verified', 'ineligible', 'blocked', 'uncertain', 'posting']);
+
+    function isValidClubRecord(record) {
+        if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+        if (typeof record.status !== 'string' || !CLUB_STATUSES.has(record.status)) return false;
+        if (record.reason !== undefined && typeof record.reason !== 'string') return false;
+        if (record.intendedPids !== undefined) {
+            if (!Array.isArray(record.intendedPids)) return false;
+            if (!record.intendedPids.every(pid => typeof pid === 'string' && /^\d+$/.test(pid))) return false;
+        }
+        if (record.attemptAt !== undefined && (!Number.isFinite(Number(record.attemptAt)) || Number(record.attemptAt) < 0)) return false;
+        for (const key of ['priorExpiry', 'observedExpiry']) {
+            if (record[key] !== undefined && typeof record[key] !== 'string') return false;
+        }
+        if (record.extensionProven !== undefined && typeof record.extensionProven !== 'boolean') return false;
+        return true;
+    }
+
+    function isValidState(value, userId) {
+        if (!value || typeof value !== 'object') return false;
+        if (value.v !== 1 || String(value.userId) !== String(userId)) return false;
+        for (const key of ['startedAt', 'lastCompletedAt', 'retryAfter']) {
+            if (!Number.isFinite(Number(value[key])) || Number(value[key]) < 0) return false;
+        }
+        if (value.retryCount !== undefined && (!Number.isFinite(Number(value.retryCount)) || Number(value.retryCount) < 0)) return false;
+        if (value.completedLocalAt !== undefined && (!Number.isFinite(Number(value.completedLocalAt)) || Number(value.completedLocalAt) < 0)) return false;
+        if (typeof value.restorePending !== 'boolean') return false;
+        if (typeof value.phase !== 'string') return false;
+        if (typeof value.homeTeamId !== 'string') return false;
+        if (!value.clubs || typeof value.clubs !== 'object' || Array.isArray(value.clubs)) return false;
+        // Fail closed: a single malformed per-club record makes the whole state
+        // untrustworthy (it could drive an unwanted switch/POST), so reject it.
+        for (const record of Object.values(value.clubs)) {
+            if (!isValidClubRecord(record)) return false;
+        }
+        return true;
+    }
+
+    function readState(userId) {
+        let raw;
+        try { raw = localStorage.getItem(stateKey(userId)); } catch (_) { return { status: 'unavailable' }; }
+        if (!raw) return { status: 'missing' };
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch (_) { return { status: 'malformed' }; }
+        if (!isValidState(parsed, userId)) return { status: 'malformed' };
+        parsed.retryCount = Number(parsed.retryCount) || 0;
+        return { status: 'ok', state: parsed };
+    }
+
+    function persistState(state) {
+        const key = stateKey(state.userId);
+        const serialized = JSON.stringify(state);
+        try {
+            localStorage.setItem(key, serialized);
+            if (localStorage.getItem(key) !== serialized) throw new Error('read-back-mismatch');
+        } catch (_) {
+            const error = new Error('state-persist-failed');
+            error.code = 'state-persist-failed';
+            throw error;
+        }
+    }
+
+    function safePersist(state) {
+        try { persistState(state); return true; } catch (_) { return false; }
+    }
+
+    function isDue(state, now) {
+        if (!state) return true;
+        if (state.lastCompletedAt > now || state.startedAt > now) return false;
+        if (state.retryAfter && now < state.retryAfter) return false;
+        if (!state.lastCompletedAt) return true;
+        return now - state.lastCompletedAt >= WEEK_MS;
+    }
+
+    function isDueCheap(state, now) {
+        if (!state) return true;
+        if (state.lastCompletedAt > now || state.startedAt > now) return false;
+        if (state.retryAfter && now < state.retryAfter) return false;
+        // Advisory precheck only. The weekly cadence is decided by the
+        // authoritative server clock in isDue(state, discovery.serverNow). This
+        // precheck may skip an unnecessary discovery probe, but it compares a
+        // LOCAL completion stamp against the LOCAL clock, so an absolute clock
+        // offset (lag) can never hide a server-due cycle. Without a local anchor
+        // (legacy/seeded state) always probe and let the server decide.
+        const anchor = Number(state.completedLocalAt) || 0;
+        if (!state.lastCompletedAt || !anchor) return true;
+        return now - anchor >= WEEK_MS;
+    }
+
+    function appendCacheBuster(url) {
+        return `${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}`;
+    }
+
+    async function httpGet(url, options = {}) {
+        const target = options.cacheBust ? appendCacheBuster(url) : url;
+        const init = { credentials: 'include', cache: 'no-store', redirect: 'follow' };
+        if (options.headers) init.headers = options.headers;
+        const response = await fetch(target, init);
+        const text = await response.text();
+        return { ok: response.ok, status: response.status, text, serverNow: parseDateHeader(response.headers.get('date')) };
+    }
+
+    async function httpPostForm(url, body) {
+        const response = await fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body
+        });
+        const text = await response.text();
+        return { ok: response.ok, status: response.status, text, serverNow: parseDateHeader(response.headers.get('date')) };
+    }
+
+    async function gotoTeam(teamId) {
+        let response;
+        try {
+            // Live-confirmed switch: jQuery same-origin XHR carries the
+            // X-Requested-With header and a todo flag; GET is a session mutation.
+            response = await httpGet(
+                `/ajax/userset.php?action=goto&idteam=${encodeURIComponent(teamId)}&todo=0`,
+                { cacheBust: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } }
+            );
+        } catch (_) {
+            return { ok: false, reason: 'goto-transport' };
+        }
+        if (!response.ok) return { ok: false, reason: `goto-http-${response.status}`, serverNow: response.serverNow };
+        let json;
+        try { json = JSON.parse(response.text); } catch (_) { return { ok: false, reason: 'goto-json', serverNow: response.serverNow }; }
+        if (!json || typeof json !== 'object') return { ok: false, reason: 'goto-json', serverNow: response.serverNow };
+        return { ok: true, json, serverNow: response.serverNow };
+    }
+
+    function extractGameIds(text) {
+        const source = String(text || '');
+        const ids = new Set();
+        const add = value => {
+            const id = String(value == null ? '' : value).trim();
+            if (/^\d+$/.test(id) && id !== '0') ids.add(id);
+        };
+        for (const match of source.matchAll(/gamechoice(?:\[\]|%5B%5D)["']?\s*(?:value=["']|:\s*["']?)(\d+)/gi)) add(match[1]);
+        for (const match of source.matchAll(/game\.php\?id=(\d+)/gi)) add(match[1]);
+        for (const match of source.matchAll(/data-game(?:-id)?=["'](\d+)["']/gi)) add(match[1]);
+        try {
+            const walk = value => {
+                if (Array.isArray(value)) {
+                    // Gamelist rows are positional: [gid, "/game.php?id=<gid>", ...].
+                    if (value.length && /^\d+$/.test(String(value[0] == null ? '' : value[0]).trim())) add(value[0]);
+                    value.forEach(walk);
+                    return;
+                }
+                if (value && typeof value === 'object') {
+                    for (const key of ['id', 'game_id', 'gameId', 'gid']) if (value[key] != null) add(value[key]);
+                    Object.values(value).forEach(walk);
+                }
+            };
+            walk(JSON.parse(source));
+        } catch (_) {}
+        return [...ids];
+    }
+
+    // Pure parsing portion of the ТТД chain response (gamestat JSON text).
+    function parseTtdRows(text) {
+        let json;
+        try { json = JSON.parse(String(text == null ? '' : text)); } catch (_) { return { ok: false, reason: 'gamestat-json' }; }
+        if (!json || !Array.isArray(json.stat)) return { ok: false, reason: 'gamestat-schema' };
+        const rows = [];
+        for (const row of json.stat) {
+            // A structurally invalid row outside the selected five cannot change
+            // the result: skip it instead of aborting the whole fetch. rankCandidates
+            // still requires exactly one valid non-negative integer ТТД per selected PID.
+            if (!Array.isArray(row) || row.length !== STAT_ROW_LENGTH) continue;
+            const pid = String(row[0] == null ? '' : row[0]).trim();
+            if (!/^\d+$/.test(pid) || pid === '0') continue;
+            const raw = row[TTD_MAPPING.index];
+            let ttd = null;
+            if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+                const value = Number(raw);
+                if (Number.isInteger(value) && value >= 0) ttd = value;
+            }
+            rows.push({ pid, ttd });
+        }
+        return { ok: true, rows };
+    }
+
+    async function fetchTtd() {
+        let page;
+        try { page = await httpGet(PLAYERSTATS_URL, { cacheBust: true }); } catch (_) { return { ok: false, reason: 'playerstats-transport' }; }
+        let serverNow = page.serverNow;
+        if (!page.ok) return { ok: false, reason: 'playerstats-http', serverNow };
+        let gids = [];
+        try {
+            const list = await httpGet(GAMELIST_URL, { cacheBust: true });
+            serverNow = list.serverNow || serverNow;
+            if (list.ok) gids = extractGameIds(list.text);
+        } catch (_) {}
+        if (!gids.length) gids = extractGameIds(page.text);
+        if (!gids.length) return { ok: false, reason: 'gamelist-empty', serverNow };
+        const body = gids.map(gid => `gamechoice%5B%5D=${encodeURIComponent(gid)}`).join('&');
+        let stat;
+        try { stat = await httpPostForm(GAMESTAT_URL, body); } catch (_) { return { ok: false, reason: 'gamestat-transport', serverNow }; }
+        serverNow = stat.serverNow || serverNow;
+        if (!stat.ok) return { ok: false, reason: 'gamestat-http', serverNow };
+        const parsed = parseTtdRows(stat.text);
+        if (!parsed.ok) return { ok: false, reason: parsed.reason, serverNow };
+        return { ok: true, rows: parsed.rows, serverNow };
+    }
+
+    function rankCandidates(xiPids, formMap, ttdRows) {
+        const xi = xiPids.map(String);
+        if (xi.length !== 11 || new Set(xi).size !== 11) return { ok: false, reason: 'xi-incomplete' };
+        const valid = xi.filter(pid => {
+            const value = formMap.get(pid);
+            return typeof value === 'number' && Number.isFinite(value);
+        });
+        if (valid.length < 5) return { ok: false, reason: 'valid-starters-lt-5' };
+        // Every starter needs an unambiguous form value before ranking: a
+        // starter without a ПОСЛЕ value could have been inside the top five,
+        // so the club is blocked with zero saves instead of guessing.
+        if (valid.length !== xi.length) return { ok: false, reason: 'xi-form-incomplete' };
+        const five = [...valid].sort((a, b) => {
+            const delta = formMap.get(b) - formMap.get(a);
+            return delta !== 0 ? delta : Number(a) - Number(b);
+        }).slice(0, 5);
+        const byPid = new Map();
+        for (const row of ttdRows) {
+            if (!byPid.has(row.pid)) byPid.set(row.pid, []);
+            byPid.get(row.pid).push(row.ttd);
+        }
+        const ttdMap = new Map();
+        for (const pid of five) {
+            const values = byPid.get(pid) || [];
+            if (values.length !== 1) return { ok: false, reason: 'ttd-missing-or-duplicate' };
+            const value = values[0];
+            if (!Number.isInteger(value) || value < 0) return { ok: false, reason: 'ttd-invalid' };
+            ttdMap.set(pid, value);
+        }
+        const three = [...five].sort((a, b) => {
+            const ttd = ttdMap.get(b) - ttdMap.get(a);
+            if (ttd !== 0) return ttd;
+            const form = formMap.get(b) - formMap.get(a);
+            if (form !== 0) return form;
+            return Number(a) - Number(b);
+        }).slice(0, 3);
+        return { ok: true, five, three };
+    }
+
+    function buildCoachBody(pids, submitValue) {
+        const params = new URLSearchParams();
+        pids.forEach(pid => params.append('coach[]', pid));
+        params.set('coach_set', submitValue);
+        return params.toString();
+    }
+
+    function setClub(state, clubId, status, reason) {
+        const record = state.clubs[clubId] || (state.clubs[clubId] = {});
+        record.status = status;
+        record.reason = reason || '';
+        if (status === 'uncertain' || status === 'posting') record.attemptAt = Date.now();
+        return record;
+    }
+
+    async function discover() {
+        let response;
+        try { response = await httpGet(LINEUP_URL, { cacheBust: true }); } catch (_) { return { ok: false, reason: 'discovery-transport' }; }
+        if (!response.ok) return { ok: false, reason: `discovery-http-${response.status}` };
+        const serverNow = response.serverNow;
+        if (!serverNow) return { ok: false, reason: 'server-clock' };
+        if (!identityOkFromHtml(response.text)) return { ok: false, reason: 'identity' };
+        const doc = new DOMParser().parseFromString(response.text, 'text/html');
+        const home = readActiveTeam(doc);
+        if (!home) return { ok: false, reason: 'active-team' };
+        const clubs = parseSwitcher(doc).map(item => item.id);
+        const matchDay = readMatchDayFromDocument(doc, response.text);
+        return { ok: true, serverNow, home, clubs, matchDay, matchGuard: matchGuard(matchDay, serverNow) };
+    }
+
+    function preflightSwitch(serverNow, lastMatchDay) {
+        if (!identityOkFromDom()) return { ok: false, reason: 'identity' };
+        if (!activityGuard(Date.now())) return { ok: false, reason: 'activity' };
+        if (lastMatchDay) {
+            const guard = matchGuard(lastMatchDay, serverNow);
+            if (!guard.safe) return { ok: false, reason: guard.reason };
+        }
+        return { ok: true, serverNow };
+    }
+
+    async function restoreHome(state, serverNow) {
+        if (!identityOkFromDom()) return { ok: false, serverNow };
+        const home = String(state.homeTeamId || '');
+        if (!/^\d+$/.test(home) || home === '0') return { ok: false, serverNow };
+        const switched = await gotoTeam(home);
+        serverNow = switched.serverNow || serverNow;
+        if (!switched.ok) return { ok: false, serverNow };
+        let response;
+        try { response = await httpGet(LINEUP_URL, { cacheBust: true }); } catch (_) { return { ok: false, serverNow }; }
+        serverNow = response.serverNow || serverNow;
+        if (!response.ok) return { ok: false, serverNow };
+        if (!identityOkFromHtml(response.text)) return { ok: false, serverNow };
+        const doc = new DOMParser().parseFromString(response.text, 'text/html');
+        if (readActiveTeam(doc) !== home) return { ok: false, serverNow };
+        state.restorePending = false;
+        return { ok: true, serverNow };
+    }
+
+    async function attemptRestore(state) {
+        if (!identityOkFromDom()) return { ok: false, reason: 'identity' };
+        const restored = await restoreHome(state, Date.now());
+        if (!restored.ok) {
+            state.retryAfter = (restored.serverNow || Date.now()) + RETRY_MS;
+            safePersist(state);
+            return { ok: false, reason: 'restore' };
+        }
+        if (!safePersist(state)) return { ok: false, reason: 'storage' };
+        return { ok: true };
+    }
+
+    async function inspectClub(clubId, record, serverNow) {
+        const switched = await gotoTeam(clubId);
+        serverNow = switched.serverNow || serverNow;
+        if (!switched.ok) return { stop: true, serverNow };
+        let lineup;
+        try { lineup = await httpGet(LINEUP_URL, { cacheBust: true }); } catch (_) { return { stop: true, serverNow }; }
+        serverNow = lineup.serverNow || serverNow;
+        if (!lineup.ok || !identityOkFromHtml(lineup.text)) return { stop: true, serverNow };
+        const doc = new DOMParser().parseFromString(lineup.text, 'text/html');
+        if (readActiveTeam(doc) !== clubId) return { stop: true, serverNow };
+        const matchDay = readMatchDayFromDocument(doc, lineup.text);
+        if (!matchGuard(matchDay, serverNow).safe) return { stop: true, serverNow, matchDay };
+        let formResponse;
+        try { formResponse = await httpGet(FORM_URL, { cacheBust: true }); } catch (_) { return { stop: true, serverNow, matchDay }; }
+        serverNow = formResponse.serverNow || serverNow;
+        if (!formResponse.ok) return { stop: true, serverNow, matchDay };
+        if (!identityOkFromHtml(formResponse.text)) return { stop: true, serverNow, matchDay };
+        const formDoc = new DOMParser().parseFromString(formResponse.text, 'text/html');
+        if (readActiveTeam(formDoc) !== clubId) return { stop: true, serverNow, matchDay };
+        const form = parseFormDocument(formDoc);
+        const intended = (record.intendedPids || []).map(String);
+        const checkedOk = intended.length === 3 && form.checkedPids.length === 3 && intended.every(pid => form.checkedPids.includes(pid));
+        const expiryOk = expiryIsFuture(form.expiry, serverNow);
+        record.observedExpiry = form.expiry ? form.expiry.raw : (record.observedExpiry || '');
+        if (checkedOk && expiryOk) {
+            record.status = 'verified';
+            record.reason = 'read-only-inspection';
+        } else {
+            record.status = 'uncertain';
+            record.reason = 'inspection-not-proven';
+            record.attemptAt = Date.now();
+        }
+        return { stop: false, serverNow, matchDay };
+    }
+
+    async function processClub(clubId, state, serverNow) {
+        const switched = await gotoTeam(clubId);
+        serverNow = switched.serverNow || serverNow;
+        if (!switched.ok) {
+            setClub(state, clubId, 'blocked', switched.reason);
+            safePersist(state);
+            return { serverNow, stop: true };
+        }
+        let lineup;
+        try { lineup = await httpGet(LINEUP_URL, { cacheBust: true }); } catch (_) { return { serverNow, stop: true }; }
+        serverNow = lineup.serverNow || serverNow;
+        if (!lineup.ok) { safePersist(state); return { serverNow, stop: true }; }
+        if (!identityOkFromHtml(lineup.text)) return { serverNow, stop: true };
+        const lineupDoc = new DOMParser().parseFromString(lineup.text, 'text/html');
+        if (readActiveTeam(lineupDoc) !== clubId) return { serverNow, stop: true };
+        const matchDay = readMatchDayFromDocument(lineupDoc, lineup.text);
+        if (!matchGuard(matchDay, serverNow).safe) return { serverNow, stop: true, matchDay };
+        if (!activityGuard(Date.now())) return { serverNow, stop: true, matchDay };
+
+        const xi = parseLineupPids(lineupDoc);
+        if (!xi.ok) {
+            setClub(state, clubId, 'blocked', xi.reason);
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+
+        let train;
+        try { train = await httpGet(TRAIN_TEAM_URL, { cacheBust: true }); } catch (_) { train = null; }
+        serverNow = (train && train.serverNow) || serverNow;
+        if (!train || !train.ok) {
+            setClub(state, clubId, 'blocked', 'train-http');
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+        const eligibility = parseEligibility(new DOMParser().parseFromString(train.text, 'text/html'));
+        if (eligibility.blocked) {
+            setClub(state, clubId, 'blocked', eligibility.reason);
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+        if (!eligibility.eligible) {
+            setClub(state, clubId, 'ineligible', 'capacity');
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+
+        let formResponse;
+        try { formResponse = await httpGet(FORM_URL, { cacheBust: true }); } catch (_) { formResponse = null; }
+        serverNow = (formResponse && formResponse.serverNow) || serverNow;
+        if (!formResponse || !formResponse.ok) {
+            setClub(state, clubId, 'blocked', 'form-http');
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+        const form = parseFormDocument(new DOMParser().parseFromString(formResponse.text, 'text/html'));
+        if (!form.needBase) { setClub(state, clubId, 'blocked', 'need-base-missing'); if (!safePersist(state)) return { serverNow, matchDay, stop: true }; return { serverNow, matchDay, stop: false }; }
+        if (form.controls.length < 3) { setClub(state, clubId, 'blocked', 'coach-controls'); if (!safePersist(state)) return { serverNow, matchDay, stop: true }; return { serverNow, matchDay, stop: false }; }
+        if (!form.submitValue) { setClub(state, clubId, 'blocked', 'submit-label'); if (!safePersist(state)) return { serverNow, matchDay, stop: true }; return { serverNow, matchDay, stop: false }; }
+        if (!form.formMap || form.formReason) { setClub(state, clubId, 'blocked', form.formReason || 'form-map'); if (!safePersist(state)) return { serverNow, matchDay, stop: true }; return { serverNow, matchDay, stop: false }; }
+
+        const ttd = await fetchTtd();
+        serverNow = ttd.serverNow || serverNow;
+        if (!ttd.ok) {
+            setClub(state, clubId, 'blocked', ttd.reason);
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+        const ranked = rankCandidates(xi.pids, form.formMap, ttd.rows);
+        if (!ranked.ok) {
+            setClub(state, clubId, 'blocked', ranked.reason);
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+        if (!ranked.three.every(pid => form.usablePids.has(pid))) {
+            setClub(state, clubId, 'blocked', 'winner-checkbox');
+            if (!safePersist(state)) return { serverNow, matchDay, stop: true };
+            return { serverNow, matchDay, stop: false };
+        }
+
+        if (!activityGuard(Date.now())) return { serverNow, stop: true, matchDay };
+        let recheck;
+        try { recheck = await httpGet(FORM_URL, { cacheBust: true }); } catch (_) { return { serverNow, stop: true, matchDay }; }
+        serverNow = recheck.serverNow || serverNow;
+        if (!recheck.ok || !identityOkFromHtml(recheck.text)) return { serverNow, stop: true, matchDay };
+        const recheckDoc = new DOMParser().parseFromString(recheck.text, 'text/html');
+        if (readActiveTeam(recheckDoc) !== clubId) return { serverNow, stop: true, matchDay };
+        const recheckForm = parseFormDocument(recheckDoc);
+        if (!recheckForm.needBase || !recheckForm.submitValue) return { serverNow, stop: true, matchDay };
+        if (!ranked.three.every(pid => recheckForm.usablePids.has(pid))) return { serverNow, stop: true, matchDay };
+        const recheckMatchDay = readMatchDayFromDocument(recheckDoc, recheck.text);
+        if (!matchGuard(recheckMatchDay, serverNow).safe) return { serverNow, stop: true, matchDay: recheckMatchDay };
+        if (!activityGuard(Date.now())) return { serverNow, stop: true, matchDay: recheckMatchDay };
+
+        const record = setClub(state, clubId, 'posting', '');
+        record.intendedPids = ranked.three.slice();
+        record.priorExpiry = recheckForm.expiry ? recheckForm.expiry.raw : '';
+        record.observedExpiry = '';
+        record.extensionProven = false;
+        if (!safePersist(state)) return { serverNow, stop: true, matchDay: recheckMatchDay };
+
+        let posted;
+        try {
+            posted = await httpPostForm(FORM_URL, buildCoachBody(ranked.three, recheckForm.submitValue));
+        } catch (_) {
+            record.status = 'uncertain';
+            record.reason = 'post-transport';
+            record.attemptAt = Date.now();
+            safePersist(state);
+            return { serverNow, stop: true, matchDay: recheckMatchDay };
+        }
+        serverNow = posted.serverNow || serverNow;
+
+        let verification;
+        try { verification = await httpGet(FORM_URL, { cacheBust: true }); } catch (_) { verification = null; }
+        if (!verification || !verification.ok) {
+            record.status = 'uncertain';
+            record.reason = 'verify-fetch';
+            record.attemptAt = Date.now();
+            safePersist(state);
+            return { serverNow, stop: true, matchDay: recheckMatchDay };
+        }
+        serverNow = verification.serverNow || serverNow;
+        if (!identityOkFromHtml(verification.text)) {
+            record.status = 'uncertain';
+            record.reason = 'verify-identity';
+            record.attemptAt = Date.now();
+            safePersist(state);
+            return { serverNow, stop: true, matchDay: recheckMatchDay };
+        }
+        const verifyDoc = new DOMParser().parseFromString(verification.text, 'text/html');
+        const verifyForm = parseFormDocument(verifyDoc);
+        const verifyActive = readActiveTeam(verifyDoc);
+        const checkedOk = verifyForm.checkedPids.length === 3 && ranked.three.every(pid => verifyForm.checkedPids.includes(pid));
+        const expiryOk = expiryIsFuture(verifyForm.expiry, serverNow);
+        record.observedExpiry = verifyForm.expiry ? verifyForm.expiry.raw : '';
+        if (verifyActive !== clubId || !checkedOk || !expiryOk) {
+            record.status = 'uncertain';
+            record.reason = verifyActive !== clubId ? 'verify-team' : (!checkedOk ? 'verify-checked' : 'verify-expiry');
+            record.attemptAt = Date.now();
+            safePersist(state);
+            return { serverNow, stop: true, matchDay: recheckMatchDay };
+        }
+        record.status = 'verified';
+        record.extensionProven = Boolean(recheckForm.expiry && record.observedExpiry && recheckForm.expiry.raw !== record.observedExpiry);
+        record.reason = record.extensionProven ? 'state-verified' : 'state-verified-expiry-unchanged';
+        record.attemptAt = 0;
+        if (!safePersist(state)) return { serverNow, stop: true, matchDay: recheckMatchDay };
+        return { serverNow, stop: false, matchDay: recheckMatchDay };
+    }
+
+    async function runSweep(state, discovery) {
+        const now = discovery.serverNow;
+        const recent = state.startedAt > 0 && now - state.startedAt < RESUME_WINDOW_MS;
+        const resume = recent && (state.phase === 'partial' || state.phase === 'sweeping');
+        if (!resume) {
+            const carry = {};
+            for (const [id, record] of Object.entries(state.clubs || {})) {
+                if (!record || (record.status !== 'uncertain' && record.status !== 'posting')) continue;
+                const at = Number(record.attemptAt || 0);
+                if (at > 0 && now - at < RESUME_WINDOW_MS) carry[id] = record;
+            }
+            state.clubs = carry;
+            state.startedAt = now;
+            state.phase = 'sweeping';
+            state.retryCount = 0;
+            state.completedLocalAt = 0;
+        }
+        if (!resume) state.homeTeamId = discovery.home;
+        state.restorePending = true;
+        state.retryAfter = 0;
+        if (!safePersist(state)) { report('storage', 'restore-marker'); return; }
+
+        let serverNow = now;
+        let lastMatchDay = discovery.matchDay;
+        let aborted = false;
+        try {
+            for (const clubId of discovery.clubs) {
+                if (aborted) break;
+                const record = state.clubs[clubId];
+                if (resume && record && (record.status === 'verified' || record.status === 'ineligible')) continue;
+                if (record && (record.status === 'uncertain' || record.status === 'posting') && Array.isArray(record.intendedPids)) {
+                    const pre = preflightSwitch(serverNow, lastMatchDay);
+                    if (!pre.ok) { aborted = true; break; }
+                    const inspection = await inspectClub(clubId, record, serverNow);
+                    serverNow = inspection.serverNow || serverNow;
+                    if (inspection.matchDay) lastMatchDay = inspection.matchDay;
+                    if (inspection.stop) { aborted = true; break; }
+                    if (!safePersist(state)) { aborted = true; break; }
+                    continue;
+                }
+                const pre = preflightSwitch(serverNow, lastMatchDay);
+                if (!pre.ok) { aborted = true; break; }
+                const result = await processClub(clubId, state, serverNow);
+                serverNow = result.serverNow || serverNow;
+                if (result.matchDay) lastMatchDay = result.matchDay;
+                if (result.stop) { aborted = true; break; }
+            }
+        } finally {
+            let homeOk = false;
+            try {
+                const restored = await restoreHome(state, serverNow);
+                serverNow = restored.serverNow || serverNow;
+                homeOk = restored.ok;
+            } catch (_) { homeOk = false; }
+
+            const statuses = discovery.clubs.map(id => state.clubs[id] && state.clubs[id].status || 'missing');
+            const allTerminal = statuses.length > 0 && statuses.every(status => status === 'verified' || status === 'ineligible');
+            const hasBlocked = statuses.some(status => status === 'blocked' || status === 'missing');
+            // An uncertain/posting club is transient, not a permanent block: it
+            // must be re-inspected read-only inside the 24 h resume window, so it
+            // arms the bounded transient retry instead of a full week.
+            const hasTransient = statuses.some(status => status === 'uncertain' || status === 'posting');
+            if (allTerminal && homeOk) {
+                state.lastCompletedAt = serverNow;
+                state.completedLocalAt = Date.now();
+                state.phase = 'complete';
+                state.retryAfter = 0;
+                state.retryCount = 0;
+                state.restorePending = false;
+            } else {
+                state.phase = 'partial';
+                if (homeOk) {
+                    state.restorePending = false;
+                    if (hasBlocked || hasTransient) {
+                        // Bounded transient retries: after MAX_RETRIES a permanent
+                        // block backs off to a full week instead of churning every
+                        // 15 minutes forever.
+                        state.retryCount = (Number(state.retryCount) || 0) + 1;
+                        state.retryAfter = state.retryCount > MAX_RETRIES ? serverNow + WEEK_MS : serverNow + RETRY_MS;
+                    } else {
+                        state.retryAfter = serverNow + WEEK_MS;
+                    }
+                } else {
+                    // Restore is still pending; the recovery path owns its own
+                    // retry timing (attemptRestore arms retryAfter), so the sweep
+                    // must not arm a separate 15-minute window here.
+                    state.retryAfter = 0;
+                }
+            }
+            if (!safePersist(state)) report('storage', 'final');
+            if (!homeOk) report('restore-failed');
+            if (aborted) report('sweep-aborted');
+        }
+    }
+
+    async function coordinatedRun() {
+        if (!admissionOk()) return;
+        const userId = EXPECTED_USER_ID;
+        const read = readState(userId);
+        if (read.status === 'unavailable') { report('storage-unavailable'); return; }
+        if (read.status === 'malformed') { report('state-malformed'); return; }
+        const state = read.status === 'missing' ? defaultState(userId) : read.state;
+
+        if (state.restorePending) {
+            const restoreNow = Date.now();
+            if (state.retryAfter && restoreNow < state.retryAfter) {
+                report('restore-pending', 'retry-window');
+                return;
+            }
+            if (!activityGuard(restoreNow)) {
+                // Never let the idle guard drop a pending restore: keep the marker
+                // and retry on a later wake.
+                report('restore-pending', 'activity');
+                return;
+            }
+            const recovery = await attemptRestore(state);
+            if (!recovery.ok) { report('restore-pending', recovery.reason); return; }
+        }
+
+        const localNow = Date.now();
+        if (read.status === 'ok' && !isDueCheap(state, localNow)) return;
+
+        const discovery = await discover();
+        if (!discovery.ok) { report('discovery-failed', discovery.reason); return; }
+        if (!isDue(state, discovery.serverNow)) return;
+        if (!discovery.clubs.length) { report('no-clubs'); return; }
+        if (!discovery.matchGuard.safe) { report('match-guard', discovery.matchGuard.reason); return; }
+        if (!activityGuard(Date.now())) { report('activity-guard'); return; }
+        await runSweep(state, discovery);
+    }
+
+    async function runOnce() {
+        try {
+            if (!isTopLevel() || !isWriterOrigin()) return;
+            if (typeof navigator === 'undefined' || !navigator.locks || typeof navigator.locks.request !== 'function') return;
+            await navigator.locks.request(LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
+                if (!lock) return;
+                await coordinatedRun();
+            });
+        } catch (error) {
+            report('coordinator-failed', errorCode(error));
+        }
+    }
+
+    function scheduleRun(delay) {
+        if (wakeTimer) clearTimeout(wakeTimer);
+        wakeTimer = setTimeout(() => {
+            wakeTimer = 0;
+            void runOnce();
+        }, Math.max(0, Number(delay) || 0));
+    }
+
+    function start() {
+        if (started) return;
+        started = true;
+        try {
+            if (!isTopLevel() || !isWriterOrigin()) return;
+            installActivityTracking();
+            const wake = () => scheduleRun(0);
+            // A page load / bfcache page-show is itself recent human activity:
+            // stamp it BEFORE scheduling the wake so the 120 s quiet guard does
+            // not let a sweep fire the instant the owner opens the site.
+            const wakeAfterLoadActivity = () => { recordActivity(Date.now()); wake(); };
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', wakeAfterLoadActivity, { once: true });
+            } else {
+                wakeAfterLoadActivity();
+            }
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+            window.addEventListener('focus', wake);
+            window.addEventListener('pageshow', wakeAfterLoadActivity);
+            setInterval(wake, WAKE_MS);
+        } catch (error) {
+            report('start-failed', errorCode(error));
+        }
+    }
+
+    // Frozen read-only facade for the manual one-click fill module (#499).
+    // Pure readers/parsers only: no fetch helper, no gotoTeam, no storage, no
+    // scheduler and no save capability is exposed.
+    const read = Object.freeze({
+        identityOkFromHtml,
+        isNewDarkDesign,
+        readActiveTeam,
+        parseSwitcher,
+        readMatchDayFromText,
+        matchGuard,
+        parseDateHeader,
+        parseDateText,
+        expiryIsFuture,
+        parseEligibility,
+        parseLineupPids,
+        readFormValues,
+        extractGameIds,
+        parseTtdRows,
+        rankCandidates
+    });
+
+    return { start, read };
+})();
+// <<< src/modules/team-management/weekly-form-training.js
+
+
+// >>> src/modules/team-management/manual-form-training.js
+// Team Management: manual one-click form training (#499)
+// Owner-initiated only: one trusted click on the Team4 form notice fills every
+// eligible club inside a visible same-origin iframe work area with human-paced
+// synthetic clicks on the live form controls and the site's native submit.
+// Every save is independently verified by a fresh authenticated form GET and
+// the original active club is restored and verified. No background timer, no
+// automatic run, no fetch-based save, no new permissions, no top-level
+// navigation. No page-global export is provided.
+
+const SLFManualFormTraining = (() => {
+    'use strict';
+
+    const EXPECTED_USER_ID = '6945';
+    const LOCK_NAME = 'slf:weekly-form-training:v1';
+    const MARKER_KEY = `slf_manual_form_fill_v1:${EXPECTED_USER_ID}`;
+    const ORIGIN = 'https://slf.fm';
+    const FORM_URL = '/team4.php?action=form&date=1';
+    const LINEUP_URL = '/team4.php?action=lineup';
+    const TRAIN_TEAM_URL = '/train.php?action=team';
+    const PLAYERSTATS_URL = '/team4.php?action=playerstats';
+    const GAMELIST_URL = '/team4.php?action=playerstats&team_id=&season=0&gamelist&gametype%5B%5D=3';
+    const GAMESTAT_URL = '/team4.php?action=playerstats&team_id=&season=0&gamestat';
+    const PANEL_ID = 'slf-manual-form-training-panel';
+    const FRAME_TIMEOUT_MS = 15000;
+    const PHASES = Object.freeze(['discovered', 'switchPending', 'editing', 'submitPending', 'restoring']);
+
+    let busy = false;
+    let stopRequested = false;
+    let currentRun = null;
+    let statusText = '';
+    let finalStatusText = '';
+    let panel = null;
+    let frame = null;
+    let frameGeneration = 0;
+    let activationChain = Promise.resolve();
+
+    function report(code, detail) {
+        try {
+            if (detail === undefined) console.warn(`[SLF Manual Form Training] ${code}`);
+            else console.warn(`[SLF Manual Form Training] ${code}`, detail);
+        } catch (_) {}
+    }
+
+    function errorCode(error) {
+        return String(error && (error.code || error.name) || 'error');
+    }
+
+    function wft() {
+        return SLFWeeklyFormTraining.read;
+    }
+
+    function isTopLevel() {
+        try { return window.top === window; } catch (_) { return false; }
+    }
+
+    function isWriterOrigin() {
+        try { return location.origin === ORIGIN; } catch (_) { return false; }
+    }
+
+    function isTeam4MainPage() {
+        try {
+            if (!/^\/team4\.php$/i.test(location.pathname || '')) return false;
+            return !new URLSearchParams(location.search || '').get('action');
+        } catch (_) { return false; }
+    }
+
+    function parseHtml(text) {
+        return new DOMParser().parseFromString(String(text || ''), 'text/html');
+    }
+
+    function scriptText(doc) {
+        try { return [...doc.scripts].map(script => script.textContent || '').join('\n'); } catch (_) { return ''; }
+    }
+
+    function identityOkIn(doc) {
+        const read = wft();
+        if (!read) return false;
+        try {
+            if (read.identityOkFromHtml(scriptText(doc))) return true;
+        } catch (_) {}
+        try { return read.identityOkFromHtml(doc.documentElement.outerHTML); } catch (_) { return false; }
+    }
+
+    function identityOk() {
+        return identityOkIn(document);
+    }
+
+    function matchDayFromDocument(doc) {
+        const read = wft();
+        try { return read.readMatchDayFromText(scriptText(doc)); } catch (_) { return { known: false }; }
+    }
+
+    function newRunId() {
+        return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    // ---------------------------------------------------------------------
+    // Durable run marker (GM storage). A marker never authorizes a submit or a
+    // new run: a stale marker only offers guarded restore.
+    // ---------------------------------------------------------------------
+    function gmGet(key, fallback) {
+        try { if (typeof GM_getValue === 'function') return GM_getValue(key, fallback); } catch (_) {}
+        return fallback;
+    }
+
+    function gmSet(key, value) {
+        try {
+            if (typeof GM_setValue === 'function') { GM_setValue(key, value); return true; }
+        } catch (_) {}
+        return false;
+    }
+
+    function isValidMarker(value) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+        if (value.v !== 1) return false;
+        if (String(value.userId) !== EXPECTED_USER_ID) return false;
+        if (typeof value.runId !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(value.runId)) return false;
+        if (!PHASES.includes(value.phase)) return false;
+        for (const key of ['homeId', 'targetId']) {
+            if (typeof value[key] !== 'string' || !/^\d+$/.test(value[key]) || value[key] === '0') return false;
+        }
+        if (!Number.isFinite(value.startedAt) || value.startedAt <= 0) return false;
+        if (!Number.isInteger(value.rev) || value.rev < 0) return false;
+        return true;
+    }
+
+    function markerStatus() {
+        let raw;
+        try {
+            if (typeof GM_getValue !== 'function') return { status: 'unavailable' };
+            raw = GM_getValue(MARKER_KEY, '');
+        } catch (_) {
+            return { status: 'unavailable' };
+        }
+        if (raw === '' || raw === null || raw === undefined) return { status: 'missing' };
+        let value = raw;
+        if (typeof raw === 'string') {
+            try { value = JSON.parse(raw); } catch (_) { return { status: 'malformed' }; }
+        }
+        if (!isValidMarker(value)) return { status: 'malformed' };
+        return { status: 'ok', marker: value };
+    }
+
+    function writeMarker(marker) {
+        marker.rev = (Number(marker.rev) || 0) + 1;
+        const serialized = JSON.stringify(marker);
+        if (!gmSet(MARKER_KEY, serialized)) throw new Error('marker-write');
+        if (gmGet(MARKER_KEY, '') !== serialized) throw new Error('marker-readback');
+    }
+
+    function persistRunMarker(run) {
+        const marker = {
+            v: 1,
+            userId: EXPECTED_USER_ID,
+            runId: run.runId,
+            phase: run.phase,
+            homeId: String(run.homeId),
+            targetId: String(run.targetId),
+            startedAt: run.startedAt,
+            rev: Number(run.rev) || 0
+        };
+        try {
+            writeMarker(marker);
+            run.rev = marker.rev;
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function clearMarker() {
+        if (!gmSet(MARKER_KEY, '')) return false;
+        return gmGet(MARKER_KEY, '') === '';
+    }
+
+    // ---------------------------------------------------------------------
+    // Cross-tab lock. Same lock name as the weekly form training, so the two
+    // can never mutate the same session concurrently.
+    // ---------------------------------------------------------------------
+    async function withLock(task) {
+        if (typeof navigator === 'undefined' || !navigator.locks || typeof navigator.locks.request !== 'function') {
+            return { ok: false, reason: 'locks-unavailable' };
+        }
+        let result = { ok: false, reason: 'lock-busy' };
+        await navigator.locks.request(LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
+            if (!lock) return;
+            result = { ok: true, acquired: true, value: await task() };
+        });
+        return result;
+    }
+
+    // ---------------------------------------------------------------------
+    // Strict switcher evidence: duplicates, ambiguous active state and a
+    // data-team / setgo argument mismatch stop the run before any action.
+    // ---------------------------------------------------------------------
+    function readSwitcherStrict(doc) {
+        const nodes = [...doc.querySelectorAll('div.fmc-tabs-host > div.lt3.fmc-tabs > div[data-team]')];
+        if (!nodes.length) return { ok: false, reason: 'switcher-empty' };
+        const seen = new Set();
+        const entries = [];
+        for (const node of nodes) {
+            const id = String(node.getAttribute('data-team') || '').trim();
+            if (!/^\d+$/.test(id) || id === '0') return { ok: false, reason: 'switcher-id' };
+            if (seen.has(id)) return { ok: false, reason: 'switcher-duplicate' };
+            seen.add(id);
+            const match = /setgo\s*\(\s*[^,]+,\s*(\d+)/.exec(String(node.getAttribute('onclick') || ''));
+            if (!match || match[1] !== id) return { ok: false, reason: 'switcher-argument-mismatch' };
+            entries.push({ id, active: node.classList.contains('b') });
+        }
+        const active = entries.filter(entry => entry.active);
+        if (active.length !== 1) return { ok: false, reason: 'switcher-active-ambiguous' };
+        return { ok: true, entries, activeId: active[0].id };
+    }
+
+    // ---------------------------------------------------------------------
+    // Network reads (credentials included, never cached).
+    // ---------------------------------------------------------------------
+    async function getText(url) {
+        const read = wft();
+        try {
+            const response = await fetch(url, { credentials: 'include', cache: 'no-store', redirect: 'follow' });
+            const text = await response.text();
+            return {
+                ok: response.ok,
+                status: response.status,
+                text,
+                serverNow: read ? read.parseDateHeader(response.headers.get('date')) : 0
+            };
+        } catch (_) {
+            return { ok: false, status: 0, text: '', serverNow: 0 };
+        }
+    }
+
+    async function postForm(url, body) {
+        const read = wft();
+        try {
+            const response = await fetch(url, {
+                method: 'POST',
+                credentials: 'include',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body
+            });
+            const text = await response.text();
+            return {
+                ok: response.ok,
+                status: response.status,
+                text,
+                serverNow: read ? read.parseDateHeader(response.headers.get('date')) : 0
+            };
+        } catch (_) {
+            return { ok: false, status: 0, text: '', serverNow: 0 };
+        }
+    }
+
+    // The one existing same-origin switch request. A JSON success is not team
+    // proof: the fresh training-page read below is the only accepted evidence.
+    async function switchTo(clubId) {
+        const read = wft();
+        try {
+            await fetch(`/ajax/userset.php?action=goto&idteam=${encodeURIComponent(clubId)}&todo=0`, {
+                method: 'GET',
+                credentials: 'include',
+                cache: 'no-store',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+        } catch (_) {
+            return { ok: false, reason: 'goto-transport' };
+        }
+        const fresh = await getText(TRAIN_TEAM_URL);
+        if (!fresh.ok || !fresh.serverNow) return { ok: false, reason: 'verify-read' };
+        if (!read.identityOkFromHtml(fresh.text)) return { ok: false, reason: 'verify-identity' };
+        const doc = parseHtml(fresh.text);
+        if (read.readActiveTeam(doc) !== clubId) return { ok: false, reason: 'verify-team' };
+        return { ok: true, serverNow: fresh.serverNow, text: fresh.text, doc };
+    }
+
+    async function fetchTtdChain() {
+        const read = wft();
+        const page = await getText(PLAYERSTATS_URL);
+        let serverNow = page.serverNow;
+        if (!page.ok) return { ok: false, reason: 'playerstats-http', serverNow };
+        let gids = [];
+        const list = await getText(GAMELIST_URL);
+        serverNow = list.serverNow || serverNow;
+        if (list.ok) gids = read.extractGameIds(list.text);
+        if (!gids.length) gids = read.extractGameIds(page.text);
+        if (!gids.length) return { ok: false, reason: 'gamelist-empty', serverNow };
+        const body = gids.map(gid => `gamechoice%5B%5D=${encodeURIComponent(gid)}`).join('&');
+        const stat = await postForm(GAMESTAT_URL, body);
+        serverNow = stat.serverNow || serverNow;
+        if (!stat.ok) return { ok: false, reason: 'gamestat-http', serverNow };
+        const parsed = read.parseTtdRows(stat.text);
+        if (!parsed.ok) return { ok: false, reason: parsed.reason, serverNow };
+        return { ok: true, rows: parsed.rows, serverNow };
+    }
+
+    // ---------------------------------------------------------------------
+    // Visible same-origin iframe work area.
+    // ---------------------------------------------------------------------
+    function ensurePanel() {
+        if (panel && panel.isConnected && frame && frame.isConnected) return panel;
+        const existing = document.getElementById(PANEL_ID);
+        if (existing) existing.remove();
+        panel = document.createElement('div');
+        panel.id = PANEL_ID;
+        panel.setAttribute('style', 'position:fixed;top:16px;left:16px;z-index:2147483000;box-sizing:border-box;padding:8px;background:#181818;border:1px solid #555;border-radius:6px;box-shadow:0 4px 18px rgba(0,0,0,.5);color:#ddd;font:12px Verdana,Arial,sans-serif;');
+        const head = document.createElement('div');
+        head.setAttribute('style', 'display:flex;align-items:center;gap:10px;margin:0 0 6px;');
+        const status = document.createElement('span');
+        status.className = 'slf-mft-status';
+        status.setAttribute('role', 'status');
+        status.setAttribute('style', 'flex:1 1 auto;min-width:0;line-height:1.35;');
+        status.textContent = statusText;
+        const stop = document.createElement('button');
+        stop.type = 'button';
+        stop.className = 'slf-mft-stop';
+        stop.textContent = 'Остановить';
+        stop.setAttribute('style', 'flex:0 0 auto;padding:4px 10px;cursor:pointer;');
+        stop.addEventListener('click', () => {
+            stopRequested = true;
+            emitStatus('Останавливаю после текущего шага…');
+        });
+        head.appendChild(status);
+        head.appendChild(stop);
+        const iframe = document.createElement('iframe');
+        iframe.className = 'slf-mft-frame';
+        iframe.title = 'Тренировка формы';
+        iframe.setAttribute('style', 'display:block;width:min(1000px,calc(100vw - 56px));height:min(700px,calc(100vh - 120px));border:1px solid #444;background:#fff;');
+        panel.appendChild(head);
+        panel.appendChild(iframe);
+        document.body.appendChild(panel);
+        frame = iframe;
+        return panel;
+    }
+
+    function removePanel() {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        panel = null;
+        frame = null;
+    }
+
+    function emitStatus(text, done = false) {
+        statusText = String(text || '');
+        if (panel) {
+            const node = panel.querySelector('.slf-mft-status');
+            if (node) node.textContent = statusText;
+        }
+        try {
+            if (typeof CustomEvent !== 'function') return;
+            const markerState = markerStatus().status;
+            document.dispatchEvent(new CustomEvent('slf:manual-form-fill-status', {
+                detail: {
+                    text: statusText,
+                    busy,
+                    pendingRecovery: markerState === 'ok' || markerState === 'malformed',
+                    done: Boolean(done)
+                }
+            }));
+            if (done) {
+                document.dispatchEvent(new CustomEvent('slf:manual-form-fill-done', { detail: { text: statusText } }));
+            }
+        } catch (_) {}
+    }
+
+    function progressText(index, total, outcomes) {
+        const counts = { verified: 0, skipped: 0, blocked: 0, uncertain: 0 };
+        for (const value of outcomes.values()) if (Object.hasOwn(counts, value)) counts[value] += 1;
+        return `Клуб ${index + 1} из ${total} · проверено ${counts.verified} · пропущено ${counts.skipped} · заблокировано ${counts.blocked} · неясно ${counts.uncertain}`;
+    }
+
+    // ---------------------------------------------------------------------
+    // Human pacing. Every wait is drawn independently and awaited in full.
+    // ---------------------------------------------------------------------
+    function randomBetween(min, max) {
+        return min + Math.random() * (max - min);
+    }
+
+    function humanWait(min, max) {
+        return new Promise(resolve => setTimeout(resolve, Math.round(randomBetween(min, max))));
+    }
+
+    function pageWait() {
+        return humanWait(900, 2200);
+    }
+
+    function enqueue(task) {
+        const next = activationChain.then(task, task);
+        activationChain = next.then(() => undefined, () => undefined);
+        return next;
+    }
+
+    // ---------------------------------------------------------------------
+    // Iframe navigation with a generation counter: initial about:blank and
+    // stale loads are ignored, and every load/error/timeout is bounded.
+    // ---------------------------------------------------------------------
+    function waitForFrameLoad(generation) {
+        return new Promise(resolve => {
+            if (!frame) { resolve({ ok: false, reason: 'frame-missing' }); return; }
+            let settled = false;
+            let timer = 0;
+            const finish = value => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                frame.removeEventListener('load', onLoad);
+                frame.removeEventListener('error', onError);
+                resolve(value);
+            };
+            const onLoad = () => {
+                if (generation !== frameGeneration) return;
+                let doc;
+                try { doc = frame.contentDocument; } catch (_) { return; }
+                if (!doc || !doc.location || !doc.documentElement) return;
+                if (doc.location.href === 'about:blank') return;
+                finish({ ok: true, doc });
+            };
+            const onError = () => finish({ ok: false, reason: 'frame-error' });
+            timer = setTimeout(() => finish({ ok: false, reason: 'frame-timeout' }), FRAME_TIMEOUT_MS);
+            frame.addEventListener('load', onLoad);
+            frame.addEventListener('error', onError);
+        });
+    }
+
+    async function loadFrameDocument(run, clubId) {
+        ensurePanel();
+        if (!frame) return { ok: false, reason: 'frame-missing' };
+        // The browsing-context name must exist before the helper document is
+        // requested: the bundle guard in the build reads window.name and
+        // returns early. Setting the element's name attribute after the
+        // context already exists does not update window.name, so the context
+        // name is assigned explicitly and a failure is fail-closed.
+        const frameName = `slf-manual-form-run-${run.runId}-${clubId}`;
+        // A connected iframe always has a browsing context in a browser; a DOM
+        // without contentWindow has no context to name (VM harness) and keeps
+        // the attribute only. A real assignment failure is fail-closed.
+        const frameWindow = frame.contentWindow;
+        if (frameWindow) {
+            try { frameWindow.name = frameName; } catch (_) { return { ok: false, reason: 'frame-name' }; }
+        }
+        frame.setAttribute('name', frameName);
+        frameGeneration += 1;
+        const generation = frameGeneration;
+        const wait = waitForFrameLoad(generation);
+        try { frame.src = FORM_URL; } catch (_) { return { ok: false, reason: 'frame-src' }; }
+        const loaded = await wait;
+        if (!loaded.ok) return loaded;
+        const doc = loaded.doc;
+        let origin = '';
+        try { origin = new URL(doc.location.href).origin; } catch (_) {}
+        if (origin !== ORIGIN) return { ok: false, reason: 'frame-origin' };
+        const read = wft();
+        if (!identityOkIn(doc)) return { ok: false, reason: 'frame-identity' };
+        if (read.readActiveTeam(doc) !== clubId) return { ok: false, reason: 'frame-team' };
+        if (doc.querySelectorAll('#player_form').length !== 1) return { ok: false, reason: 'frame-player-form' };
+        if (!doc.querySelector('div.need_base[data-base="1"]')) return { ok: false, reason: 'frame-need-base' };
+        if (hasAmbiguousCoachForm(doc)) return { ok: false, reason: 'frame-form-ambiguous' };
+        return { ok: true, doc };
+    }
+
+    // ---------------------------------------------------------------------
+    // Humanized activation of one live control. Serialized, hit-tested from
+    // both realms, and never performed invisibly.
+    // ---------------------------------------------------------------------
+    function isActivatable(element) {
+        if (!element || !element.isConnected || element.disabled) return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+
+    function eventInit(doc, x, y, extra) {
+        return Object.assign({
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: doc.defaultView,
+            clientX: x,
+            clientY: y,
+            screenX: x,
+            screenY: y,
+            button: 0,
+            detail: 0
+        }, extra || {});
+    }
+
+    function pointerOrMouse(doc, type, x, y, pointer, extra) {
+        const view = doc.defaultView;
+        if (!view) return null;
+        const init = eventInit(doc, x, y, extra);
+        if (pointer && typeof view.PointerEvent === 'function') {
+            return new view.PointerEvent(type, Object.assign({ pointerId: 1, isPrimary: true, pointerType: 'mouse' }, init));
+        }
+        if (typeof view.MouseEvent === 'function') return new view.MouseEvent(type, init);
+        return null;
+    }
+
+    function dispatchPress(element, x, y) {
+        const doc = element.ownerDocument;
+        const events = [
+            ['pointerover', true, { buttons: 0 }],
+            ['mouseover', false, { buttons: 0 }],
+            ['pointerdown', true, { buttons: 1 }],
+            ['mousedown', false, { buttons: 1 }]
+        ];
+        for (const [type, pointer, extra] of events) {
+            const event = pointerOrMouse(doc, type, x, y, pointer, extra);
+            if (event) element.dispatchEvent(event);
+        }
+    }
+
+    // Returns true when the single cancelable click kept its default action.
+    function dispatchReleaseClick(element, x, y) {
+        const doc = element.ownerDocument;
+        for (const [type, pointer, extra] of [
+            ['pointerup', true, { buttons: 0 }],
+            ['mouseup', false, { buttons: 0 }]
+        ]) {
+            const event = pointerOrMouse(doc, type, x, y, pointer, extra);
+            if (event) element.dispatchEvent(event);
+        }
+        const click = pointerOrMouse(doc, 'click', x, y, false, { buttons: 0, detail: 1 });
+        if (!click) return false;
+        return element.dispatchEvent(click);
+    }
+
+    function activateControl(resolve, expected) {
+        return enqueue(async () => {
+            if (stopRequested || document.hidden) return { ok: false, reason: 'stop' };
+            const initial = resolve();
+            if (!isActivatable(initial)) return { ok: false, reason: 'control' };
+            try { initial.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (_) { return { ok: false, reason: 'scroll' }; }
+            await humanWait(350, 900);
+            if (stopRequested || document.hidden) return { ok: false, reason: 'stop' };
+            const element = resolve();
+            if (!element || element !== initial || !isActivatable(element)) return { ok: false, reason: 'control-changed' };
+            const rect = element.getBoundingClientRect();
+            const x = Math.round(rect.left + rect.width / 2);
+            const y = Math.round(rect.top + rect.height / 2);
+            const childDoc = element.ownerDocument;
+            const childHit = typeof childDoc.elementFromPoint === 'function' ? childDoc.elementFromPoint(x, y) : null;
+            if (!(childHit === element || (childHit && element.contains(childHit)))) {
+                return { ok: false, reason: 'covered-child' };
+            }
+            const frameRect = frame.getBoundingClientRect();
+            const parentX = frameRect.left + (frame.clientLeft || 0) + x;
+            const parentY = frameRect.top + (frame.clientTop || 0) + y;
+            const parentHit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(parentX, parentY) : null;
+            // The frame point must land on the frame itself: any other element
+            // (panel header, overlay, foreign node) covers the control.
+            if (parentHit !== frame) return { ok: false, reason: 'covered-parent' };
+            dispatchPress(element, x, y);
+            await humanWait(60, 140);
+            if (stopRequested || document.hidden) return { ok: false, reason: 'stop' };
+            const keptDefault = dispatchReleaseClick(element, x, y);
+            if (expected === 'navigation') return { ok: true, canceled: !keptDefault };
+            const want = Boolean(expected && expected.checked);
+            if (element.checked !== want) return { ok: false, reason: 'no-change' };
+            return { ok: true };
+        });
+    }
+
+    // ---------------------------------------------------------------------
+    // Form evidence and one-shot submit.
+    // ---------------------------------------------------------------------
+    function winnerControl(doc, pid) {
+        const list = [...doc.querySelectorAll('#player_form input[type=checkbox]')]
+            .filter(element => !element.disabled
+                && String(element.value) === pid
+                && (element.name === 'coach[]' || element.classList.contains('coachd')));
+        return list.length === 1 ? list[0] : null;
+    }
+
+    function checkedNonTarget(doc, intended) {
+        const allowed = new Set(intended);
+        const list = [...doc.querySelectorAll('#player_form input[type=checkbox]')]
+            .filter(element => element.checked && !element.disabled && !allowed.has(String(element.value)));
+        return list[0] || null;
+    }
+
+    function submitterControl(doc) {
+        const form = doc.querySelector('#player_form');
+        if (!form) return null;
+        const list = [...form.querySelectorAll('input[type=submit][name="coach_set"]')].filter(element => !element.disabled);
+        return list.length === 1 ? list[0] : null;
+    }
+
+    // Unrelated page forms are allowed, but no OTHER form may carry coach
+    // controls: that would make the native submit payload ambiguous.
+    function hasAmbiguousCoachForm(doc) {
+        for (const form of doc.querySelectorAll('form')) {
+            if (form.id === 'player_form') continue;
+            if (form.querySelector('[name="coach[]"], [name="coach_set"]')) return true;
+        }
+        return false;
+    }
+
+    // Browser-successful controls of the form (form.elements already includes
+    // controls associated through the form="" attribute).
+    function successfulControls(form, submitter) {
+        const entries = [];
+        for (const element of form.elements) {
+            const tag = String(element.tagName || '').toLowerCase();
+            const type = String(element.type || '').toLowerCase();
+            if (element.disabled) continue;
+            if (element.closest && element.closest('fieldset[disabled]')) continue;
+            const name = String(element.name || '');
+            if (!name) continue;
+            if (tag === 'fieldset' || tag === 'output' || tag === 'object') continue;
+            if (tag === 'button' || (tag === 'input' && ['submit', 'reset', 'button', 'image'].includes(type))) {
+                if (element === submitter && tag === 'input' && type === 'submit') entries.push({ name, value: String(element.value) });
+                continue;
+            }
+            if (tag === 'input' && (type === 'checkbox' || type === 'radio')) {
+                if (element.checked) entries.push({ name, value: String(element.value) });
+                continue;
+            }
+            if (tag === 'select') {
+                for (const option of element.options) {
+                    if (option.selected && !option.disabled) entries.push({ name, value: String(option.value) });
+                }
+                continue;
+            }
+            if (tag === 'input' && type === 'file') continue;
+            entries.push({ name, value: String(element.value) });
+        }
+        return entries;
+    }
+
+    function assertFormDocument(doc, intended) {
+        const playerForms = [...doc.querySelectorAll('#player_form')];
+        if (playerForms.length !== 1) return { ok: false, reason: 'player-form' };
+        const form = playerForms[0];
+        if (String(form.tagName || '').toLowerCase() !== 'form') return { ok: false, reason: 'player-form-not-form' };
+        if (hasAmbiguousCoachForm(doc)) return { ok: false, reason: 'form-ambiguous' };
+        const submitters = [...form.querySelectorAll('input[type=submit][name="coach_set"]')].filter(element => !element.disabled);
+        if (submitters.length !== 1) return { ok: false, reason: 'submitter' };
+        const submitter = submitters[0];
+        // Effective submission attributes: submitter overrides win over form.
+        const effectiveAction = submitter.formAction || form.action;
+        const effectiveMethod = submitter.formMethod || form.method;
+        const effectiveEnctype = submitter.formEnctype || form.enctype;
+        const effectiveTarget = submitter.formTarget || form.target;
+        let action;
+        try { action = new URL(effectiveAction, doc.baseURI); } catch (_) { return { ok: false, reason: 'action' }; }
+        if (action.origin !== ORIGIN || !/^\/team4\.php/.test(action.pathname)) return { ok: false, reason: 'action-target' };
+        if (String(effectiveMethod || '').toLowerCase() !== 'post') return { ok: false, reason: 'method' };
+        if (String(effectiveEnctype || '').toLowerCase() !== 'application/x-www-form-urlencoded') return { ok: false, reason: 'enctype' };
+        const target = String(effectiveTarget || '').toLowerCase();
+        if (target && target !== '_self') return { ok: false, reason: 'target' };
+        const base = doc.querySelector('base[target]');
+        if (base) {
+            const baseTarget = String(base.getAttribute('target') || '').toLowerCase();
+            if (baseTarget && baseTarget !== '_self') return { ok: false, reason: 'base-target' };
+        }
+        const winners = [];
+        for (const pid of intended) {
+            const control = winnerControl(doc, pid);
+            if (!control) return { ok: false, reason: 'winner-control' };
+            if (!control.checked) return { ok: false, reason: 'winner-not-checked' };
+            winners.push(control);
+        }
+        const successful = successfulControls(form, submitter);
+        const coach = successful.filter(entry => entry.name === 'coach[]').map(entry => entry.value);
+        const coachSet = successful.filter(entry => entry.name === 'coach_set');
+        if (coach.length !== 3 || new Set(coach).size !== 3) return { ok: false, reason: 'coach-values' };
+        if (!intended.every(pid => coach.includes(pid))) return { ok: false, reason: 'coach-mismatch' };
+        if (coachSet.length !== 1 || coachSet[0].value !== String(submitter.value)) return { ok: false, reason: 'coach-set' };
+        if (successful.some(entry => entry.name !== 'coach[]' && entry.name !== 'coach_set')) return { ok: false, reason: 'extra-fields' };
+        return { ok: true, form, submitter, winners };
+    }
+
+    async function preSubmitAssert(run, clubId, doc, intended) {
+        const read = wft();
+        if (currentRun !== run) return { ok: false, reason: 'run-changed' };
+        if (stopRequested) return { ok: false, reason: 'stop' };
+        if (document.hidden) return { ok: false, reason: 'hidden' };
+        if (!frame || frame.contentDocument !== doc) return { ok: false, reason: 'frame-changed' };
+        // Team evidence comes from the live iframe document and the fresh
+        // training-page read below. The parent dashboard DOM is stale after an
+        // AJAX session switch (the page is never re-rendered by setgo), so it
+        // must not be used as active-team evidence here.
+        if (read.readActiveTeam(doc) !== clubId) return { ok: false, reason: 'frame-team' };
+        if (!identityOk()) return { ok: false, reason: 'identity' };
+        const train = await getText(TRAIN_TEAM_URL);
+        if (!train.ok || !train.serverNow) return { ok: false, reason: 'train-read' };
+        if (!read.identityOkFromHtml(train.text)) return { ok: false, reason: 'train-identity' };
+        const trainDoc = parseHtml(train.text);
+        if (read.readActiveTeam(trainDoc) !== clubId) return { ok: false, reason: 'train-team' };
+        const eligibility = read.parseEligibility(trainDoc);
+        if (!eligibility.eligible) return { ok: false, reason: 'eligibility' };
+        const guard = read.matchGuard(read.readMatchDayFromText(train.text), train.serverNow);
+        if (!guard.safe) return { ok: false, reason: guard.reason };
+        if (stopRequested || document.hidden) return { ok: false, reason: 'stop' };
+        return assertFormDocument(doc, intended);
+    }
+
+    async function verifySaved(clubId, intended) {
+        const read = wft();
+        const response = await getText(FORM_URL);
+        if (!response.ok) return { ok: false, reason: 'verify-http' };
+        if (!response.serverNow) return { ok: false, reason: 'verify-clock' };
+        if (!read.identityOkFromHtml(response.text)) return { ok: false, reason: 'verify-identity' };
+        const doc = parseHtml(response.text);
+        if (read.readActiveTeam(doc) !== clubId) return { ok: false, reason: 'verify-team' };
+        const values = read.readFormValues(doc);
+        const checked = [...new Set([...doc.querySelectorAll('#player_form input.coachd:checked, #player_form input[name="coach[]"]:checked')]
+            .map(element => String(element.value || '').trim())
+            .filter(Boolean))];
+        if (checked.length !== 3 || !intended.every(pid => checked.includes(pid))) return { ok: false, reason: 'verify-checked' };
+        if (!values.expiry || !read.expiryIsFuture(values.expiry, response.serverNow)) return { ok: false, reason: 'verify-expiry' };
+        return { ok: true, expiry: values.expiry.raw, serverNow: response.serverNow };
+    }
+
+    async function fillAndSubmit(run, clubId, doc, intended) {
+        for (let guard = 0; guard < 40; guard += 1) {
+            if (!checkedNonTarget(doc, intended)) break;
+            const result = await activateControl(() => checkedNonTarget(doc, intended), { checked: false });
+            if (!result.ok) return { ok: false, reason: `uncheck-${result.reason}` };
+            await humanWait(450, 1200);
+        }
+        for (const pid of intended) {
+            const control = winnerControl(doc, pid);
+            if (!control) return { ok: false, reason: 'winner-control' };
+            if (control.checked) continue;
+            const result = await activateControl(() => winnerControl(doc, pid), { checked: true });
+            if (!result.ok) return { ok: false, reason: `check-${result.reason}` };
+            await humanWait(450, 1200);
+        }
+        const checked = [...doc.querySelectorAll('#player_form input[type=checkbox]')].filter(element => element.checked).map(element => String(element.value));
+        const unique = new Set(checked);
+        if (checked.length !== 3 || unique.size !== 3 || !intended.every(pid => unique.has(pid))) {
+            return { ok: false, reason: 'trio' };
+        }
+        const assertion = await preSubmitAssert(run, clubId, doc, intended);
+        if (!assertion.ok) return { ok: false, reason: assertion.reason };
+        run.phase = 'submitPending';
+        if (!persistRunMarker(run)) return { ok: false, reason: 'marker' };
+        // At most one activation of the real submitter; the navigation wait is
+        // registered BEFORE the click so no new document can be missed.
+        frameGeneration += 1;
+        const navigation = waitForFrameLoad(frameGeneration);
+        const click = await activateControl(() => submitterControl(doc), 'navigation');
+        if (!click.ok) return { ok: false, reason: `submit-${click.reason}` };
+        if (click.canceled) return { ok: false, uncertain: true, reason: 'submit-canceled' };
+        const loaded = await navigation;
+        if (!loaded.ok) return { ok: false, uncertain: true, reason: `submit-${loaded.reason}` };
+        const verified = await verifySaved(clubId, intended);
+        if (!verified.ok) return { ok: false, uncertain: true, reason: verified.reason };
+        return { ok: true, expiry: verified.expiry };
+    }
+
+    // ---------------------------------------------------------------------
+    // Restore: never blind. Only a fresh read that shows the expected target
+    // (or home) allows one switch home; anything else keeps the marker.
+    // ---------------------------------------------------------------------
+    async function restoreHome(run) {
+        run.phase = 'restoring';
+        if (!persistRunMarker(run)) return { ok: false, reason: 'marker', active: '' };
+        const read = wft();
+        const fresh = await getText(TRAIN_TEAM_URL);
+        if (!fresh.ok || !fresh.serverNow) return { ok: false, reason: 'restore-read', active: '' };
+        if (!read.identityOkFromHtml(fresh.text)) return { ok: false, reason: 'restore-identity', active: '' };
+        const active = read.readActiveTeam(parseHtml(fresh.text));
+        if (!active) return { ok: false, reason: 'restore-active', active: '' };
+        if (active === run.homeId) return { ok: true, active };
+        if (active !== run.targetId) return { ok: false, reason: 'restore-ambiguous', active };
+        await pageWait();
+        const switched = await switchTo(run.homeId);
+        if (!switched.ok) return { ok: false, reason: 'restore-switch', active };
+        return { ok: true, active: run.homeId };
+    }
+
+    // ---------------------------------------------------------------------
+    // The owner-initiated run.
+    // ---------------------------------------------------------------------
+    function validateFillRequest(event) {
+        if (!event || event.isTrusted !== true) return { ok: false, reason: 'untrusted' };
+        if (!isTopLevel()) return { ok: false, reason: 'not-top' };
+        if (!isWriterOrigin()) return { ok: false, reason: 'origin' };
+        if (!isTeam4MainPage()) return { ok: false, reason: 'page' };
+        const read = wft();
+        if (!read) return { ok: false, reason: 'facade' };
+        if (!read.isNewDarkDesign(document)) return { ok: false, reason: 'design' };
+        if (!identityOk()) return { ok: false, reason: 'identity' };
+        const switcher = readSwitcherStrict(document);
+        if (!switcher.ok) return switcher;
+        const active = read.readActiveTeam(document);
+        if (!active || active !== switcher.activeId) return { ok: false, reason: 'active-team' };
+        const guard = read.matchGuard(matchDayFromDocument(document), Date.now());
+        if (!guard.safe) return { ok: false, reason: guard.reason };
+        const clubs = [active, ...switcher.entries.map(entry => entry.id).filter(id => id !== active)];
+        return { ok: true, home: active, clubs };
+    }
+
+    function runExclusive(task) {
+        busy = true;
+        stopRequested = false;
+        finalStatusText = '';
+        return task()
+            .catch(error => report('task-failed', errorCode(error)))
+            .finally(() => {
+                busy = false;
+                currentRun = null;
+                const text = finalStatusText || statusText;
+                if (text) emitStatus(text, true);
+            });
+    }
+
+    function requestFill(event) {
+        const guard = validateFillRequest(event);
+        if (!guard.ok) { report('fill-rejected', guard.reason); return; }
+        if (busy) { report('fill-busy'); return; }
+        const marker = markerStatus();
+        if (marker.status === 'unavailable') {
+            report('fill-storage-unavailable');
+            emitStatus('Хранилище расширения недоступно — заполнение не запущено.');
+            return;
+        }
+        if (marker.status === 'malformed') {
+            report('fill-malformed-marker');
+            emitStatus('Маркер восстановления повреждён: нажмите «Сбросить маркер».');
+            return;
+        }
+        if (marker.status === 'ok') {
+            report('fill-pending-marker');
+            emitStatus('Есть незавершённый запуск: сначала верните исходный клуб.');
+            return;
+        }
+        void runExclusive(() => runFill(guard));
+    }
+
+    async function runFill(guard) {
+        const read = wft();
+        const run = {
+            runId: newRunId(),
+            homeId: guard.home,
+            targetId: guard.home,
+            phase: 'discovered',
+            startedAt: Date.now(),
+            rev: 0
+        };
+        currentRun = run;
+        const returnScrollY = Number(window.scrollY) || 0;
+        const outcomes = new Map();
+        let markerWritten = false;
+        let currentClub = guard.home;
+        let uncertainClub = '';
+        let unsettled = '';
+        let restore = { ok: false, reason: 'not-started', active: '' };
+        let markerCleared = false;
+        try {
+            const locked = await withLock(async () => {
+                const stored = markerStatus();
+                if (stored.status !== 'missing') { unsettled = `marker-${stored.status}`; return; }
+                const initial = await getText(TRAIN_TEAM_URL);
+                if (!initial.ok || !initial.serverNow) { unsettled = 'initial-read'; return; }
+                if (!read.identityOkFromHtml(initial.text)) { unsettled = 'initial-identity'; return; }
+                if (read.readActiveTeam(parseHtml(initial.text)) !== guard.home) { unsettled = 'initial-team'; return; }
+                const initialGuard = read.matchGuard(read.readMatchDayFromText(initial.text), initial.serverNow);
+                if (!initialGuard.safe) { unsettled = initialGuard.reason; return; }
+                if (!persistRunMarker(run)) { unsettled = 'marker'; return; }
+                markerWritten = true;
+                // The lock covers the club loop AND the final restore/marker
+                // clear: a recovery in another tab can never interleave
+                // session switches or marker writes with this run.
+                try {
+                    for (let index = 0; index < guard.clubs.length; index += 1) {
+                        if (stopRequested) { unsettled = 'stopped'; break; }
+                        const clubId = guard.clubs[index];
+                        emitStatus(progressText(index, guard.clubs.length, outcomes));
+                        run.targetId = clubId;
+                        if (clubId !== currentClub) {
+                            run.phase = 'switchPending';
+                            if (!persistRunMarker(run)) { unsettled = 'marker'; break; }
+                            await pageWait();
+                            const switched = await switchTo(clubId);
+                            if (!switched.ok) { unsettled = switched.reason; break; }
+                            currentClub = clubId;
+                        }
+                        const train = await getText(TRAIN_TEAM_URL);
+                        if (!train.ok || !train.serverNow) { unsettled = 'train-read'; break; }
+                        if (!read.identityOkFromHtml(train.text)) { unsettled = 'train-identity'; break; }
+                        const trainDoc = parseHtml(train.text);
+                        if (read.readActiveTeam(trainDoc) !== clubId) { unsettled = 'train-team'; break; }
+                        const matchGuard = read.matchGuard(read.readMatchDayFromText(train.text), train.serverNow);
+                        if (!matchGuard.safe) { unsettled = matchGuard.reason; break; }
+                        const eligibility = read.parseEligibility(trainDoc);
+                        if (eligibility.blocked) {
+                            outcomes.set(clubId, 'blocked');
+                            unsettled = `eligibility-${eligibility.reason}`;
+                            break;
+                        }
+                        if (!eligibility.eligible) { outcomes.set(clubId, 'skipped'); continue; }
+                        const lineup = await getText(LINEUP_URL);
+                        if (!lineup.ok || !read.identityOkFromHtml(lineup.text)) { unsettled = 'lineup-read'; break; }
+                        const lineupDoc = parseHtml(lineup.text);
+                        if (read.readActiveTeam(lineupDoc) !== clubId) { unsettled = 'lineup-team'; break; }
+                        const xi = read.parseLineupPids(lineupDoc);
+                        if (!xi.ok) { outcomes.set(clubId, 'blocked'); await pageWait(); continue; }
+                        await pageWait();
+                        const frameDoc = await loadFrameDocument(run, clubId);
+                        if (!frameDoc.ok) { outcomes.set(clubId, 'blocked'); unsettled = `frame-${frameDoc.reason}`; break; }
+                        const values = read.readFormValues(frameDoc.doc);
+                        if (!values.formMap || values.formReason) { outcomes.set(clubId, 'blocked'); unsettled = 'form-map'; break; }
+                        const missingForm = xi.pids.filter(pid => !Number.isFinite(values.formMap.get(pid)));
+                        if (missingForm.length) { outcomes.set(clubId, 'blocked'); unsettled = 'form-incomplete'; break; }
+                        const ttd = await fetchTtdChain();
+                        if (!ttd.ok) { outcomes.set(clubId, 'blocked'); await pageWait(); continue; }
+                        const ranked = read.rankCandidates(xi.pids, values.formMap, ttd.rows);
+                        if (!ranked.ok) { outcomes.set(clubId, 'blocked'); await pageWait(); continue; }
+                        run.phase = 'editing';
+                        if (!persistRunMarker(run)) { unsettled = 'marker'; break; }
+                        const saved = await fillAndSubmit(run, clubId, frameDoc.doc, ranked.three);
+                        if (saved.ok) { outcomes.set(clubId, 'verified'); }
+                        else {
+                            if (saved.uncertain) { outcomes.set(clubId, 'uncertain'); uncertainClub = clubId; }
+                            else outcomes.set(clubId, 'blocked');
+                            unsettled = saved.reason;
+                            break;
+                        }
+                    }
+                } finally {
+                    try { restore = await restoreHome(run); } catch (_) { restore = { ok: false, reason: 'restore-error', active: '' }; }
+                    if (restore.ok) markerCleared = clearMarker();
+                }
+            });
+            if (locked && !locked.ok && !unsettled) unsettled = locked.reason;
+        } finally {
+            const parts = [];
+            if (uncertainClub) parts.push(`Сохранение не подтверждено: клуб ${uncertainClub}.`);
+            else if (unsettled) parts.push(`Остановлено: ${unsettled}.`);
+            if (markerWritten) {
+                if (restore.ok && markerCleared) parts.push('Исходный клуб восстановлен.');
+                else if (restore.ok) parts.push('Исходный клуб восстановлен, но маркер восстановления не удалён — нажмите «Вернуть исходный клуб».');
+                else parts.push(`Исходный клуб НЕ восстановлен (активен ${restore.active || 'неизвестный'}) — нажмите «Вернуть исходный клуб».`);
+            } else {
+                parts.push('Запуск не начался.');
+            }
+            try { window.scrollTo(0, returnScrollY); } catch (_) {}
+            removePanel();
+            finalStatusText = parts.join(' ');
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Recovery: guarded restore only. Never ranks and never saves.
+    // ---------------------------------------------------------------------
+    function requestRecovery(event) {
+        if (!event || event.isTrusted !== true) { report('recovery-untrusted'); return; }
+        if (!isTopLevel() || !isWriterOrigin() || !isTeam4MainPage()) { report('recovery-page'); return; }
+        if (busy) { report('recovery-busy'); return; }
+        const status = markerStatus();
+        if (status.status === 'missing') { report('recovery-no-marker'); return; }
+        void runExclusive(() => runRecovery(status.status === 'ok' ? status.marker : null));
+    }
+
+    async function runRecovery(expectedMarker) {
+        const locked = await withLock(async () => {
+            const status = markerStatus();
+            if (status.status !== 'ok' || !status.marker) {
+                finalStatusText = 'Маркер восстановления отсутствует или повреждён: автоматическое восстановление остановлено.';
+                return;
+            }
+            const marker = status.marker;
+            if (expectedMarker && marker.runId !== expectedMarker.runId) {
+                finalStatusText = 'Маркер восстановления изменился: повторите действие.';
+                return;
+            }
+            const read = wft();
+            if (!read.isNewDarkDesign(document) || !identityOk()) {
+                finalStatusText = `Исходный клуб: ${marker.homeId}. Восстановление остановлено: страница или владелец не подтверждены.`;
+                return;
+            }
+            const switcher = readSwitcherStrict(document);
+            if (!switcher.ok) {
+                finalStatusText = `Исходный клуб: ${marker.homeId}. Восстановление остановлено: ${switcher.reason}.`;
+                return;
+            }
+            const active = read.readActiveTeam(document);
+            if (!active || active !== switcher.activeId) {
+                finalStatusText = `Исходный клуб: ${marker.homeId}. Восстановление остановлено: активный клуб не подтверждён.`;
+                return;
+            }
+            if (active !== marker.targetId && active !== marker.homeId) {
+                finalStatusText = `Исходный клуб: ${marker.homeId}. Восстановление остановлено: активен неизвестный клуб ${active}.`;
+                return;
+            }
+            const run = {
+                runId: marker.runId,
+                homeId: marker.homeId,
+                targetId: marker.targetId,
+                phase: marker.phase,
+                startedAt: marker.startedAt,
+                rev: marker.rev
+            };
+            const restore = await restoreHome(run);
+            if (!restore.ok) {
+                finalStatusText = `Исходный клуб: ${marker.homeId}. Восстановление не подтверждено (активен ${restore.active || 'неизвестный'}) — повторите позже.`;
+                return;
+            }
+            if (!clearMarker()) {
+                finalStatusText = 'Исходный клуб восстановлен, но маркер восстановления не удалось очистить.';
+                return;
+            }
+            finalStatusText = 'Исходный клуб восстановлен.';
+        });
+        if (locked && !locked.ok) {
+            report('recovery-lock', locked.reason);
+            finalStatusText = finalStatusText || 'Восстановление не запущено: занято другим окном.';
+        }
+    }
+
+    // Reset of a malformed marker only: it never switches clubs, ranks or
+    // saves, and it refuses to touch a valid marker (that one needs recovery).
+    function requestResetMarker(event) {
+        if (!event || event.isTrusted !== true) { report('reset-untrusted'); return; }
+        if (!isTopLevel() || !isWriterOrigin() || !isTeam4MainPage()) { report('reset-page'); return; }
+        if (busy) { report('reset-busy'); return; }
+        void runExclusive(() => runResetMarker());
+    }
+
+    async function runResetMarker() {
+        const locked = await withLock(async () => {
+            const status = markerStatus();
+            if (status.status === 'ok') {
+                finalStatusText = `Маркер указывает на клуб ${status.marker.homeId}: используйте «Вернуть исходный клуб»; маркер не сброшен.`;
+                return;
+            }
+            if (status.status === 'missing') {
+                finalStatusText = 'Маркер восстановления отсутствует: сбрасывать нечего.';
+                return;
+            }
+            if (status.status !== 'malformed') {
+                finalStatusText = 'Хранилище расширения недоступно: маркер не сброшен.';
+                return;
+            }
+            if (!clearMarker()) {
+                finalStatusText = 'Повреждённый маркер найден, но удалить его не удалось.';
+                return;
+            }
+            finalStatusText = 'Повреждённый маркер сброшен. Активный клуб — тот, что показывает страница; заполнение не запускалось.';
+        });
+        if (locked && !locked.ok) {
+            report('reset-lock', locked.reason);
+            finalStatusText = finalStatusText || 'Сброс маркера не запущен: занято другим окном.';
+        }
+    }
+
+    // Synchronous state for the notice.
+    function describeState() {
+        const marker = markerStatus();
+        return {
+            busy,
+            pendingRecovery: marker.status === 'ok',
+            malformedMarker: marker.status === 'malformed',
+            storageUnavailable: marker.status === 'unavailable'
+        };
+    }
+
+    return { requestFill, requestRecovery, requestResetMarker, describeState };
+})();
+// <<< src/modules/team-management/manual-form-training.js
+
+
 // >>> src/modules/team-management/team4-form-saved-choice-notice.js
 // Team Management: Team4 form saved-choice notice
 // UI-only patch. Stable cache keys: no storage/schema version changes.
@@ -29262,18 +32326,85 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
             #${NOTICE_ID} { grid-column:1/-1; width:100%; margin:0 0 6px; padding:5px 8px; background:#202020; border:1px solid #4d4d4d; border-radius:5px; color:#ddd; font:11px Verdana,Arial,sans-serif; text-align:center; box-sizing:border-box; }
             #${NOTICE_ID} a { color:#9cff57; font-weight:700; text-decoration:underline; }
             #${NOTICE_ID} b { color:#fff; }
+            #${NOTICE_ID} button.slf-form-fill-action { margin-left:6px; padding:1px 8px; cursor:pointer; font:11px Verdana,Arial,sans-serif; color:#111; background:#9cff57; border:1px solid #6fbf2f; border-radius:4px; }
+            #${NOTICE_ID} button.slf-form-fill-action:disabled { opacity:.55; cursor:default; }
+            #${NOTICE_ID} .slf-form-fill-status { display:block; margin-top:3px; color:#bbb; }
+            #${NOTICE_ID} .slf-form-fill-status:empty { display:none; }
             html[data-slf-design="fm2026"] .team-body > .team-dash > #${NOTICE_ID} { order:-1; margin:0; }
         `;
         document.head.appendChild(style);
     }
 
-    function parseSavedChoiceState(html) {
-        const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    function readChoiceDocument(doc) {
         const expireBox = doc.querySelector('#player_form #coach_set .coach_expire');
         const expireNode = expireBox?.querySelector('span[data-expire]') || expireBox?.querySelector('span');
         const checked = [...doc.querySelectorAll('#player_form input.coachd:checked')];
         const sourceText = expireNode?.textContent?.replace(/\s+/g, ' ').trim() || expireBox?.textContent?.replace(/\s+/g, ' ').trim() || '';
-        return { savedUntil: sourceText.match(/\b\d{2}[-./]\d{2}[-./]\d{4}\b/)?.[0] || '', checkedCount: checked.length };
+        return {
+            savedUntil: sourceText.match(/\b\d{2}[-./]\d{2}[-./]\d{4}\b/)?.[0] || '',
+            checkedPids: checked.map(input => String(input.value || '').trim()).filter(Boolean)
+        };
+    }
+
+    function parseSavedChoiceState(html) {
+        const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+        const state = readChoiceDocument(doc);
+        return { savedUntil: state.savedUntil, checkedCount: state.checkedPids.length };
+    }
+
+    // Bundle-local manual form-training symbol (#499): no window export.
+    function manualApi() {
+        try {
+            if (typeof SLFManualFormTraining === 'undefined' || !SLFManualFormTraining) return null;
+            return SLFManualFormTraining;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function manualState() {
+        const api = manualApi();
+        try {
+            const state = api && typeof api.describeState === 'function' ? api.describeState() : null;
+            return {
+                busy: Boolean(state && state.busy),
+                pendingRecovery: Boolean(state && state.pendingRecovery),
+                malformedMarker: Boolean(state && state.malformedMarker),
+                storageUnavailable: Boolean(state && state.storageUnavailable)
+            };
+        } catch (_) {
+            return { busy: false, pendingRecovery: false, malformedMarker: false, storageUnavailable: false };
+        }
+    }
+
+    function applyActionState(button, state) {
+        if (!button) return;
+        if (state.malformedMarker) button.textContent = 'Сбросить маркер';
+        else if (state.pendingRecovery) button.textContent = 'Вернуть исходный клуб';
+        else button.textContent = 'Заполнить';
+        button.disabled = Boolean(state.busy || state.storageUnavailable);
+    }
+
+    function bindNotice(notice) {
+        const button = notice.querySelector('button.slf-form-fill-action');
+        if (!button) return;
+        const state = manualState();
+        applyActionState(button, state);
+        if (state.storageUnavailable) {
+            const line = notice.querySelector('.slf-form-fill-status');
+            if (line) line.textContent = 'Хранилище расширения недоступно.';
+        }
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            const api = manualApi();
+            if (!api) return;
+            // Current state at click time, never a captured one.
+            const state = manualState();
+            if (state.busy || state.storageUnavailable) return;
+            if (state.malformedMarker && typeof api.requestResetMarker === 'function') api.requestResetMarker(event);
+            else if (state.pendingRecovery) api.requestRecovery(event);
+            else api.requestFill(event);
+        });
     }
 
     function render(state) {
@@ -29285,8 +32416,9 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
         notice.id = NOTICE_ID;
         const label = state.savedUntil ? 'Форма сохранена до' : state.checkedCount > 0 ? 'Форма выбрана' : 'Форма не выбрана';
         const suffix = state.savedUntil ? `: <b>${state.savedUntil}</b>` : state.checkedCount > 0 ? ': <b>срок не найден</b>' : '';
-        notice.innerHTML = `<a href="${FORM_URL}">${label}</a>${suffix}`;
+        notice.innerHTML = `<a href="${FORM_URL}">${label}</a>${suffix} <button type="button" class="slf-form-fill-action">Заполнить</button><span class="slf-form-fill-status" role="status"></span>`;
         target.insertAdjacentElement('afterbegin', notice);
+        bindNotice(notice);
         return true;
     }
 
@@ -29300,7 +32432,30 @@ const SLFTeam4FormSavedChoiceNotice = (() => {
         }
     }
 
-    const api = { FORM_URL, FETCH_URL, getMountTarget, parseSavedChoiceState, render, start };
+    document.addEventListener('slf:manual-form-fill-status', event => {
+        const detail = (event && event.detail) || {};
+        const notice = document.getElementById(NOTICE_ID);
+        if (!notice) return;
+        const line = notice.querySelector('.slf-form-fill-status');
+        if (line) line.textContent = String(detail.text || '');
+        const button = notice.querySelector('button.slf-form-fill-action');
+        if (!button) return;
+        if (detail.busy) button.disabled = true;
+        else applyActionState(button, manualState());
+    });
+    // A finished run re-reads the site form so the rendered date is fresh;
+    // the terminal message survives the re-render.
+    document.addEventListener('slf:manual-form-fill-done', event => {
+        const text = String((event && event.detail && event.detail.text) || '');
+        Promise.resolve(start()).finally(() => {
+            if (!text) return;
+            const notice = document.getElementById(NOTICE_ID);
+            const line = notice && notice.querySelector('.slf-form-fill-status');
+            if (line) line.textContent = text;
+        });
+    });
+
+    const api = { FORM_URL, FETCH_URL, getMountTarget, readChoiceDocument, parseSavedChoiceState, render, start };
     window.SLFTeam4FormSavedChoiceNotice = api;
     return api;
 })();
@@ -30008,188 +33163,6 @@ try {
 // <<< src/app/header-matches-layout-compatibility.js
 
 
-// >>> src/app/match-rendering-compatibility.js
-// ============================================================
-// 16b. Match Rendering Compatibility
-// ============================================================
-// Verbatim extraction from src/app/bootstrap.js (issue #278).
-// Loaded immediately before the final bootstrap orchestrator.
-
-function installMatchRenderingCompatibility() {
-    if (!location.pathname.includes('/game.php')) return;
-
-    const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const root = document.documentElement;
-    if (root.dataset.slfMatchRenderingCompatibility === '1') return;
-    root.dataset.slfMatchRenderingCompatibility = '1';
-
-    const FIELD_WIDTH = 800;
-    const FIELD_HEIGHT = 550;
-    const MAX_RENDER_SCALE = 1;
-    const CLASSIC_PITCH_BACKGROUND = '#1d6f36';
-    // issue #375 follow-up: restored classic grass texture with all baked
-    // field markup (lines/circles) inpainted away, embedded inline so the
-    // bundle never references the original site asset by name. The solid
-    // color stays as the fallback painted under the image.
-    const CLASSIC_PITCH_BACKGROUND_IMAGE = 'data:image/jpeg;base64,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';
-
-    const styleId = 'slf-match-rendering-compatibility';
-    if (!document.getElementById(styleId)) {
-        const style = document.createElement('style');
-        style.id = styleId;
-        style.textContent = `
-            html[data-slf-match-rendering-compatibility="1"] .g3 [id^="fieldgrass"] {
-                width: 800px !important;
-                height: 550px !important;
-                max-width: none !important;
-                background: #1d6f36 url("${CLASSIC_PITCH_BACKGROUND_IMAGE}") repeat top center / 800px 550px !important;
-                transform: none !important;
-                transform-origin: top center !important;
-                margin-left: auto !important;
-                margin-right: auto !important;
-                margin-bottom: 0 !important;
-                filter: none !important;
-                box-shadow: none !important;
-                transition: none !important;
-                will-change: auto !important;
-                contain: layout paint style !important;
-                isolation: isolate !important;
-            }
-            html[data-slf-match-rendering-compatibility="1"] .g3 [id^="fieldgrass"] #letsdance {
-                width: 800px !important;
-                height: 550px !important;
-                image-rendering: auto;
-                filter: none !important;
-                transform: none !important;
-            }
-            html[data-slf-match-rendering-compatibility="1"] .g3 .g3-timeline {
-                width: 800px !important;
-                max-width: 800px !important;
-                margin-left: auto !important;
-                margin-right: auto !important;
-            }
-        `;
-        (document.head || document.documentElement).appendChild(style);
-    }
-
-    const getField = () => document.querySelector('.g3 [id^="fieldgrass"]');
-
-    const applyClassicGeometry = () => {
-        const field = getField();
-        if (!field) return false;
-
-        field.dataset.slfClassicPerformance = '1';
-        field.dataset.slfClassicPitchForced = '1';
-        field.dataset.slfClassicRaster = '1';
-        field.style.setProperty('width', `${FIELD_WIDTH}px`, 'important');
-        field.style.setProperty('height', `${FIELD_HEIGHT}px`, 'important');
-        field.style.setProperty('background', `${CLASSIC_PITCH_BACKGROUND} url("${CLASSIC_PITCH_BACKGROUND_IMAGE}") repeat top center / ${FIELD_WIDTH}px ${FIELD_HEIGHT}px`, 'important');
-        field.style.setProperty('transform', 'none', 'important');
-        field.style.setProperty('transform-origin', 'top center', 'important');
-        field.style.setProperty('margin-left', 'auto', 'important');
-        field.style.setProperty('margin-right', 'auto', 'important');
-        field.style.setProperty('margin-bottom', '0px', 'important');
-        field.style.setProperty('filter', 'none', 'important');
-        field.style.setProperty('box-shadow', 'none', 'important');
-        field.style.setProperty('contain', 'layout paint style', 'important');
-        field.style.setProperty('isolation', 'isolate', 'important');
-
-        const canvas = field.querySelector('#letsdance');
-        if (canvas) {
-            canvas.style.setProperty('width', `${FIELD_WIDTH}px`, 'important');
-            canvas.style.setProperty('height', `${FIELD_HEIGHT}px`, 'important');
-            canvas.style.setProperty('transform', 'none', 'important');
-            canvas.style.setProperty('filter', 'none', 'important');
-        }
-
-        const timeline = document.querySelector('.g3 .g3-timeline');
-        if (timeline) {
-            timeline.style.setProperty('width', `${FIELD_WIDTH}px`, 'important');
-            timeline.style.setProperty('max-width', `${FIELD_WIDTH}px`, 'important');
-            timeline.style.setProperty('margin-left', 'auto', 'important');
-            timeline.style.setProperty('margin-right', 'auto', 'important');
-        }
-
-        root.dataset.slfClassicMatchPerformance = '1';
-        return true;
-    };
-
-    const patchRenderScale = () => {
-        const engine = pageWindow.game_2d;
-        if (!engine || typeof engine.set_render_scale !== 'function') return false;
-
-        if (!engine.__slfSmoothRenderScaleInstalled) {
-            const originalSetRenderScale = engine.set_render_scale.bind(engine);
-            let lastAppliedScale = null;
-            engine.set_render_scale = value => {
-                const numeric = Number(value);
-                const normalized = Number.isFinite(numeric) && numeric > 0 ? numeric : 1;
-                const capped = Math.min(normalized, MAX_RENDER_SCALE);
-                if (lastAppliedScale !== null && Math.abs(lastAppliedScale - capped) < 0.02) return undefined;
-                const result = originalSetRenderScale(capped);
-                lastAppliedScale = capped;
-                root.dataset.slfMatchRenderScale = String(capped);
-                return result;
-            };
-            Object.defineProperty(engine, '__slfSmoothRenderScaleInstalled', {
-                value: true,
-                enumerable: false,
-                configurable: false
-            });
-        }
-
-        engine.set_render_scale(MAX_RENDER_SCALE);
-        return root.dataset.slfMatchRenderScale === String(MAX_RENDER_SCALE);
-    };
-
-    const patchFieldSizer = () => {
-        const current = pageWindow.game2dSetFieldSize;
-        if (typeof current !== 'function') return false;
-        if (current.__slfClassicMatchPerformanceInstalled) return true;
-
-        const original = current.bind(pageWindow);
-        const wrapped = function classicMatchFieldSizer() {
-            const result = original.apply(pageWindow, arguments);
-            applyClassicGeometry();
-            patchRenderScale();
-            return result;
-        };
-        Object.defineProperty(wrapped, '__slfClassicMatchPerformanceInstalled', {
-            value: true,
-            enumerable: false,
-            configurable: false
-        });
-        pageWindow.game2dSetFieldSize = wrapped;
-        return true;
-    };
-
-    const enforce = () => {
-        const geometryReady = applyClassicGeometry();
-        const scaleReady = patchRenderScale();
-        const fieldSizerReady = patchFieldSizer();
-        const ready = geometryReady && scaleReady && fieldSizerReady;
-        if (ready) root.dataset.slfMatchRenderHooks = 'ready';
-        return ready;
-    };
-
-    pageWindow.addEventListener('resize', enforce, { passive: true });
-    if (enforce()) return;
-
-    let attempts = 0;
-    const timer = setInterval(() => {
-        attempts += 1;
-        if (enforce() || attempts >= 100 || !location.pathname.includes('/game.php')) clearInterval(timer);
-    }, 100);
-}
-
-try {
-    installMatchRenderingCompatibility();
-} catch (error) {
-    debugWarn('[SLF] match rendering compatibility adapter failed; continuing startup', error);
-}
-// <<< src/app/match-rendering-compatibility.js
-
-
 // >>> src/app/bootstrap.js
 // 15. App Bootstrap
 // ============================================================
@@ -30348,6 +33321,18 @@ const App = {
         // поэтому панель на transfers.php не монтировалась.
         TransferMarketAnalyzer.start();
 
+        // 2026-12-09 (#495): weekly form training disabled by owner decision — the site form on the main page is sufficient.
+        // Kept for reference; do not start. See specs/495-disable-weekly-form-training/.
+        //
+        // Weekly background form training: installs listeners and schedules a
+        // locked coordinator run, then returns immediately. It must not be
+        // called from mountUI() — the body observer would re-run it.
+        // try {
+        //     SLFWeeklyFormTraining.start();
+        // } catch (error) {
+        //     console.warn('[SLF] weekly-form-training failed; continuing startup', error);
+        // }
+
         PresetStorage.loadFromServerAndMerge(() => {
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', () => {
@@ -30369,15 +33354,15 @@ App.start();
 
     // BEGIN SLF FINAL RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.388',
-        scriptVersion: '4.4.388',
+        version: '4.4.404',
+        scriptVersion: '4.4.404',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.388',
+        scriptVersion: '4.4.404',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF FINAL RUNTIME VERSION EXPORT
