@@ -1,0 +1,47 @@
+{
+  "schema": "slf_workflow_inventory_v1",
+  "repository": "MostDef2000/SLF",
+  "defaultBranch": "main",
+  "maxPermanentWorkflows": 4,
+  "canonicalRequiredContext": "SLF CI / ci",
+  "workflows": [
+    {
+      "path": ".github/workflows/quality-integration.yml",
+      "name": "SLF CI",
+      "classification": "PERMANENT",
+      "role": "CI",
+      "owner": "MostDef2000",
+      "triggers": ["pull_request", "push:main", "workflow_dispatch"],
+      "requiredContext": "SLF CI / ci",
+      "purpose": "Single pull-request quality gate covering static/contracts/security, full-git-history secret scanning (gitleaks), Python dependency audit (pip-audit), runtime/tactics, reliability, browser and release evidence."
+    },
+    {
+      "path": ".github/workflows/build-latest-release.yml",
+      "name": "SLF Release",
+      "classification": "PERMANENT",
+      "role": "RELEASE",
+      "owner": "MostDef2000",
+      "triggers": ["push:main", "workflow_dispatch"],
+      "purpose": "Validate the exact current main source commit and publish deterministic latest-only generated artifacts to the release branch without writing generated commits to protected main."
+    },
+    {
+      "path": ".github/workflows/quality-governance.yml",
+      "name": "SLF Maintenance",
+      "classification": "PERMANENT",
+      "role": "MAINTENANCE",
+      "owner": "MostDef2000",
+      "triggers": ["schedule", "workflow_dispatch"],
+      "purpose": "Weekly and manual governance, risk, workflow-lifecycle and maintenance review."
+    },
+    {
+      "path": ".github/workflows/deploy-vps.yml",
+      "name": "SLF VPS Deploy",
+      "classification": "PERMANENT",
+      "role": "DEPLOY",
+      "owner": "MostDef2000",
+      "triggers": ["workflow_dispatch"],
+      "requiredContext": "SLF CI / ci",
+      "purpose": "Manual production VPS deploy transport (workflow_dispatch-only, push-model): gates on a completed+success trusted SLF CI push-run for the exact 40-hex input SHA, bundles that exact commit and pipes it over SSH to the on-box deploy launcher; never a pull-request, push or schedule trigger."
+    }
+  ]
+}

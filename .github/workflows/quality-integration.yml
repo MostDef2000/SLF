@@ -1,0 +1,474 @@
+name: SLF CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slf-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-contract-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Build exact candidate artifact from reviewed source
+        run: |
+          set -euo pipefail
+          node tools/build-latest-userscript.mjs
+
+      - name: Check static, contract, security and governance tooling syntax
+        run: |
+          node --check releases/latest.user.js
+          node --check tools/check-bundle-order.mjs
+          node --check tools/test-userscript-artifact-boundary.mjs
+          node --check tools/test-versioned-contracts.mjs
+          node --check tools/test-security-boundaries.mjs
+          node --check tools/validate-quality-governance.mjs
+          node --check tools/validate-workflow-inventory.mjs
+          node --check tools/test-deliberate-execution-contract.mjs
+          node --check tools/test-tactical-situation-diversity.mjs
+          node --check tools/test-tactic-fallback-hold-current.mjs
+          node --check tools/test-tactic-transition-graph.mjs
+          node --check tools/sync-active-preset-inventory.mjs
+          node --check tools/test-alter-layer-parsing.mjs
+          python3 -m py_compile tools/test-api-contract-compatibility.py
+          python3 -m py_compile tools/test-api-adversarial.py
+          node -e "JSON.parse(require('node:fs').readFileSync('data/contracts/slf-contracts-v1.schema.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/contracts/fixtures-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/contracts/contract-policy-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/quality-gates-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/accepted-risks-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/workflow-inventory-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/deliberate-execution-contract-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/deliberate-execution-fixtures-v1.json', 'utf8'))"
+
+      - name: Enforce bundle, artifact, contracts, security and governance
+        run: |
+          set -euo pipefail
+          node tools/check-bundle-order.mjs
+          node tools/test-userscript-artifact-boundary.mjs
+          node tools/test-versioned-contracts.mjs
+          node tools/test-security-boundaries.mjs
+          node tools/validate-quality-governance.mjs
+          node tools/validate-workflow-inventory.mjs
+          node tools/test-deliberate-execution-contract.mjs
+          node tools/test-tactical-situation-diversity.mjs
+          node tools/sync-active-preset-inventory.mjs --check
+          node tools/test-alter-layer-parsing.mjs
+
+      - name: Install pinned VPS API dependencies
+        run: python3 -m pip install --disable-pip-version-check -r vps/api/requirements.txt
+
+      - name: Verify installed dependency consistency
+        run: python3 -m pip check
+
+      - name: Run API contract and adversarial tests
+        run: |
+          python3 tools/test-api-contract-compatibility.py
+          python3 tools/test-api-adversarial.py
+
+  runtime-tactics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Build exact candidate artifact from reviewed source
+        run: |
+          set -euo pipefail
+          node tools/build-latest-userscript.mjs
+
+      - name: Use pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+
+      - name: Install API test dependencies
+        run: python -m pip install --disable-pip-version-check -r vps/api/requirements.txt
+
+      - name: Check runtime and tactics tooling syntax
+        run: |
+          node --check src/modules/manual-match-telemetry/manual-match-runtime.js
+          node --check src/modules/strategy-data-recommendations/tactical-knowledge-pack.js
+          node --check tools/test-manual-match-runtime.mjs
+          node --check tools/test-manual-match-workflow.mjs
+          node --check tools/test-manual-match-state-bridge.mjs
+          node --check tools/test-manual-telemetry-legacy-boundary.mjs
+          node --check tools/test-manual-telemetry-final-boundary.mjs
+          node --check tools/audit-runtime-reachability.mjs
+          node --check tools/test-tactic-telemetry-envelope.mjs
+          node --check tools/test-tactic-fallback-hold-current.mjs
+          node --check tools/test-tactic-transition-graph.mjs
+          node --check tools/sync-active-preset-inventory.mjs
+          node --check tools/sync-dave56-etalon.mjs
+          node --check tools/test-dave56-etalon-mapping.mjs
+          node --check tools/test-dave56-etalon-data-sync.mjs
+          node --check tools/test-dave56-etalon-matcher.mjs
+          node --check tools/test-dave56-etalon-apply-contract.mjs
+          node --check tools/test-dave56-etalon-panel.mjs
+          node --check tools/test-final-tactic-merge.mjs
+          node --check tools/test-tactic-dropdown-mount.mjs
+          node --check tools/test-loan-limit-fm2026.mjs
+          node --check tools/test-boot-continuation.mjs
+          node --check tools/test-tactical-record-keys.mjs
+          node --check tools/aggregate-tactic-performance.mjs
+          node --check tools/enrich-tactic-match-outcomes.mjs
+          node --check tools/export-tactic-telemetry.mjs
+          node --check tools/validate-tactic-data-quality.mjs
+          node --check tools/generate-tactic-policy-proposals.mjs
+          node --check tools/test-tactic-analytics-pipeline.mjs
+          node --check tools/test-tactic-match-outcomes.mjs
+          bash -n tools/run-tactic-analytics-pipeline.sh
+          python -m py_compile \
+            vps/api/server.py \
+            vps/api/test_server.py \
+            vps/ops/backfill_finished_scores.py \
+            vps/ops/quarantine_duplicate_results.py \
+            vps/ops/test_service_contract.py \
+            vps/ops/verify_api_deployment.py \
+            vps/ops/test_verify_api_deployment.py
+          python -m gunicorn --version
+          node -e "JSON.parse(require('node:fs').readFileSync('data/audit/manual-match-symbol-review-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/audit/manual-state-envelope-v1.json', 'utf8'))"
+          node -e "JSON.parse(require('node:fs').readFileSync('data/audit/runtime-reachability-review-v1.json', 'utf8'))"
+
+      - name: Run manual runtime and migration regressions
+        run: |
+          node tools/test-manual-match-runtime.mjs
+          node tools/test-manual-match-workflow.mjs
+          node tools/test-manual-match-state-bridge.mjs
+          node tools/test-manual-telemetry-legacy-boundary.mjs
+          node tools/test-manual-telemetry-final-boundary.mjs
+          node tests/test-match-result-transport-compaction.mjs
+          node tests/test-weekly-form-training.mjs
+          node tests/test-manual-form-training.mjs
+
+      - name: Run reachability audit
+        run: |
+          node tools/audit-runtime-reachability.mjs --validate-review
+          node tools/audit-runtime-reachability.mjs --json --validate-review > /tmp/runtime-reachability-report.json
+          node -e "const r=JSON.parse(require('node:fs').readFileSync('/tmp/runtime-reachability-report.json','utf8')); if(r.schema!=='slf_runtime_reachability_audit_v1') throw new Error('unexpected schema'); if(r.summary.bundleModules!==r.summary.sourceFilesRead) throw new Error('missing source files'); if(r.inputs.expectedModuleCount!=null&&r.summary.bundleModules!==r.inputs.expectedModuleCount) throw new Error('module count mismatch'); if(r.summary.releaseMarkerMismatches.length) throw new Error('release marker mismatch'); if(r.summary.unreviewedCandidates.length) throw new Error('unreviewed candidates'); if(r.summary.staleManualReviews.length) throw new Error('stale manual reviews'); console.log(JSON.stringify(r.summary,null,2));"
+
+      - name: Run tactic runtime and analytics regressions
+        run: |
+          node tools/test-llm-second-opinion.mjs
+          node tools/check-bundle-order.mjs
+          node tools/test-tactic-telemetry-envelope.mjs
+          node tools/test-tactical-record-keys.mjs
+          node tools/test-tactical-situation-diversity.mjs
+          node tools/test-tactical-knowledge-pack.mjs
+          node tools/test-tactic-analytics-pipeline.mjs
+          node tools/test-tactic-match-outcomes.mjs
+          node tools/test-tactic-fallback-hold-current.mjs
+          node tools/test-tactic-transition-graph.mjs
+          node tools/sync-active-preset-inventory.mjs --check
+          node tools/sync-dave56-etalon.mjs --check
+          node tools/test-dave56-etalon-mapping.mjs
+          node tools/test-dave56-etalon-data-sync.mjs
+          node tools/test-dave56-etalon-matcher.mjs
+          node tools/test-dave56-etalon-apply-contract.mjs
+          node tools/test-dave56-etalon-panel.mjs
+          node tools/test-final-tactic-merge.mjs
+          node tools/test-tactic-dropdown-mount.mjs
+          node tools/test-loan-limit-fm2026.mjs
+          node tools/test-boot-continuation.mjs
+
+      - name: Run VPS API and deployment contract tests
+        run: |
+          python -m unittest vps/api/test_server.py -v
+          python -m unittest vps/api/test_server_contract.py -v
+          python -m unittest vps/api/test_advisor.py -v
+          python -m unittest vps/ops/test_service_contract.py -v
+          python -m unittest vps/ops/test_backfill_finished_scores.py -v
+          python -m unittest vps/ops/test_quarantine_duplicate_results.py -v
+          python -m unittest vps/ops/test_slf_tactics_audit_252.py -v
+          python -m unittest vps/ops/test_slf_tactics_audit_252_digest.py -v
+          python -m unittest vps/ops/test_verify_api_deployment.py -v
+          python -m unittest vps/ops/tests/test_deploy_files_completeness.py -v
+          python -m unittest vps/ops/tests/test_deploy_transport_contract.py -v
+      - name: VPS deploy transport drill (self-verifying fixture)
+        # End-to-end launcher drill: builds a throwaway git repo with stub
+        # engines and a sudo shim, then exercises refusal paths, byte-exact
+        # markers, provenance restore, drift reporting and lock contention.
+        # The script skips itself (exit 0) when git/flock/sha256sum are
+        # unavailable, so it cannot break CI on a stripped runner.
+        run: bash vps/ops/tests/drill_deploy_transport.sh
+
+  property-fuzz-reliability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Build exact candidate artifact from reviewed source
+        run: |
+          set -euo pipefail
+          node tools/build-latest-userscript.mjs
+
+      - name: Check property and fuzz tooling syntax
+        run: |
+          node --check tools/test-telemetry-properties-and-mutations.mjs
+          python3 -m py_compile tools/test-api-fuzz-and-recovery.py
+          node -e "JSON.parse(require('node:fs').readFileSync('data/quality/reliability-budget-v1.json', 'utf8'))"
+
+      - name: Run telemetry properties and mutation sentinels
+        run: node tools/test-telemetry-properties-and-mutations.mjs
+
+      - name: Install pinned VPS API dependencies
+        run: python3 -m pip install --disable-pip-version-check -r vps/api/requirements.txt
+
+      - name: Verify installed dependency consistency
+        run: python3 -m pip check
+
+      - name: Run API fuzz and recovery properties
+        run: python3 tools/test-api-fuzz-and-recovery.py
+
+  browser-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Build exact candidate artifact from reviewed source
+        run: |
+          set -euo pipefail
+          node tools/build-latest-userscript.mjs
+
+      - name: Check browser harness syntax
+        run: |
+          python3 -m py_compile tests/browser/test_exact_userscript.py
+          python3 -m py_compile tests/browser/test_fm2026_design_adapter.py
+          python3 -m py_compile tests/browser/test_header_matches_layout.py
+          python3 -m py_compile tests/browser/test_team4_tactic_header_selector.py
+          python3 -m py_compile tests/browser/test_team4_championship_external_layout.py
+          python3 -m py_compile tests/browser/test_team4_championship_subtab_layout.py
+          python3 -m py_compile tests/browser/test_save_dialog_xss_fixtures.py
+          python3 -m py_compile tests/browser/test_team4_champ_table_swap.py
+          python3 -m py_compile tests/browser/test_beta_tcseg_controls.py
+
+      - name: Install pinned browser test dependencies
+        run: python3 -m pip install --disable-pip-version-check -r tests/browser/requirements.txt
+
+      - name: Verify browser dependency consistency
+        run: python3 -m pip check
+
+      - name: Install pinned Chromium runtime
+        run: python3 -m playwright install --with-deps chromium
+
+      # Browser tests resolve releases/latest.user.js from the repo root and expect the artifact version stamped by the build step earlier in this same job — keep the build step before the test step.
+      - name: Execute exact candidate userscript in browser fixtures
+        run: |
+          python3 tests/browser/test_exact_userscript.py
+          python3 tests/browser/test_fm2026_design_adapter.py
+          python3 tests/browser/test_header_matches_layout.py
+          python3 tests/browser/test_team4_tactic_header_selector.py
+          python3 tests/browser/test_team4_championship_external_layout.py
+          python3 tests/browser/test_team4_championship_subtab_layout.py
+          python3 tests/browser/test_save_dialog_xss_fixtures.py
+          python3 tests/browser/test_team4_champ_table_swap.py
+          python3 tests/browser/test_beta_tcseg_controls.py
+          python3 tests/browser/test_llm_match_refresh.py
+
+      - name: Upload browser failure evidence
+        if: failure() && hashFiles('tests/browser/artifacts/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: slf-ci-browser-failure-evidence
+          path: tests/browser/artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-deployment-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      - name: Check release and deployment evidence tooling syntax
+        run: |
+          node --check tools/generate-release-evidence.mjs
+          node --check tools/validate-release-evidence.mjs
+          python3 -m py_compile tools/test-deployment-evidence.py
+          python3 -m py_compile vps/ops/verify_api_deployment.py
+          bash -n vps/ops/deploy-code.sh
+          bash -n vps/ops/rollback-code.sh
+          bash -n deploy/vps/slf-deploy-launcher
+
+      - name: Build and rebuild exact candidate bytes deterministically
+        run: |
+          set -euo pipefail
+          node tools/build-latest-userscript.mjs
+          export TARGET_VERSION
+          TARGET_VERSION=$(node -e "const v=require('./data/version.json'); process.stdout.write(v.scriptVersion)")
+          sha256sum releases/latest.user.js releases/latest.meta.js data/version.json CHANGELOG.md > "$RUNNER_TEMP/candidate-before.sha256"
+          export APPROVED_BASE_COMMIT
+          export APPROVED_COMMIT
+          export APPROVED_FILES
+          APPROVED_BASE_COMMIT=$(node -e "const v=require('./data/version.json'); process.stdout.write(v.build.approvedBaseCommit)")
+          APPROVED_COMMIT=$(node -e "const v=require('./data/version.json'); process.stdout.write(v.build.approvedCommit)")
+          APPROVED_FILES=$(node -e "const v=require('./data/version.json'); process.stdout.write(v.build.approvedFiles.join('\n'))")
+          node tools/build-latest-userscript.mjs
+          sha256sum --check "$RUNNER_TEMP/candidate-before.sha256"
+          EXPECTED_APPROVED_BASE_COMMIT="$APPROVED_BASE_COMMIT" \
+          EXPECTED_APPROVED_COMMIT="$APPROVED_COMMIT" \
+          EXPECTED_APPROVED_FILES="$APPROVED_FILES" \
+            node tools/validate-release-provenance.mjs
+
+      - name: Validate deployment verifier contract
+        run: python3 tools/test-deployment-evidence.py
+
+      - name: Generate release evidence and SPDX SBOM
+        env:
+          SLF_DETERMINISTIC_REBUILD_VERIFIED: 'true'
+          SLF_EVIDENCE_DIR: artifacts/release-evidence
+        run: node tools/generate-release-evidence.mjs
+
+      - name: Validate evidence bundle
+        env:
+          SLF_EVIDENCE_DIR: artifacts/release-evidence
+        run: node tools/validate-release-evidence.mjs
+
+      - name: Upload release evidence bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: slf-ci-release-evidence
+          path: artifacts/release-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+  secret-dependency-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout reviewed revision
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      # Download is retried (5 attempts, 5/10/20/40s backoff): transient CDN 504s
+      # on the release fetch made the single-shot curl flaky CI (7 failed runs).
+      # Checksum + extraction below stay single-shot and fail closed.
+      - name: Install gitleaks (pinned)
+        run: |
+          set -euo pipefail
+          gitleaks_url="https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          download_ok=false
+          for attempt in 1 2 3 4 5; do
+            if curl -sSfL "$gitleaks_url" -o /tmp/gitleaks.tgz; then
+              download_ok=true
+              break
+            fi
+            echo "gitleaks download: attempt ${attempt}/5 failed" >&2
+            if [ "$attempt" -lt 5 ]; then
+              delays=(5 10 20 40)
+              delay="${delays[$((attempt - 1))]}"
+              echo "retrying in ${delay}s" >&2
+              sleep "$delay"
+            fi
+          done
+          if [ "$download_ok" != true ]; then
+            echo "gitleaks download failed after 5 attempts" >&2
+            exit 1
+          fi
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /tmp
+          /tmp/gitleaks version
+
+      # gitleaks-action@v2 is PR-diff-only (src/gitleaks.js:108-115), so the full
+      # git history scan is performed by the pinned official binary instead.
+      - name: Scan full git history for leaked secrets
+        env:
+          GITLEAKS_CONFIG_TOML: |
+            [extend]
+            useDefault = true
+
+            # Historical baseline suppression — bounded by COMMIT+PATH (condition = "AND").
+            # Only the commits that introduced the 16 adjudicated historical findings are
+            # exempt. New commits — including any commit touching these paths — remain
+            # fully scanned. No secret values are embedded. Adjudication 2026-10-05:
+            # specs/302-security-ci-gates/plan.md and issue #302.
+            [[allowlists]]
+            condition = "AND"
+            commits = [
+              '59a9fbe6237ea7752528f3de0f746c42ba115ceb', # evidence-script collection id FP (vps/exporter-rag)
+              'f22f66bc5e027eefc35181f2772d4c8c5b1d88b8', # server.py SECRET_TOKEN (vps/api)
+              'cfa391c177866fe32ebcd2ef1aaa02c4566db63c', # releases artifact TOKEN baseline
+              'b96736be4fa2dee62aa726de437d5c558cc134c1', # releases artifact TOKEN baseline
+              'bb6357f456fc7aed1683e51ca3bc1ae3dc0143d6', # config.js TOKEN + youth-external-monitor cacheKey FP
+              '8eb728c61b4b2c5f7962767d518ff98e3db6e951', # releases artifact TOKEN baseline
+              '1d7fc45f1b1d802c7e8f4ce7e3a30b625a4bb5f8', # releases artifact TOKEN baseline
+              '33c7ac1bdd01cccb1a4908ffb1408012dc5a8e86', # releases artifact TOKEN baseline
+              'fb891ebb730d8d1018cb528403b525171a9c46ea', # releases artifact TOKEN baseline
+              '400d10983508f5572b94db14c17cf9efd7e688e7', # releases artifact TOKEN baseline
+            ]
+            paths = [
+              '''(^|/)releases/''',                                           # generated artifacts; legacy TOKEN literal removed from sources
+              '''^src/core/config\.js$''',                                    # legacy TOKEN literal removed at HEAD
+              '''^src/modules/team-management/youth-external-monitor\.js$''', # deleted at HEAD; historical cacheKey flags = name-based false positives
+              '''^vps/api/server\.py$''',                                     # hardcoded SECRET_TOKEN removed by f468eb1 (env-based fail-closed now)
+              '''^vps/exporter-rag/slf_preset_evidence_561\.py$''',           # false positive: flagged literal is a collection identifier
+            ]
+        run: /tmp/gitleaks detect --source . --no-banner --redact --exit-code 1 --verbose
+
+      - name: Audit Python dependencies (fail on any known advisory)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check pip-audit==2.10.1
+          pip-audit -r vps/api/requirements.txt -r vps/exporter-rag/requirements.txt
+
+  ci:
+    if: always()
+    needs:
+      - static-contract-security
+      - runtime-tactics
+      - property-fuzz-reliability
+      - browser-e2e
+      - release-deployment-evidence
+      - secret-dependency-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every CI domain to pass
+        env:
+          STATIC_RESULT: ${{ needs.static-contract-security.result }}
+          RUNTIME_RESULT: ${{ needs.runtime-tactics.result }}
+          RELIABILITY_RESULT: ${{ needs.property-fuzz-reliability.result }}
+          BROWSER_RESULT: ${{ needs.browser-e2e.result }}
+          EVIDENCE_RESULT: ${{ needs.release-deployment-evidence.result }}
+          SECRET_SCAN_RESULT: ${{ needs.secret-dependency-scan.result }}
+        run: |
+          set -euo pipefail
+          printf 'static-contract-security=%s\n' "$STATIC_RESULT"
+          printf 'runtime-tactics=%s\n' "$RUNTIME_RESULT"
+          printf 'property-fuzz-reliability=%s\n' "$RELIABILITY_RESULT"
+          printf 'browser-e2e=%s\n' "$BROWSER_RESULT"
+          printf 'release-deployment-evidence=%s\n' "$EVIDENCE_RESULT"
+          printf 'secret-dependency-scan=%s\n' "$SECRET_SCAN_RESULT"
+          for result in "$STATIC_RESULT" "$RUNTIME_RESULT" "$RELIABILITY_RESULT" "$BROWSER_RESULT" "$EVIDENCE_RESULT" "$SECRET_SCAN_RESULT"; do
+            test "$result" = 'success'
+          done
+          echo 'SLF CI passed.'

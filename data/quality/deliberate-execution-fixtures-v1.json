@@ -1,0 +1,589 @@
+{
+  "schema": "slf_deliberate_execution_fixtures_v1",
+  "contract": "data/quality/deliberate-execution-contract-v1.json",
+  "validRecords": [
+    {
+      "name": "direct read-only lookup",
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Read the current repository version without changing state.",
+        "mode": "direct",
+        "classificationReason": "The task is a read-only lookup with an unambiguous answer.",
+        "repositoryMutation": false,
+        "acceptanceCriteria": [
+          "The current version is reported from repository evidence.",
+          "No repository state changes."
+        ],
+        "outcome": "success",
+        "decisionSummary": "The repository version was read without mutation."
+      }
+    },
+    {
+      "name": "direct documentation correction with canonical approval",
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Correct one unambiguous documentation typo without changing behaviour.",
+        "mode": "direct",
+        "classificationReason": "The change is mechanical and has an unambiguous expected result.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct one documentation typo only.",
+          "changedFiles": [
+            "docs/example.md"
+          ],
+          "outOfScope": [
+            "runtime behaviour",
+            "release artifacts"
+          ]
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "acceptanceCriteria": [
+          "The intended word is corrected.",
+          "No runtime or contract file changes."
+        ],
+        "outcome": "success",
+        "decisionSummary": "The isolated documentation typo was corrected inside the approved scope."
+      }
+    },
+    {
+      "name": "structured user interface change with canonical approval",
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Compact the transfer workspace without changing handlers, API calls, storage, or mount order.",
+        "mode": "structured",
+        "classificationReason": "This is a source-code and browser-fixture change with reversible presentation mutations and no critical data boundary.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Compact the transfer workspace while preserving all existing functional boundaries.",
+          "changedFiles": [
+            "src/modules/transfer-analyzer/presentation.js",
+            "tests/browser/fixtures/transfer.html"
+          ],
+          "outOfScope": [
+            "API calls",
+            "storage",
+            "mount order",
+            "release artifacts"
+          ]
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "plan": [
+          "Inspect the live DOM contract and current module IDs.",
+          "Apply a late presentation adapter without replacing handlers.",
+          "Update the exact-candidate browser fixture.",
+          "Run the aggregate quality gate."
+        ],
+        "assumptions": [
+          "Existing element IDs remain the functional handler contract.",
+          "The supplied sanitized DOM accurately represents the production shell."
+        ],
+        "acceptanceCriteria": [
+          "The modules remain at their existing page locations.",
+          "No duplicate panels appear after DOM mutations.",
+          "The exact candidate browser suite and aggregate gate pass."
+        ],
+        "evidence": [
+          {
+            "kind": "diff",
+            "reference": "presentation adapter and sanitized fixture only",
+            "result": "success"
+          },
+          {
+            "kind": "workflow",
+            "reference": "Quality integration gate / quality-integration",
+            "result": "success"
+          }
+        ],
+        "verification": [
+          {
+            "check": "Exact candidate artifact executes in the transfer fixture.",
+            "result": "success"
+          },
+          {
+            "check": "Negative duplicate and horizontal-overflow assertions pass.",
+            "result": "success"
+          }
+        ],
+        "outcome": "success",
+        "decisionSummary": "The transfer modules were visually unified through a presentation adapter while their functional contracts remained unchanged.",
+        "residualRisks": [
+          "A future production DOM redesign may require a new fixture and selector adapter."
+        ]
+      }
+    },
+    {
+      "name": "critical deployment readiness assessment with repository and operational approval",
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Update deployment verification tooling and assess whether a fixed userscript artifact is ready for an explicitly approved production deployment.",
+        "mode": "critical",
+        "classificationReason": "The task changes repository tooling and crosses release, deployment, production-state, and rollback boundaries.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Strengthen deployment verification without deploying production.",
+          "changedFiles": [
+            "vps/ops/verify_api_deployment.py",
+            "tools/test-deployment-evidence.py"
+          ],
+          "outOfScope": [
+            "production deployment",
+            "credentials",
+            "live data"
+          ]
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "user_requested",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "plan": [
+          "Identify the exact source commit and artifact digest.",
+          "Run deterministic rebuild and exact-artifact checks.",
+          "Verify deployment tooling and rollback procedure.",
+          "Require explicit operational approval before production mutation.",
+          "Run post-deploy verification after activation."
+        ],
+        "assumptions": [
+          "The deployment target and credentials are available only to an authorized operator.",
+          "The rollback artifact corresponds to the currently deployed known-good revision."
+        ],
+        "alternatives": [
+          "Do not deploy and retain the current production revision.",
+          "Deploy to a non-production target for additional smoke testing."
+        ],
+        "acceptanceCriteria": [
+          "The artifact digest matches the reviewed candidate.",
+          "All mandatory gates pass.",
+          "Rollback is available and verified.",
+          "Explicit operational approval is recorded.",
+          "Post-deploy verification succeeds."
+        ],
+        "evidence": [
+          {
+            "kind": "artifact",
+            "reference": "reviewed userscript SHA-256 digest",
+            "result": "success"
+          },
+          {
+            "kind": "workflow",
+            "reference": "Quality integration gate / quality-integration",
+            "result": "success"
+          }
+        ],
+        "verification": [
+          {
+            "check": "Candidate bytes rebuild deterministically.",
+            "result": "success"
+          },
+          {
+            "check": "Deployment verifier rejects a mismatched revision.",
+            "result": "success"
+          }
+        ],
+        "adversarialVerification": [
+          {
+            "check": "Attempt deployment with missing operational approval and require a blocked result.",
+            "result": "success"
+          },
+          {
+            "check": "Attempt verification against a wrong artifact digest and require failure.",
+            "result": "success"
+          }
+        ],
+        "stopConditions": [
+          "Any mandatory quality domain fails.",
+          "The reviewed artifact digest cannot be matched.",
+          "Explicit operational approval or rollback evidence is absent."
+        ],
+        "rollback": {
+          "available": true,
+          "procedure": "Restore the previous known-good artifact and restart the service or client distribution path.",
+          "verification": "Confirm the previous revision, health checks, and changed-path smoke test."
+        },
+        "approval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner and authorized production operator"
+        },
+        "outcome": "success",
+        "decisionSummary": "The repository tooling change is complete and the candidate is ready for a separately approved deployment; the quality gate itself does not perform or imply deployment.",
+        "residualRisks": [
+          "Production-only environmental differences remain until post-deploy verification completes."
+        ]
+      }
+    }
+  ],
+  "invalidRecords": [
+    {
+      "name": "structured record without observable evidence",
+      "expectedErrors": [
+        "structured.evidence_required",
+        "success.observable_evidence_required"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Change a runtime module.",
+        "mode": "structured",
+        "classificationReason": "Source code changes require structured execution.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Change one runtime module.",
+          "changedFiles": [
+            "src/example.js"
+          ],
+          "outOfScope": []
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "plan": [
+          "Edit code.",
+          "Run tests."
+        ],
+        "assumptions": [],
+        "acceptanceCriteria": [
+          "Tests pass."
+        ],
+        "evidence": [],
+        "verification": [
+          {
+            "check": "Tests were expected to pass.",
+            "result": "not_run"
+          }
+        ],
+        "outcome": "success",
+        "decisionSummary": "The change succeeded.",
+        "residualRisks": []
+      }
+    },
+    {
+      "name": "critical record without rollback and operational approval",
+      "expectedErrors": [
+        "critical.approval_required",
+        "critical.rollback_required"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Deploy a new API revision to production.",
+        "mode": "critical",
+        "classificationReason": "This changes production state.",
+        "repositoryMutation": false,
+        "plan": [
+          "Deploy the revision."
+        ],
+        "assumptions": [],
+        "alternatives": [
+          "Do not deploy."
+        ],
+        "acceptanceCriteria": [
+          "Production responds."
+        ],
+        "evidence": [
+          {
+            "kind": "workflow",
+            "reference": "quality gate",
+            "result": "success"
+          }
+        ],
+        "verification": [
+          {
+            "check": "Health endpoint responds.",
+            "result": "success"
+          }
+        ],
+        "adversarialVerification": [
+          {
+            "check": "Unauthorized request is rejected.",
+            "result": "success"
+          }
+        ],
+        "stopConditions": [
+          "Health check fails."
+        ],
+        "outcome": "partial",
+        "decisionSummary": "The deployment plan is incomplete.",
+        "residualRisks": [
+          "Rollback is undefined."
+        ]
+      }
+    },
+    {
+      "name": "record containing hidden reasoning",
+      "expectedErrors": [
+        "privacy.forbidden_key:privateReasoning"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Analyze a defect.",
+        "mode": "direct",
+        "classificationReason": "Fixture intentionally violates the privacy boundary.",
+        "repositoryMutation": false,
+        "acceptanceCriteria": [
+          "No hidden reasoning is stored."
+        ],
+        "privateReasoning": "Internal token-by-token reasoning must not be stored in evidence records.",
+        "outcome": "failed",
+        "decisionSummary": "The record is invalid."
+      }
+    },
+    {
+      "name": "success with failed verification",
+      "expectedErrors": [
+        "success.observable_evidence_required",
+        "success.verification_must_pass"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Analyze a browser integration without writing the repository.",
+        "mode": "structured",
+        "classificationReason": "The task evaluates runtime integration behaviour.",
+        "repositoryMutation": false,
+        "plan": [
+          "Run the browser suite."
+        ],
+        "assumptions": [],
+        "acceptanceCriteria": [
+          "Browser suite passes."
+        ],
+        "evidence": [
+          {
+            "kind": "test",
+            "reference": "browser suite",
+            "result": "failure"
+          }
+        ],
+        "verification": [
+          {
+            "check": "Browser suite",
+            "result": "failure"
+          }
+        ],
+        "outcome": "success",
+        "decisionSummary": "The analysis succeeded despite a failed check.",
+        "residualRisks": []
+      }
+    },
+    {
+      "name": "repository mutation without approval",
+      "expectedErrors": [
+        "repository.approval_required"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Edit one documentation file.",
+        "mode": "direct",
+        "classificationReason": "The edit is mechanical.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct one documentation typo.",
+          "changedFiles": [
+            "docs/example.md"
+          ],
+          "outOfScope": []
+        },
+        "acceptanceCriteria": [
+          "The typo is corrected."
+        ],
+        "outcome": "failed",
+        "decisionSummary": "The mutation is unauthorized."
+      }
+    },
+    {
+      "name": "repository mutation with noncanonical phrase",
+      "expectedErrors": [
+        "repository.approval_phrase_invalid"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Edit one documentation file.",
+        "mode": "direct",
+        "classificationReason": "The edit is mechanical.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct one documentation typo.",
+          "changedFiles": [
+            "docs/example.md"
+          ],
+          "outOfScope": []
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "делай",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "acceptanceCriteria": [
+          "The typo is corrected."
+        ],
+        "outcome": "failed",
+        "decisionSummary": "The approval phrase is invalid."
+      }
+    },
+    {
+      "name": "repository mutation with unsolicited technical detail",
+      "expectedErrors": [
+        "repository.preapproval_technical_detail_invalid"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Edit one source file.",
+        "mode": "direct",
+        "classificationReason": "The edit is mechanical.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct one source comment.",
+          "changedFiles": [
+            "src/example.js"
+          ],
+          "outOfScope": []
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "shown_without_request",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "acceptanceCriteria": [
+          "The comment is corrected."
+        ],
+        "outcome": "failed",
+        "decisionSummary": "The pre-approval boundary was violated."
+      }
+    },
+    {
+      "name": "repository mutation without current contract bootstrap",
+      "expectedErrors": [
+        "repository.contract_bootstrap_invalid"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Edit one source file.",
+        "mode": "direct",
+        "classificationReason": "The edit is mechanical.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct one source comment.",
+          "changedFiles": [
+            "src/example.js"
+          ],
+          "outOfScope": []
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md"
+          ]
+        },
+        "acceptanceCriteria": [
+          "The comment is corrected."
+        ],
+        "outcome": "failed",
+        "decisionSummary": "The contract bootstrap is incomplete."
+      }
+    },
+    {
+      "name": "repository mutation without approved changed files",
+      "expectedErrors": [
+        "repository.changed_files_required"
+      ],
+      "record": {
+        "schema": "slf_deliberate_execution_record_v1",
+        "task": "Edit repository files.",
+        "mode": "direct",
+        "classificationReason": "The edit is mechanical.",
+        "repositoryMutation": true,
+        "approvedScope": {
+          "behavior": "Correct documentation.",
+          "changedFiles": [],
+          "outOfScope": []
+        },
+        "repositoryApproval": {
+          "required": true,
+          "status": "approved",
+          "authority": "repository owner",
+          "phrase": "commit approved",
+          "scopeCheckPresented": true,
+          "preApprovalTechnicalDetail": "not_shown",
+          "contractBootstrap": [
+            "contracts/SLF_GOVERNANCE.md",
+            "contracts/branches/project-manager.md",
+            "contracts/runtime/SLF_TASK_RUNTIME.md",
+            "relevant domain contract under contracts/branches/"
+          ]
+        },
+        "acceptanceCriteria": [
+          "The documentation is corrected."
+        ],
+        "outcome": "failed",
+        "decisionSummary": "The changed-file scope is missing."
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "schema": "slf_version_manifest_v3_latest_only_build_from_src",
+  "scriptVersion": "4.4.404",
+  "releaseChannel": "github-tampermonkey",
+  "latestOnly": true,
+  "archiveCreated": false,
+  "latestMetaJs": "releases/latest.meta.js",
+  "latestUserJs": "releases/latest.user.js",
+  "status": "release_4_4_404_published",
+  "build": {
+    "source": "src/**",
+    "assembly": "manifest-only",
+    "bundleOrder": "src/app/bundle-order.json",
+    "bundleManifestSha256": "c0a8aaff3e0d2d805b21658bcf9ddb901536c19324ed5b65750eef060981f6d0",
+    "bundleFileCount": 96,
+    "approvedBaseCommit": "241b2fad0a0720829209f639005b6d1c086e3a69",
+    "approvedCommit": "b4d1ab63a6e534d0629d7f302214bc144c6eb829",
+    "approvedFiles": [
+      ".github/workflows/quality-integration.yml",
+      "data/audit/runtime-reachability-review-v1.json",
+      "data/quality/reliability-budget-v1.json",
+      "specs/499-manual-form-training/plan.md",
+      "specs/499-manual-form-training/spec.md",
+      "specs/499-manual-form-training/tasks.md",
+      "src/app/bundle-order.json",
+      "src/modules/team-management/manual-form-training.js",
+      "src/modules/team-management/team4-form-saved-choice-notice.js",
+      "src/modules/team-management/weekly-form-training.js",
+      "tests/browser/test_exact_userscript.py",
+      "tests/test-manual-form-training.mjs",
+      "tools/build-latest-userscript.mjs"
+    ],
+    "sourceBranch": "main",
+    "releaseNotesProvided": false,
+    "releaseNotesModule": "Automatic latest-only build"
+  }
+}

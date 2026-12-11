@@ -1,0 +1,2972 @@
+{
+  "schema": "slf_bundle_order_v1",
+  "structuralBaselineRelease": "4.4.72",
+  "source": "releases/latest.user.js",
+  "note": "Structural split only. Do not infer business logic changes from file boundaries.",
+  "files": [
+    "src/core/domain.js",
+    "src/core/config.js",
+    "src/core/token-storage.js",
+    "src/modules/transfer-analyzer/config.js",
+    "src/core/dom-utils.js",
+    "src/core/api.js",
+    "src/modules/tactics-presets/native-template-api.js",
+    "src/modules/tactics-presets/preset-storage.js",
+    "src/modules/tactics-presets/preset-migration.js",
+    "src/modules/tactics-presets/tactic-control-engine.js",
+    "src/modules/tactics-presets/tactic-control-bridge.js",
+    "src/modules/tactics-presets/tactical-lab-v1.js",
+    "src/modules/match-reading/match-state-parser.js",
+    "src/modules/match-reading/match-stats-parser.js",
+    "src/modules/match-reading/squad-parser.js",
+    "src/modules/manual-match-telemetry/snapshot-engine.js",
+    "src/modules/manual-match-telemetry/event-tracker.js",
+    "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+    "src/modules/strategy-data-recommendations/generator-advice-details-parser.js",
+    "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+    "src/modules/strategy-data-recommendations/dave-engine-knowledge.js",
+    "src/modules/tactics-presets/tactic-preset-library.js",
+    "src/modules/tactics-presets/tactic-preset-library-panel.js",
+    "src/modules/strategy-data-recommendations/tactical-urgency-model.js",
+    "src/modules/strategy-data-recommendations/recommendation-engine.js",
+    "src/modules/strategy-data-recommendations/re-html-utils.js",
+    "src/modules/strategy-data-recommendations/re-snapshot-model.js",
+    "src/modules/strategy-data-recommendations/re-preset-family.js",
+    "src/modules/strategy-data-recommendations/re-plan-engine.js",
+    "src/modules/strategy-data-recommendations/preset-fit-scoring.js",
+    "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+    "src/modules/strategy-data-recommendations/cah-value-utils.js",
+    "src/modules/strategy-data-recommendations/cah-runtime-context.js",
+    "src/modules/strategy-data-recommendations/cah-decision-core.js",
+    "src/modules/strategy-data-recommendations/coach-hint-snapshot-context-layer.js",
+    "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+    "src/modules/tactics-presets/active-preset-registry.js",
+    "src/modules/tactics-presets/tactic-preset-direction-policy.js",
+    "src/modules/strategy-data-recommendations/signal-noise-filter-layer.js",
+    "src/modules/strategy-data-recommendations/adaptive-opponent-style-layer.js",
+    "src/modules/strategy-data-recommendations/coach-mode-policy.js",
+    "src/modules/strategy-data-recommendations/moment-drift-stabilizer.js",
+    "src/modules/strategy-data-recommendations/dave56-etalon-data.js",
+    "src/modules/strategy-data-recommendations/dave56-etalon-mapping.js",
+    "src/modules/strategy-data-recommendations/dave56-etalon-layer.js",
+    "src/modules/strategy-data-recommendations/final-tactic-merge-layer.js",
+    "src/app/ui-layer.js",
+    "src/app/version-badge.js",
+    "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+    "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
+    "src/modules/manual-match-telemetry/manual-state-integrity.js",
+    "src/modules/manual-match-telemetry/manual-match-runtime.js",
+    "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+    "src/modules/transfer-analyzer/tm-enrichment-cache.js",
+    "src/modules/transfer-analyzer/tm-enrichment-transport.js",
+    "src/modules/transfer-analyzer/tm-enrichment-url-text-utils.js",
+    "src/modules/transfer-analyzer/tm-enrichment-profile.js",
+    "src/modules/transfer-analyzer/tm-enrichment-history-rumors.js",
+    "src/modules/transfer-analyzer/slf-alter-layer.js",
+    "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+    "src/modules/transfer-analyzer/transfer-table-locator.js",
+    "src/modules/transfer-analyzer/transfer-money-parser.js",
+    "src/modules/transfer-analyzer/transfer-analysis-cache.js",
+    "src/modules/transfer-analyzer/transfer-market-baseline.js",
+    "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
+    "src/modules/transfer-analyzer/transfer-details-html-builder.js",
+    "src/modules/transfer-analyzer/transfer-marker-builder.js",
+    "src/modules/transfer-analyzer/transfer-verdict-engine.js",
+    "src/modules/transfer-analyzer/transfer-badge-renderer.js",
+    "src/modules/transfer-analyzer/transfer-badge-marker-taxonomy.js",
+    "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
+    "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
+    "src/modules/transfer-analyzer/transfer-table-sorter.js",
+    "src/modules/transfer-analyzer/transfer-history-money-parser.js",
+    "src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js",
+    "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+    "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
+    "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
+    "src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js",
+    "src/modules/transfer-analyzer/transfer-candidate-four-ranking-policy.js",
+    "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
+    "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
+    "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
+    "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
+    "src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js",
+    "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
+    "src/modules/team-management/training-reference-guide.js",
+    "src/modules/team-management/team-loan-limit-helper.js",
+    "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
+    "src/modules/team-management/team4-championship-table-swap.js",
+    "src/modules/team-management/weekly-form-training.js",
+    "src/modules/team-management/manual-form-training.js",
+    "src/modules/team-management/team4-form-saved-choice-notice.js",
+    "src/modules/team-management/team4-leadership-upgrade-indicator.js",
+    "src/app/header-matches-layout-compatibility.js",
+    "src/app/bootstrap.js"
+  ],
+  "dependencyAudit": {
+    "schema": "slf_module_dependency_audit_v1",
+    "status": "complete",
+    "expectedModuleCount": 96,
+    "modules": [
+      {
+        "file": "src/core/domain.js",
+        "declares": [
+          "SLF_GAME_DOMAINS",
+          "getSlfGameOrigin",
+          "buildSlfUrl"
+        ],
+        "public": [
+          "buildSlfUrl"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "location"
+        ]
+      },
+      {
+        "file": "src/core/config.js",
+        "declares": [
+          "CONFIG",
+          "getTeamName",
+          "BASE_PRESETS",
+          "BASE_LABELS",
+          "DEFAULT_CUSTOM_PRESETS",
+          "STATE",
+          "LAST_PRESET_STORAGE_KEY",
+          "RECENT_PRESETS_STORAGE_KEY",
+          "PresetUsageTracker",
+          "debugLog",
+          "debugWarn",
+          "toNum",
+          "num",
+          "normalizeTeamText",
+          "aliasMatchesTeamName",
+          "TACTIC_CONTROL_KEYS"
+        ],
+        "public": [
+          "CONFIG",
+          "BASE_PRESETS",
+          "BASE_LABELS",
+          "DEFAULT_CUSTOM_PRESETS",
+          "STATE",
+          "PresetUsageTracker",
+          "debugLog",
+          "debugWarn",
+          "toNum",
+          "num",
+          "aliasMatchesTeamName",
+          "TACTIC_CONTROL_KEYS"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "localStorage",
+          "console"
+        ]
+      },
+      {
+        "file": "src/core/token-storage.js",
+        "declares": [
+          "SLF_API_TOKEN_STORAGE_KEY",
+          "SLF_API_TOKEN_MISSING_WARNED",
+          "SLF_API_TOKEN_MENU_INSTALLED",
+          "getApiToken",
+          "warnMissingApiTokenOnce",
+          "hasApiToken",
+          "installApiTokenMenuCommands"
+        ],
+        "public": [
+          "getApiToken",
+          "warnMissingApiTokenOnce"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "alert",
+          "prompt",
+          "GM_getValue",
+          "GM_setValue",
+          "GM_deleteValue",
+          "GM_registerMenuCommand",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/config.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/core/dom-utils.js",
+        "declares": [
+          "DomUtils"
+        ],
+        "public": [
+          "DomUtils"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "MutationObserver",
+          "document",
+          "window",
+          "setTimeout"
+        ]
+      },
+      {
+        "file": "src/core/api.js",
+        "declares": [
+          "buildApiAuthorizationHeader",
+          "Api",
+          "normalizeServerRows",
+          "payloadType",
+          "fetchCanonicalApiStatus",
+          "legacyCollectionNames"
+        ],
+        "public": [
+          "Api",
+          "normalizeServerRows",
+          "fetchCanonicalApiStatus"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "debugLog",
+              "debugWarn"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/token-storage.js",
+            "symbols": [
+              "getApiToken",
+              "warnMissingApiTokenOnce"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "GM_xmlhttpRequest"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/native-template-api.js",
+        "declares": [
+          "NativeTemplateMapping",
+          "NativeTemplateApi"
+        ],
+        "public": [
+          "NativeTemplateMapping",
+          "NativeTemplateApi"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "window",
+          "unsafeWindow",
+          "fetch",
+          "setTimeout",
+          "clearTimeout",
+          "location"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/preset-storage.js",
+        "declares": [
+          "ALLOWED_HENTA_PRESET",
+          "isDeprecatedHentaPreset",
+          "filterDeprecatedPresetMap",
+          "unwrapServerData",
+          "isTacticObject",
+          "normalizePresets",
+          "PresetStorage"
+        ],
+        "public": [
+          "normalizePresets",
+          "PresetStorage"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_LABELS",
+              "BASE_PRESETS",
+              "CONFIG",
+              "DEFAULT_CUSTOM_PRESETS",
+              "debugWarn",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/native-template-api.js",
+            "symbols": [
+              "NativeTemplateApi",
+              "NativeTemplateMapping"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/preset-migration.js",
+        "declares": [
+          "PresetMigration"
+        ],
+        "public": [
+          "PresetMigration"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_PRESETS",
+              "CONFIG",
+              "DEFAULT_CUSTOM_PRESETS",
+              "debugWarn"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/native-template-api.js",
+            "symbols": [
+              "NativeTemplateApi",
+              "NativeTemplateMapping"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage",
+              "normalizePresets"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/tactic-control-engine.js",
+        "declares": [
+          "nativeClick",
+          "priorityNameToValue",
+          "hasLegacyPriorityInputs",
+          "setPriorityAsync",
+          "setControlAsync",
+          "getCurrentTactic",
+          "applyPresetAsync",
+          "findBetaTacticButton",
+          "findTacticControl",
+          "syncWithNativeTactic"
+        ],
+        "public": [
+          "getCurrentTactic",
+          "applyPresetAsync",
+          "findBetaTacticButton",
+          "findTacticControl",
+          "hasLegacyPriorityInputs"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "PresetUsageTracker",
+              "STATE",
+              "debugWarn",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage",
+              "normalizePresets"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/event-tracker.js",
+            "symbols": [
+              "EventTracker"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "MouseEvent",
+          "document",
+          "location",
+          "setTimeout"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/tactic-control-bridge.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic",
+              "findTacticControl",
+              "hasLegacyPriorityInputs"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "normalizePresets"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/tactical-lab-v1.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic",
+              "findTacticControl",
+              "hasLegacyPriorityInputs"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE",
+              "debugWarn"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/event-tracker.js",
+            "symbols": [
+              "EventTracker"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "localStorage",
+          "setTimeout",
+          "setInterval",
+          "clearInterval"
+        ]
+      },
+      {
+        "file": "src/modules/match-reading/match-state-parser.js",
+        "declares": [
+          "MatchTimingModel",
+          "MatchStateParser"
+        ],
+        "public": [
+          "MatchTimingModel",
+          "MatchStateParser"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "URLSearchParams",
+          "document",
+          "location"
+        ]
+      },
+      {
+        "file": "src/modules/match-reading/match-stats-parser.js",
+        "declares": [
+          "slfMatchRefreshError",
+          "MatchStatsParser"
+        ],
+        "public": [
+          "slfMatchRefreshError",
+          "MatchStatsParser"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "aliasMatchesTeamName",
+              "toNum"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/match-reading/squad-parser.js",
+        "declares": [
+          "SquadParser"
+        ],
+        "public": [
+          "SquadParser"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "toNum"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+        "declares": [
+          "SnapshotEngine"
+        ],
+        "public": [
+          "SnapshotEngine"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "PresetUsageTracker",
+              "STATE",
+              "debugLog",
+              "num"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser",
+              "MatchTimingModel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-stats-parser.js",
+            "symbols": [
+              "slfMatchRefreshError",
+              "MatchStatsParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/squad-parser.js",
+            "symbols": [
+              "SquadParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/generator-advice-details-parser.js",
+            "symbols": [
+              "GeneratorAdviceDetailsParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+            "symbols": [
+              "GeneratorExpectedPerformanceParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "location"
+        ]
+      },
+      {
+        "file": "src/modules/manual-match-telemetry/event-tracker.js",
+        "declares": [
+          "EventTracker"
+        ],
+        "public": [
+          "EventTracker"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "PresetUsageTracker",
+              "STATE",
+              "num",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser",
+              "MatchTimingModel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+            "symbols": [
+              "GeneratorExpectedPerformanceParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+        "declares": [
+          "DeveloperHintParser"
+        ],
+        "public": [
+          "DeveloperHintParser"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/generator-advice-details-parser.js",
+        "declares": [
+          "GeneratorAdviceDetailsParser"
+        ],
+        "public": [
+          "GeneratorAdviceDetailsParser"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+        "declares": [
+          "GeneratorExpectedPerformanceParser",
+          "StrengthContextModel"
+        ],
+        "public": [
+          "GeneratorExpectedPerformanceParser",
+          "StrengthContextModel"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/dave-engine-knowledge.js",
+        "declares": [
+          "DaveEngineKnowledge"
+        ],
+        "public": [
+          "DaveEngineKnowledge"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/tactics-presets/tactic-preset-library.js",
+        "declares": [
+          "TacticPresetLibrary"
+        ],
+        "public": [
+          "TacticPresetLibrary"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/tactics-presets/tactic-preset-library-panel.js",
+        "declares": [
+          "TacticPresetLibraryPanel"
+        ],
+        "public": [
+          "TacticPresetLibraryPanel"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URLSearchParams",
+          "document",
+          "location"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/tactical-urgency-model.js",
+        "declares": [
+          "TacticalUrgencyModel"
+        ],
+        "public": [
+          "TacticalUrgencyModel"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+        "declares": [
+          "RecommendationEngine"
+        ],
+        "public": [
+          "RecommendationEngine"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/re-html-utils.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/re-snapshot-model.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "num"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+            "symbols": [
+              "GeneratorExpectedPerformanceParser",
+              "StrengthContextModel"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/re-preset-family.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/re-plan-engine.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchTimingModel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+            "symbols": [
+              "DeveloperHintParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/dave-engine-knowledge.js",
+            "symbols": [
+              "DaveEngineKnowledge"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/tactical-urgency-model.js",
+            "symbols": [
+              "TacticalUrgencyModel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "window",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/preset-fit-scoring.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+        "declares": [
+          "CurrentActionHintEngine"
+        ],
+        "public": [
+          "CurrentActionHintEngine"
+        ],
+        "requires": [],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/cah-value-utils.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "num"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/cah-runtime-context.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "num"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchTimingModel"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/cah-decision-core.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/coach-hint-snapshot-context-layer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "num"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+        "declares": [
+          "TacticalKnowledgePack"
+        ],
+        "public": [
+          "TacticalKnowledgePack"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "GM_xmlhttpRequest",
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/active-preset-registry.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_LABELS",
+              "BASE_PRESETS",
+              "CONFIG",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+            "symbols": [
+              "TacticalKnowledgePack"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/tactics-presets/tactic-preset-direction-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_PRESETS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/signal-noise-filter-layer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "num"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/adaptive-opponent-style-layer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/coach-mode-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/moment-drift-stabilizer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/dave56-etalon-data.js",
+        "declares": [],
+        "public": [],
+        "requires": [],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/dave56-etalon-mapping.js",
+        "declares": [],
+        "public": [],
+        "requires": [],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/dave56-etalon-layer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/final-tactic-merge-layer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+            "symbols": [
+              "CurrentActionHintEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window"
+        ]
+      },
+      {
+        "file": "src/app/ui-layer.js",
+        "declares": [
+          "UI"
+        ],
+        "public": [
+          "UI"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_PRESETS",
+              "debugLog",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "fetchCanonicalApiStatus"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-migration.js",
+            "symbols": [
+              "PresetMigration"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage",
+              "normalizePresets"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "applyPresetAsync",
+              "getCurrentTactic",
+              "findBetaTacticButton"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-stats-parser.js",
+            "symbols": [
+              "MatchStatsParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library.js",
+            "symbols": [
+              "TacticPresetLibrary"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "URLSearchParams",
+          "document",
+          "location",
+          "alert",
+          "confirm",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/app/version-badge.js",
+        "declares": [],
+        "public": [],
+        "requires": [],
+        "hostCapabilities": [
+          "document",
+          "window",
+          "unsafeWindow",
+          "setInterval",
+          "clearInterval"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+        "declares": [
+          "LLMSecondOpinion"
+        ],
+        "public": [
+          "LLMSecondOpinion"
+        ],
+        "requires": [
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-stats-parser.js",
+            "symbols": [
+              "slfMatchRefreshError"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+            "symbols": [
+              "RecommendationEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic",
+              "applyPresetAsync"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+            "symbols": [
+              "LLMSecondOpinion"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "console",
+          "setTimeout"
+        ]
+      },
+      {
+        "file": "src/modules/manual-match-telemetry/manual-state-integrity.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "STATE",
+              "debugWarn",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "getCurrentTactic",
+              "applyPresetAsync",
+              "findBetaTacticButton",
+              "hasLegacyPriorityInputs"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchTimingModel",
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/event-tracker.js",
+            "symbols": [
+              "EventTracker"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "localStorage",
+          "setTimeout",
+          "clearTimeout",
+          "setInterval",
+          "clearInterval"
+        ]
+      },
+      {
+        "file": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "BASE_PRESETS",
+              "CONFIG",
+              "STATE",
+              "debugWarn",
+              "TACTIC_CONTROL_KEYS"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-control-engine.js",
+            "symbols": [
+              "applyPresetAsync"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/match-reading/match-state-parser.js",
+            "symbols": [
+              "MatchStateParser"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+            "symbols": [
+              "SnapshotEngine"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "setTimeout",
+          "setInterval",
+          "clearInterval"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+        "declares": [
+          "TMEnrichmentLayer"
+        ],
+        "public": [
+          "TMEnrichmentLayer"
+        ],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-cache.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "localStorage",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-transport.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "DOMParser",
+          "setTimeout",
+          "GM_xmlhttpRequest"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-url-text-utils.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "num"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-profile.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/domain.js",
+            "symbols": [
+              "buildSlfUrl"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/tm-enrichment-history-rumors.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "debugLog"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+        "declares": [
+          "SLFAlterLayer"
+        ],
+        "public": [
+          "SLFAlterLayer"
+        ],
+        "requires": [
+          {
+            "file": "src/core/domain.js",
+            "symbols": [
+              "buildSlfUrl"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "DOMParser",
+          "localStorage",
+          "fetch",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+        "declares": [
+          "TransferMarketAnalyzer"
+        ],
+        "public": [
+          "TransferMarketAnalyzer"
+        ],
+        "requires": [
+          {
+            "file": "src/core/domain.js",
+            "symbols": [
+              "buildSlfUrl"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "debugLog"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "window",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-table-locator.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "debugLog"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URLSearchParams",
+          "document",
+          "location",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-money-parser.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-analysis-cache.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "localStorage",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-market-baseline.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api",
+              "normalizeServerRows"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/domain.js",
+            "symbols": [
+              "buildSlfUrl"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "debugLog"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api",
+              "normalizeServerRows"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "window",
+          "location",
+          "localStorage",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-details-html-builder.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-marker-builder.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-verdict-engine.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-badge-renderer.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "window",
+          "console",
+          "requestAnimationFrame"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-badge-marker-taxonomy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "window"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-table-sorter.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-history-money-parser.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/domain.js",
+            "symbols": [
+              "buildSlfUrl"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "localStorage",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+        "declares": [
+          "TransferCandidateScanner"
+        ],
+        "public": [
+          "TransferCandidateScanner"
+        ],
+        "requires": [
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api",
+              "normalizeServerRows"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "localStorage",
+          "fetch",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "document",
+          "location",
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "localStorage",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-candidate-four-ranking-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "Node",
+          "document",
+          "location",
+          "localStorage"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": []
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
+        "declares": [
+          "TransferMyBidsRank"
+        ],
+        "public": [
+          "TransferMyBidsRank"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "localStorage",
+          "fetch",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
+            "symbols": [
+              "TransferMyBidsRank"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+            "symbols": [
+              "TMEnrichmentLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
+            "symbols": [
+              "SLFAlterLayer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "location",
+          "localStorage",
+          "fetch",
+          "setTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
+        "declares": [],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/training-reference-guide.js",
+        "declares": [
+          "TrainingGuidePanel"
+        ],
+        "public": [
+          "TrainingGuidePanel"
+        ],
+        "requires": [
+          {
+            "file": "src/core/api.js",
+            "symbols": [
+              "Api"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "DOMParser",
+          "Event",
+          "document",
+          "location",
+          "fetch"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team-loan-limit-helper.js",
+        "declares": [
+          "LoanLimitPanel"
+        ],
+        "public": [
+          "LoanLimitPanel"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "document",
+          "location",
+          "setTimeout"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
+        "declares": [
+          "Team4AlterCurrentSeasonMinutesBridge"
+        ],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "CONFIG",
+              "debugLog"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "URL",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "localStorage",
+          "fetch",
+          "setTimeout",
+          "setInterval",
+          "clearInterval",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team4-championship-table-swap.js",
+        "declares": [
+          "SLFTeam4ChampionshipTableSwap"
+        ],
+        "public": [],
+        "requires": [],
+        "hostCapabilities": [
+          "MutationObserver",
+          "URL",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "fetch",
+          "setTimeout",
+          "clearTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team4-form-saved-choice-notice.js",
+        "declares": [
+          "SLFTeam4FormSavedChoiceNotice"
+        ],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/team-management/manual-form-training.js",
+            "symbols": [
+              "SLFManualFormTraining"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "MutationObserver",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "fetch",
+          "setTimeout",
+          "clearTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/weekly-form-training.js",
+        "declares": [
+          "SLFWeeklyFormTraining"
+        ],
+        "public": [
+          "SLFWeeklyFormTraining"
+        ],
+        "requires": [],
+        "hostCapabilities": [
+          "document",
+          "window",
+          "unsafeWindow",
+          "location",
+          "fetch",
+          "navigator",
+          "localStorage",
+          "BroadcastChannel",
+          "URLSearchParams",
+          "DOMParser",
+          "Date",
+          "setTimeout",
+          "clearTimeout",
+          "setInterval",
+          "console",
+          "GM_getValue",
+          "GM_setValue"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/manual-form-training.js",
+        "declares": [
+          "SLFManualFormTraining"
+        ],
+        "public": [
+          "SLFManualFormTraining"
+        ],
+        "requires": [
+          {
+            "file": "src/modules/team-management/weekly-form-training.js",
+            "symbols": [
+              "SLFWeeklyFormTraining"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "navigator",
+          "fetch",
+          "document",
+          "window",
+          "location",
+          "setTimeout",
+          "clearTimeout",
+          "console",
+          "GM_getValue",
+          "GM_setValue",
+          "DOMParser",
+          "URL",
+          "URLSearchParams",
+          "CustomEvent"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team4-leadership-upgrade-indicator.js",
+        "declares": [
+          "SLFTeam4LeadershipUpgradeIndicator"
+        ],
+        "public": [],
+        "requires": [],
+        "hostCapabilities": [
+          "MutationObserver",
+          "URL",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "sessionStorage",
+          "fetch",
+          "setTimeout",
+          "clearTimeout",
+          "console"
+        ]
+      },
+      {
+        "file": "src/app/header-matches-layout-compatibility.js",
+        "declares": [
+          "installHeaderMatchesLayoutCompatibility"
+        ],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "debugWarn"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "MutationObserver",
+          "document",
+          "setTimeout"
+        ]
+      },
+      {
+        "file": "src/app/bootstrap.js",
+        "declares": [
+          "App"
+        ],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/core/dom-utils.js",
+            "symbols": [
+              "DomUtils"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/preset-storage.js",
+            "symbols": [
+              "PresetStorage"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/tactics-presets/tactic-preset-library-panel.js",
+            "symbols": [
+              "TacticPresetLibraryPanel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/app/ui-layer.js",
+            "symbols": [
+              "UI"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/team-management/training-reference-guide.js",
+            "symbols": [
+              "TrainingGuidePanel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/team-management/team-loan-limit-helper.js",
+            "symbols": [
+              "LoanLimitPanel"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/core/config.js",
+            "symbols": [
+              "STATE"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "document",
+          "location"
+        ]
+      }
+    ]
+  }
+}

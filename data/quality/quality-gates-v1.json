@@ -1,0 +1,154 @@
+{
+  "schema": "slf_quality_gate_rollout_v1",
+  "repository": "MostDef2000/SLF",
+  "defaultBranch": "main",
+  "state": "consolidated_ci_enforced",
+  "reason": "The repository workflow architecture is consolidated to one canonical PR CI, one release workflow and one maintenance workflow. Release-branch-only publication was verified at 4.4.295, and the active protect-main ruleset now targets the default branch with an empty bypass list, PR-only source integration, the GitHub Actions ci status check, conversation resolution, deletion protection, and force-push protection.",
+  "roadmapIssue": 160,
+  "currentIssue": 233,
+  "reviewModel": "single_maintainer_owner_acceptance_with_compensating_controls",
+  "deliberateExecutionContract": {
+    "schema": "slf_deliberate_execution_contract_v1",
+    "path": "data/quality/deliberate-execution-contract-v1.json",
+    "fixtures": "data/quality/deliberate-execution-fixtures-v1.json",
+    "validator": "tools/test-deliberate-execution-contract.mjs",
+    "aggregateDomain": "static-contract-security",
+    "hiddenChainOfThoughtRequiredInEvidence": false,
+    "observableEvidenceRequired": true,
+    "explicitDeploymentApprovalRequired": true,
+    "canonicalRepositoryApprovalPhrase": "commit approved",
+    "scopeCheckRequiredBeforeRepositoryMutation": true,
+    "preApprovalTechnicalDisclosure": "prohibited_unless_user_requested",
+    "contractBootstrapRequired": true
+  },
+  "prerequisitesIntegrated": true,
+  "prerequisitePullRequests": [159, 163, 164, 165, 166, 167, 168, 175, 234, 235, 236],
+  "workflowLifecyclePolicy": "contracts/SLF_WORKFLOW_LIFECYCLE_POLICY.md",
+  "workflowInventory": "data/quality/workflow-inventory-v1.json",
+  "componentWorkflows": [
+    {
+      "workflow": "SLF CI",
+      "path": ".github/workflows/quality-integration.yml",
+      "role": "CI",
+      "purpose": "single pull-request quality context covering every normal merge gate",
+      "aggregate": true,
+      "existing": true
+    },
+    {
+      "workflow": "SLF Release",
+      "path": ".github/workflows/build-latest-release.yml",
+      "role": "RELEASE",
+      "purpose": "validate exact current main source and publish deterministic latest-only generated artifacts to the release branch without generated writes to main",
+      "existing": true
+    },
+    {
+      "workflow": "SLF Maintenance",
+      "path": ".github/workflows/quality-governance.yml",
+      "role": "MAINTENANCE",
+      "purpose": "weekly/manual governance, risk and workflow lifecycle validation",
+      "existing": true
+    }
+  ],
+  "enforcementPlan": {
+    "strategy": "single_required_ci_context_protected_main_release_branch",
+    "aggregateWorkflow": ".github/workflows/quality-integration.yml",
+    "aggregateContext": "SLF CI / ci",
+    "ciStatePolicy": {
+      "allowedToMerge": ["SUCCESS"],
+      "blockedFromMerge": ["PENDING", "FAILED", "UNKNOWN"]
+    },
+    "publicationBranch": "release",
+    "mainPublicationBypassRequired": false,
+    "why": "One unfiltered pull-request context protects source integration while generated userscript publication occurs on a dedicated release branch, so main remains PR-only without an Actions bypass.",
+    "remainingActions": []
+  },
+  "aggregateVerification": {
+    "result": "success",
+    "workflow": "SLF CI",
+    "context": "SLF CI / ci",
+    "sourceIssue": 233,
+    "sourcePullRequest": 234,
+    "runId": 31135537375,
+    "jobId": 92734136953,
+    "verifiedAt": "2026-08-07",
+    "domains": [
+      "static-contract-security",
+      "runtime-tactics",
+      "property-fuzz-reliability",
+      "browser-e2e",
+      "release-deployment-evidence"
+    ]
+  },
+  "releaseBranchHandoff": {
+    "result": "success",
+    "sourcePullRequest": 235,
+    "sourceCommit": "2f18a83b255e306dcfd2ef1dbe6e01a05635d369",
+    "publishedVersion": "4.4.294",
+    "generatedCommit": "0239e3cc7810171d29ba29174a24d091bd02eac3",
+    "publicationBranch": "release",
+    "tampermonkeyUrlsPointToRelease": true,
+    "mainAndReleaseMatchedAtHandoff": true
+  },
+  "releaseBranchOnlyPublication": {
+    "result": "success",
+    "sourcePullRequest": 236,
+    "sourceCommit": "6c9278bfe8f344aec755e5e35643dc410e7428a1",
+    "publishedVersion": "4.4.295",
+    "generatedCommit": "8cef37bd946bea118ab1e1c43eddc452c528b96b",
+    "publicationBranch": "release",
+    "mainRemainedSourceOnly": true,
+    "approvedCommitMatched": true
+  },
+  "branchProtectionTarget": {
+    "requirePullRequest": true,
+    "requiredApprovals": 0,
+    "requireCodeOwnerReview": false,
+    "dismissStaleApprovals": false,
+    "requireConversationResolution": true,
+    "requiredStatusContext": "SLF CI / ci",
+    "requireAggregateStatusCheck": true,
+    "blockForcePushes": true,
+    "blockBranchDeletion": true,
+    "allowAdminBypass": false,
+    "publicationBypassRequired": false,
+    "singleMaintainerException": "No independent reviewer is currently available. Owner acceptance is explicit and the single mandatory automated CI context is the primary compensating control."
+  },
+  "branchProtectionEvidence": {
+    "result": "success",
+    "ruleset": "protect-main",
+    "target": "default",
+    "observedAt": "2026-08-07",
+    "bypassListEmpty": true,
+    "requirePullRequest": true,
+    "requiredStatusCheck": "ci",
+    "requiredStatusApp": "GitHub Actions",
+    "requireConversationResolution": true,
+    "blockForcePushes": true,
+    "blockBranchDeletion": true,
+    "verificationMethod": "Repository owner applied the active GitHub ruleset through Settings and supplied visual evidence in the approved task session."
+  },
+  "branchProtectionApplied": true,
+  "branchProtectionVerified": true,
+  "releaseBranchProtection": {
+    "result": "success",
+    "ruleset": "protect-release",
+    "rulesetId": 20919671,
+    "target": "refs/heads/release",
+    "observedAt": "2026-08-17",
+    "active": true,
+    "rules": ["deletion"],
+    "bypassActors": [
+      {
+        "actor": "github-actions[bot]",
+        "actorId": 41898282,
+        "actorType": "User",
+        "bypassMode": "always",
+        "purpose": "SLF Release workflow publishes generated release commits to the release branch"
+      }
+    ],
+    "platformLimitation": "GitHub does not allow the GitHub Actions application as a ruleset bypass actor in user-owned repositories (422 on Integration actor 15368). Pull-request and non-fast-forward rules would block the automated release push, so the ruleset keeps deletion protection only; direct-push integrity is monitored by the SLF Maintenance drift check and registered as QR-009.",
+    "verificationMethod": "Repository owner created the ruleset through the GitHub API with a classic PAT (repo, workflow scopes); verified via GET /repos/MostDef2000/SLF/branches/release returning protected: true and via the SLF Release run for 4.4.308."
+  },
+  "connectorLimitation": "The connected GitHub tool set does not expose branch-protection or ruleset mutation actions. The required manual platform step was completed by the repository owner and is now recorded as applied and verified.",
+  "productionDeploymentImplied": false
+}

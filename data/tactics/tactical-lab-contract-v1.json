@@ -1,0 +1,149 @@
+{
+  "schema": "slf_tactical_lab_contract_v1",
+  "status": "active",
+  "purpose": "Black-box tactical experimentation beside, never inside, the Production Advisor decision logic.",
+  "evidenceModel": {
+    "groundTruth": "real_match_telemetry",
+    "ragRole": "seed_and_prior_only",
+    "generatorKnowledgeRole": "seed_and_prior_only",
+    "engineAssumption": "unknown_and_may_change"
+  },
+  "productionBoundary": {
+    "productionRegistryOwnsExperiments": false,
+    "productionRecommenderMayReturnExperiment": false,
+    "productionDropdownMayContainExperiment": false,
+    "productionAdvisorContinuesDuringExperiment": true,
+    "automaticProductionPromotion": false
+  },
+  "ui": {
+    "surface": "inside_parser_recommendation",
+    "visuallySecondaryToProductionAdvisor": true,
+    "separateLineupCard": false
+  },
+  "population": {
+    "populationVersion": "slf_tactical_lab_561_p04",
+    "supersedesPopulationVersion": "slf_tactical_lab_561_p03",
+    "supersessionReason": "P03 validation repeats established the attribution baseline; P04 moves to one-factor-at-a-time hypothesis genomes on the production base vector (issue #405), with P02+P03 in-flight assignments preserved.",
+    "genomeVersion": "slf_tactical_genome_v1",
+    "genomeScope": "tactical_controls_only",
+    "size": 6,
+    "deterministic": true,
+    "immutableIds": true,
+    "groups": {
+      "hypothesis_factor": 6
+    },
+    "selectionWeightsPct": {
+      "EXP-561-P04-0001": 35,
+      "EXP-561-P04-0002": 35,
+      "EXP-561-P04-0003": 10,
+      "EXP-561-P04-0004": 10,
+      "EXP-561-P04-0005": 5,
+      "EXP-561-P04-0006": 5
+    },
+    "nativeControlDomains": {
+      "def_line": ["1", "2", "3"],
+      "press_line": ["1", "2", "3"],
+      "def_width": ["1", "2", "3"],
+      "press_intense": ["1", "2", "3", "4", "5"],
+      "build_type": ["1", "2", "3"],
+      "build_temp": ["1", "2", "3"],
+      "build_long": ["1", "2", "3"],
+      "build_fast": ["1", "2", "3"],
+      "style": ["1", "2", "3", "4", "5"],
+      "pass_risk": ["1", "2", "3", "4", "5"],
+      "dribble": ["1", "2", "3", "4", "5"],
+      "cross": ["1", "2", "3"],
+      "corner": ["1", "2"],
+      "shot": ["1", "2", "3"],
+      "priority": ["left", "center", "right"]
+    }
+  },
+  "assignment": {
+    "onePerMatch": true,
+    "persistsAcrossReload": true,
+    "rerollAllowed": false,
+    "blindBeforeAndDuringUse": true,
+    "activationMinuteRestricted": false,
+    "oneSuccessfulActivationPerMatch": true,
+    "populationSupersessionMayReplaceOlderAssignment": true,
+    "preservedAssignmentPopulationVersions": [
+      "slf_tactical_lab_561_p02",
+      "slf_tactical_lab_561_p03"
+    ]
+  },
+  "application": {
+    "requiresExplicitUserClick": true,
+    "backgroundAutoApply": false,
+    "backgroundMonitoring": false,
+    "checkpointModel": "explicit_user_actions_only",
+    "singleClickAppliesControls": true,
+    "singleClickAppliesFormation": false,
+    "singleClickUsesNativeLineupSave": false,
+    "lineupMutationAllowed": false,
+    "strictNativeControlVerification": true,
+    "failedControlApplicationCountsAsActivation": false,
+    "userMayExitAtAnyTime": true
+  },
+  "checkpointing": {
+    "backgroundPolling": false,
+    "manualHint": true,
+    "finishedParse": true,
+    "productionPresetSelection": true,
+    "manualControlChangesObservedAtNextCheckpoint": true
+  },
+  "telemetry": {
+    "existingCollectionsOnly": true,
+    "collections": [
+      "match_snapshots_v2",
+      "preset_events_v2",
+      "preset_effects_v2",
+      "match_results_v2"
+    ],
+    "assignmentRecorded": true,
+    "activationRecorded": true,
+    "activationRecommendationPolicy": "score_exact_activation_snapshot_when_available",
+    "legacyDurationMinutesPreserved": true,
+    "highResolutionExposureField": "elapsedWallClockMs",
+    "missingMetricDeltaPolicy": "null_when_either_endpoint_unavailable",
+    "entryContext": [
+      "minute",
+      "scoreState",
+      "scoreDiff",
+      "homeAway",
+      "strengthGap",
+      "strengthBucket",
+      "previousPresetId",
+      "previousTacticFingerprint",
+      "previousPhaseSequence",
+      "previousPhaseDuration",
+      "productionRecommendationAtEntry"
+    ],
+    "exitContext": [
+      "minute",
+      "scoreState",
+      "scoreDiff",
+      "nextPresetId",
+      "nextTacticFingerprint",
+      "nextTacticSource",
+      "productionRecommendationAtExit",
+      "durationMinutes",
+      "elapsedWallClockMs",
+      "phaseMetricDelta"
+    ],
+    "failedWritesUseDurableBoundedOutbox": true,
+    "idempotentKeysRequired": true
+  },
+  "v1NonGoals": [
+    "formation_experimentation",
+    "lineup_mutation",
+    "evolutionary_mutation_engine",
+    "automatic_next_generation",
+    "lab_challenger_champion_promotion",
+    "bayesian_ranking",
+    "engine_drift_detector",
+    "automatic_production_retune",
+    "large_experiment_match_ui",
+    "new_raw_vps_collection"
+  ],
+  "deferredIssue": 252
+}

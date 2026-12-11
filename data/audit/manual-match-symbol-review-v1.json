@@ -1,0 +1,249 @@
+{
+  "schema": "slf_manual_match_symbol_review_v1",
+  "reviewedAt": "2026-08-23",
+  "scope": "Symbol-level boundary between the active manual match workflow and the historical automatic live-parser loop. This file does not authorize deletion.",
+  "classifications": {
+    "LEGACY_AUTOMATIC_LOOP": "Historical 15-second background parser code not invoked by the current bootstrap or UI.",
+    "LEGACY_DUPLICATE_WATCHER": "Older manual watcher implementation superseded by manual-match-runtime.js.",
+    "LEGACY_NAMED_ACTIVE_STATE": "Historically named state still used by the current pending-event persistence or compatibility envelope.",
+    "ACTIVE_MANUAL_BOUNDARY": "Active manual workflow code that must remain covered during refactoring.",
+    "LEGACY_STATE_RESIDUE": "State retained only by the compatibility envelope after the automatic runtime was deleted.",
+    "UNREFERENCED_CANDIDATE": "Declared legacy state with no runtime consumer after deletion of its owner path."
+  },
+  "symbols": [
+    {
+      "symbol": "STATE.manualSegmentSnapshots",
+      "token": "manualSegmentSnapshots",
+      "owner": "src/core/config.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/core/config.js",
+        "src/modules/manual-match-telemetry/snapshot-engine.js"
+      ],
+      "evidence": [
+        "Stores in-memory samples created only by explicit manual hint requests."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "SnapshotEngine.rememberManualSnapshot",
+      "token": "rememberManualSnapshot",
+      "owner": "src/modules/manual-match-telemetry/snapshot-engine.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/manual-match-telemetry/snapshot-engine.js",
+        "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js"
+      ],
+      "evidence": [
+        "The manual hint button records the current explicit snapshot through this method."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "SnapshotEngine.persistManualState",
+      "token": "persistManualState",
+      "owner": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/manual-match-telemetry/snapshot-engine.js",
+        "src/modules/manual-match-telemetry/event-tracker.js",
+        "src/modules/manual-match-telemetry/manual-match-runtime.js",
+        "src/modules/strategy-data-recommendations/recommendation-engine.js",
+        "src/modules/tactics-presets/tactic-control-engine.js",
+        "src/modules/manual-match-telemetry/manual-state-integrity.js",
+        "src/modules/strategy-data-recommendations/re-html-utils.js",
+        "src/modules/tactics-presets/tactical-lab-v1.js"
+      ],
+      "evidence": [
+        "All active recommendation, freeze, effect and manual watcher persistence uses the manual-state API.",
+        "Tactical Lab v1 wraps the same reviewed persistence boundary only to preserve its additive per-match lab field when the canonical manual envelope is rewritten.",
+        "Stage 2 refactor (specs/002-refactoring-program): state integrity helpers moved verbatim to manual-state-integrity.js; references updated.",
+        "Stage 4 refactor (specs/002-refactoring-program): verbatim extractions reference persistManualState from new modules; reviewed."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "SnapshotEngine.loadManualState",
+      "token": "loadManualState",
+      "owner": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/manual-match-telemetry/manual-match-runtime.js",
+        "src/modules/manual-match-telemetry/manual-state-integrity.js",
+        "src/modules/manual-match-telemetry/snapshot-engine.js",
+        "src/modules/tactics-presets/tactical-lab-v1.js"
+      ],
+      "evidence": [
+        "Prefers the new manual key and migrates a valid legacy record on read.",
+        "Stage 2 refactor (specs/002-refactoring-program): state integrity helpers moved verbatim to manual-state-integrity.js; references updated.",
+        "data-linkage v1 (#397): finalPresetAttribution reads the persisted presetProgression copy and Tactical Lab reads the persisted last-decision record via the same reviewed read boundary; write path unchanged (persistManualState allowlist already covers both files)."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "SnapshotEngine.clearManualState",
+      "token": "clearManualState",
+      "owner": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/manual-match-telemetry/manual-match-runtime.js",
+        "src/modules/manual-match-telemetry/manual-state-integrity.js"
+      ],
+      "evidence": [
+        "Clears both the manual and legacy keys during the compatibility window.",
+        "Stage 2 refactor (specs/002-refactoring-program): state integrity helpers moved verbatim to manual-state-integrity.js; references updated."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "installManualWatcher",
+      "token": "installManualWatcher",
+      "owner": "src/modules/manual-match-telemetry/manual-state-integrity.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/manual-match-telemetry/manual-state-integrity.js"
+      ],
+      "evidence": [
+        "This is the active manual tactic watcher installation path.",
+        "Stage 2 refactor (specs/002-refactoring-program): watcher installation moved verbatim to manual-state-integrity.js."
+      ],
+      "deletionStatus": "KEEP"
+    },
+    {
+      "symbol": "TacticalKnowledgePack",
+      "token": "TacticalKnowledgePack",
+      "owner": "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+      "classification": "ACTIVE_MANUAL_BOUNDARY",
+      "allowedFiles": [
+        "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+        "src/modules/tactics-presets/active-preset-registry.js"
+      ],
+      "evidence": [
+        "Loader supplies validated knowledge to registry scoring; no automatic tactic application."
+      ],
+      "deletionStatus": "KEEP"
+    }
+  ],
+  "nonGoals": [
+    "No automatic-loop symbol is deleted by the state-envelope extraction.",
+    "No userscript version is changed directly by the PR.",
+    "No legacy state key is deleted during migration.",
+    "No tactical recommendation policy is changed."
+  ],
+  "stage1": {
+    "issue": 151,
+    "status": "implemented",
+    "exitCriterion": "Compatibility persistence and live-only wait state have no active callers."
+  },
+  "removedSymbols": [
+    {
+      "symbol": "SnapshotEngine.startLive",
+      "removedInStage": 2,
+      "trackingIssue": 151,
+      "reason": "Historical automatic loop or superseded watcher removed after active callers were migrated."
+    },
+    {
+      "symbol": "SnapshotEngine.stopLive",
+      "removedInStage": 2,
+      "trackingIssue": 151,
+      "reason": "Historical automatic loop or superseded watcher removed after active callers were migrated."
+    },
+    {
+      "symbol": "SnapshotEngine.autoResumeIfNeeded",
+      "removedInStage": 2,
+      "trackingIssue": 151,
+      "reason": "Historical automatic loop or superseded watcher removed after active callers were migrated."
+    },
+    {
+      "symbol": "EventTracker.startManualTacticWatcher",
+      "removedInStage": 2,
+      "trackingIssue": 151,
+      "reason": "Historical automatic loop or superseded watcher removed after active callers were migrated."
+    },
+    {
+      "symbol": "SnapshotEngine.rememberLiveSnapshot",
+      "removedInStage": 2,
+      "trackingIssue": 151,
+      "reason": "Historical automatic loop or superseded watcher removed after active callers were migrated."
+    },
+    {
+      "symbol": "STATE.liveParserTimer",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "STATE.lastSavedBucket",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "STATE.liveWaitStatus",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "STATE.liveSegmentSnapshots",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "STATE.liveStartedAt",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "STATE.liveAutoResumeChecked",
+      "removedInStage": 3,
+      "trackingIssue": 151,
+      "reason": "Loop-only state removed after deletion of the automatic runtime."
+    },
+    {
+      "symbol": "LIVE_PARSER_STATE_PREFIX",
+      "removedInStage": 5,
+      "trackingIssue": 151,
+      "reason": "Legacy state write and compatibility API removed after published transition release 4.4.260."
+    },
+    {
+      "symbol": "SnapshotEngine.persistLiveState",
+      "removedInStage": 5,
+      "trackingIssue": 151,
+      "reason": "Legacy state write and compatibility API removed after published transition release 4.4.260."
+    },
+    {
+      "symbol": "SnapshotEngine.loadLiveState",
+      "removedInStage": 5,
+      "trackingIssue": 151,
+      "reason": "Legacy state write and compatibility API removed after published transition release 4.4.260."
+    }
+  ],
+  "stage2": {
+    "issue": 151,
+    "status": "implemented",
+    "exitCriterion": "No automatic interval, auto-resume path, stop/start API, legacy snapshot collector or duplicate watcher remains."
+  },
+  "stage3": {
+    "issue": 151,
+    "status": "implemented",
+    "exitCriterion": "Runtime STATE and legacy compatibility payload contain manual-workflow concepts only."
+  },
+  "stage4": {
+    "issue": 151,
+    "status": "implemented",
+    "exitCriterion": "Active match-reading and manual telemetry modules no longer live under the live-parser path.",
+    "moduleLayout": {
+      "matchReading": "src/modules/match-reading",
+      "manualTelemetry": "src/modules/manual-match-telemetry"
+    }
+  },
+  "stage5": {
+    "issue": 151,
+    "status": "implemented",
+    "publishedTransitionVersion": "4.4.260",
+    "exitCriterion": "Only the new manual-state key is written; legacy state is read-only migration input and compatibility APIs are absent."
+  }
+}

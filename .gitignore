@@ -1,0 +1,40 @@
+opencode.json
+__pycache__/
+*.pyc
+var/
+.pytest_cache/
+
+# Environment, keys and local secrets
+.env
+.env.*
+*.key
+*.pem
+secrets/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs and debug artifacts
+*.log
+logs/
+*.dump
+*.orig
+*.rej
+
+# Node and Python environments
+node_modules/
+venv/
+.venv/
+
+# IDE / editor state
+.idea/
+.vscode/
+
+# Local debug artifacts
+tests/browser/artifacts/
+playwright-report/
+test-results/
+coverage/
+*.bak

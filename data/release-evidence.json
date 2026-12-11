@@ -1,0 +1,600 @@
+{
+  "schema": "slf_release_evidence_v1",
+  "scriptVersion": "4.4.404",
+  "releaseChannel": "github-tampermonkey",
+  "validationRevision": "b4d1ab63a6e534d0629d7f302214bc144c6eb829",
+  "approvedBaseCommit": "241b2fad0a0720829209f639005b6d1c086e3a69",
+  "approvedCommit": "b4d1ab63a6e534d0629d7f302214bc144c6eb829",
+  "approvedFiles": [
+    ".github/workflows/quality-integration.yml",
+    "data/audit/runtime-reachability-review-v1.json",
+    "data/quality/reliability-budget-v1.json",
+    "specs/499-manual-form-training/plan.md",
+    "specs/499-manual-form-training/spec.md",
+    "specs/499-manual-form-training/tasks.md",
+    "src/app/bundle-order.json",
+    "src/modules/team-management/manual-form-training.js",
+    "src/modules/team-management/team4-form-saved-choice-notice.js",
+    "src/modules/team-management/weekly-form-training.js",
+    "tests/browser/test_exact_userscript.py",
+    "tests/test-manual-form-training.mjs",
+    "tools/build-latest-userscript.mjs"
+  ],
+  "sourceBranch": "main",
+  "bundleManifestSha256": "c0a8aaff3e0d2d805b21658bcf9ddb901536c19324ed5b65750eef060981f6d0",
+  "bundleFileCount": 96,
+  "deterministicRebuildVerified": true,
+  "releaseFiles": [
+    {
+      "path": "releases/latest.user.js",
+      "sha256": "2682d8740b87eebe58ff53ab9ee487b2a97b0e33de6dbffd58f9aaddc559530e",
+      "bytes": 1679166
+    },
+    {
+      "path": "releases/latest.meta.js",
+      "sha256": "dc095165c27ba4c96256c393f384fbc31ba475b5f0834adc33a7292cd3a0affc",
+      "bytes": 1389
+    },
+    {
+      "path": "data/version.json",
+      "sha256": "52db52a3f742b0b81f825ba269362ae7aaf42b83f594e6438285a7e9071c098f",
+      "bytes": 1517
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "fc4ddfbce7188bfa3eb9cf5790109b21dea6c9de6e9b7a2d37dcc6f190dda15c",
+      "bytes": 206379
+    },
+    {
+      "path": "src/app/bundle-order.json",
+      "sha256": "c0a8aaff3e0d2d805b21658bcf9ddb901536c19324ed5b65750eef060981f6d0",
+      "bytes": 81682
+    }
+  ],
+  "buildFiles": [
+    {
+      "path": "tools/build-latest-userscript.mjs",
+      "sha256": "45b19952595ed4e1fc0910454f17b3d9a048aa3d7e238a715e972ecc5bee7248",
+      "bytes": 11544
+    },
+    {
+      "path": "tools/check-bundle-order.mjs",
+      "sha256": "eda4286f3ae40ae4036d6dad4cf64d0ef5875bfcb5e16b4f98acef4fd6b133b5",
+      "bytes": 22210
+    },
+    {
+      "path": "tools/validate-release-provenance.mjs",
+      "sha256": "f675d1f70d64ec30fbd94bceebb7b334e50ba1d913bb0664680f08a563597b6d",
+      "bytes": 6327
+    }
+  ],
+  "sourceModules": [
+    {
+      "path": "src/core/domain.js",
+      "sha256": "21b200f04f3c7da514889a0ccc2961af2a33d6fb9e4592ba9a06c9c2f5c66cd7",
+      "bytes": 805
+    },
+    {
+      "path": "src/core/config.js",
+      "sha256": "712ef9c29421624001f22eb6afca7632bc5e63c7526de9c773b91660c7627c21",
+      "bytes": 8938
+    },
+    {
+      "path": "src/core/token-storage.js",
+      "sha256": "fc70faccbc2c6f4cd45da82fea2ea3d29d077f75464f5e8d2aca58009230b347",
+      "bytes": 2571
+    },
+    {
+      "path": "src/modules/transfer-analyzer/config.js",
+      "sha256": "fb8b6aafb2239b2ca83720fa64ba17b405e15349f07fc2fb7ff76cbccc1dcb71",
+      "bytes": 5560
+    },
+    {
+      "path": "src/core/dom-utils.js",
+      "sha256": "e908358525f08f5ebd11305d89a587c23ee3ebe1a5694dbdaf7d8a3063325833",
+      "bytes": 4701
+    },
+    {
+      "path": "src/core/api.js",
+      "sha256": "d119f454510b1b3ddb6d3cfcc4531999d0000fc4589719a9283781373368dbac",
+      "bytes": 11733
+    },
+    {
+      "path": "src/modules/tactics-presets/native-template-api.js",
+      "sha256": "663134a0cef325c094b11221540714e0052480dcf850838b10b9e782c1f45ee1",
+      "bytes": 21139
+    },
+    {
+      "path": "src/modules/tactics-presets/preset-storage.js",
+      "sha256": "1b9a316775409f75af9e18fefad5d0b653f0aeaeb50b4e0b818a2127920ec5c1",
+      "bytes": 37828
+    },
+    {
+      "path": "src/modules/tactics-presets/preset-migration.js",
+      "sha256": "e919c3dedfb2347ef2b5f11a35cac00be3adf46b36a4ce8b433ce9c1f3bd5929",
+      "bytes": 22033
+    },
+    {
+      "path": "src/modules/tactics-presets/tactic-control-engine.js",
+      "sha256": "2db3b1e05a0de5093df4173b8927044f30a90b13698abe67e7e9839a0e3bd7ad",
+      "bytes": 13453
+    },
+    {
+      "path": "src/modules/tactics-presets/tactic-control-bridge.js",
+      "sha256": "12aebc9f691c0ea23048a491ef35e52103c437b70c3c38c7c34d705999e8c2e2",
+      "bytes": 17807
+    },
+    {
+      "path": "src/modules/tactics-presets/tactical-lab-v1.js",
+      "sha256": "034c5bf973ed5379e9dc2a4412a59b7c85510b8518bbaf87143dddb104a993b0",
+      "bytes": 60262
+    },
+    {
+      "path": "src/modules/match-reading/match-state-parser.js",
+      "sha256": "dbe6a1add962351890f11339c6ac4cd4ec644447c6f93ba1f240b6b3b15447af",
+      "bytes": 12118
+    },
+    {
+      "path": "src/modules/match-reading/match-stats-parser.js",
+      "sha256": "432b4fd8251924c53397219b94fa558320c5005bf9b98ee7494b1c42c849d9a6",
+      "bytes": 25642
+    },
+    {
+      "path": "src/modules/match-reading/squad-parser.js",
+      "sha256": "733c55761075a9fb9b521488be551a3f32dd4ac2f2c11dde8e38dd1d5735e391",
+      "bytes": 7993
+    },
+    {
+      "path": "src/modules/manual-match-telemetry/snapshot-engine.js",
+      "sha256": "205b94dc83f461f0238fd8c04b173709ecf505cffe3d36973a897c8cde8d4a24",
+      "bytes": 25160
+    },
+    {
+      "path": "src/modules/manual-match-telemetry/event-tracker.js",
+      "sha256": "5e2c62f52833e152b12ea4b4d4c1c5d92ec7db40ff33c2aff7adf6eacd3d21b7",
+      "bytes": 34819
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/developer-hint-parser.js",
+      "sha256": "85babf70065971fbdad62d3893d5d858904a6fed025f29f4ad98257fe9dbf53c",
+      "bytes": 8916
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/generator-advice-details-parser.js",
+      "sha256": "d4bc4b2c5d52a5792aa803369eb13781f4661a4f83dcf3adbbe9e39418f68b97",
+      "bytes": 10815
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/generator-expected-performance-and-strength-context.js",
+      "sha256": "974ca6e11733f60609d21f5fa4925c050fbf34ca7440468f808a3ab82a83be50",
+      "bytes": 10115
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/dave-engine-knowledge.js",
+      "sha256": "8962e412d3dbe5548e967f46972643a44ab434e0c481b7e325cb299060f86f7d",
+      "bytes": 4129
+    },
+    {
+      "path": "src/modules/tactics-presets/tactic-preset-library.js",
+      "sha256": "c86f9f5b596edca299042807540def9d16e50c845963079bfd77d138c262cb19",
+      "bytes": 2846
+    },
+    {
+      "path": "src/modules/tactics-presets/tactic-preset-library-panel.js",
+      "sha256": "5059f8645cb3e960633d5cebaccfe1f8b746e050292bb047eb8b77649a0d3c3d",
+      "bytes": 7466
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/tactical-urgency-model.js",
+      "sha256": "85350c1cd0d85cb76d90a0d066e63beeaf807fefbc91b9e56ea7b391efc71dda",
+      "bytes": 9312
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+      "sha256": "4fd95c91fb285a62fa0e6dc2de6e672c38cbef9ee107c7569fcc6c8fa971721d",
+      "bytes": 128
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/re-html-utils.js",
+      "sha256": "a78b502ff46ffbff6393c6df981ad37c0e5a0dca8e1eac9561d4c01e02ba849d",
+      "bytes": 4922
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/re-snapshot-model.js",
+      "sha256": "e70219bd1de746aac9d37946ccf10ab4f9973d34468d88a0a419cfaf4ae1bab1",
+      "bytes": 13645
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/re-preset-family.js",
+      "sha256": "afb29e3ee72d35c63ad93bd2688e362ae45058987b9fa637d1211789fc4435c2",
+      "bytes": 12285
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/re-plan-engine.js",
+      "sha256": "2c73e50ab41aaf7c3a87f2e4981509c43a8e21c92d95d319996d5cfdf3fb0158",
+      "bytes": 28196
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/preset-fit-scoring.js",
+      "sha256": "ae7219d4b156ea62b2dd7a62ab8bc43960d708c65fd8e1dcdd4b003e18bc09fc",
+      "bytes": 14658
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+      "sha256": "559da07ccb9278e5cd9a9078a11dd41cb14a9f7e697385106336f40d8cff74a2",
+      "bytes": 4713
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/cah-value-utils.js",
+      "sha256": "56a22ee635b72785113ad8e45cfa092391daea1a5a304af4b1905cc33bbd3bd4",
+      "bytes": 3715
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/cah-runtime-context.js",
+      "sha256": "5a058e05e4fa40bf1d98dce756f157b208c48e7596cfb64a105e8734c7555305",
+      "bytes": 34233
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/cah-decision-core.js",
+      "sha256": "e0c751aef8c0bf5f8fbb7b1b567c984c6fbacc5c6552d9623d4eb86ae3f89a29",
+      "bytes": 5974
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/coach-hint-snapshot-context-layer.js",
+      "sha256": "8afa92e167bd9bc3daffba9e1fcaf78ac82922d0004ccc6c2a80b7bc26b6795b",
+      "bytes": 13091
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/tactical-knowledge-pack.js",
+      "sha256": "74661b7a91bd4e6dfa1a7233949a060e29a144a3bc71f4180688c4b4e0913bc7",
+      "bytes": 8393
+    },
+    {
+      "path": "src/modules/tactics-presets/active-preset-registry.js",
+      "sha256": "40792409841149d57a56130f37755d82bfd383348a7587197b489f950eb1087f",
+      "bytes": 44941
+    },
+    {
+      "path": "src/modules/tactics-presets/tactic-preset-direction-policy.js",
+      "sha256": "3ba103004c1e444cea7806f3e6703069d86320ce9b847a64054cf81e18897003",
+      "bytes": 34783
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/signal-noise-filter-layer.js",
+      "sha256": "6a6cdbe7a5679fcd0ea1eb4a3416c548b03c6baee48a875102f9dfd4b7341ab7",
+      "bytes": 8280
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/adaptive-opponent-style-layer.js",
+      "sha256": "c1bfea79acd06201616b1bc3a7dc80a8d7d7285619fd0a462010feea46445020",
+      "bytes": 3994
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/coach-mode-policy.js",
+      "sha256": "79cdf2de8d166f9a48204d1c183fd88296174ded4eeabe41e7e1941c3022b6a6",
+      "bytes": 2528
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/moment-drift-stabilizer.js",
+      "sha256": "852f7d4021f263472696a67a43041b12df4c482bdff3467f6de5a7e35a53f390",
+      "bytes": 2303
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/dave56-etalon-data.js",
+      "sha256": "389c4ef65f86e75fef47ca384c98238ab3295473306fae4ade26dfcaa55d0070",
+      "bytes": 27129
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/dave56-etalon-mapping.js",
+      "sha256": "cb885e26cc0d2131667740ae7388bb54eddfcc06e849e0b7fd235ae129223820",
+      "bytes": 6448
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/dave56-etalon-layer.js",
+      "sha256": "2b6f92c564d663ad44cde53fc8527775c453faa114be57c7e459f899a711abe7",
+      "bytes": 36216
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/final-tactic-merge-layer.js",
+      "sha256": "c16f784a79e88b3ed5f10447ea1f9751199ceef8a3750c3a1202f445c2745422",
+      "bytes": 23870
+    },
+    {
+      "path": "src/app/ui-layer.js",
+      "sha256": "f806f8a440f6e4cb31766a47fd77f4900d28a36faab257ef9126a6e54a5279a9",
+      "bytes": 55553
+    },
+    {
+      "path": "src/app/version-badge.js",
+      "sha256": "5ba0c7a0a1e78a257b9fdddc2d7f7baef23525b248a85f161df6e28af01e081a",
+      "bytes": 18133
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+      "sha256": "5f397ec6060791123ab3c51a47304cd9b2e15c60e4c89dfeda4808639209439f",
+      "bytes": 44260
+    },
+    {
+      "path": "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
+      "sha256": "ee9b56cf0b849874ffd7806c8cba7a60d0e6ef533f1648399b6fe1e63869a0bd",
+      "bytes": 79160
+    },
+    {
+      "path": "src/modules/manual-match-telemetry/manual-state-integrity.js",
+      "sha256": "cb97f247ff1a2e2619856b657870d57479a26aab47b28a651d171828121639df",
+      "bytes": 20877
+    },
+    {
+      "path": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "sha256": "5437f2a58dab897bcdfc926e451ab2c2e4187e5bd3686692c85873f988a89d38",
+      "bytes": 50449
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
+      "sha256": "521e428837aa8add1112362b904cb3fdb61c815e8d582e9a222fe8c302a8d319",
+      "bytes": 345
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-cache.js",
+      "sha256": "3307e44e681fcae19dea9a234c3275c550ea31353e523e915cf13152e9e8ecee",
+      "bytes": 1478
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-transport.js",
+      "sha256": "efc1f65326d93ae357bbbf2da6ea4ab9a1f361159f198018513f73eec8842cba",
+      "bytes": 1305
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-url-text-utils.js",
+      "sha256": "55c7a0ebfe700934fa75fd86130d602d0b2225ee49bdf353abc22ee4b4aadee8",
+      "bytes": 4832
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-profile.js",
+      "sha256": "051f392d24b5c77dee7152079716864ab1d68efd74dabc2e8943dd9d7030928b",
+      "bytes": 14243
+    },
+    {
+      "path": "src/modules/transfer-analyzer/tm-enrichment-history-rumors.js",
+      "sha256": "782ef81bc3afa66e18a1bd51ac22f306c915f3ff4d10ffb2a2959aefdc7cfc75",
+      "bytes": 15105
+    },
+    {
+      "path": "src/modules/transfer-analyzer/slf-alter-layer.js",
+      "sha256": "35c3fdbd1c3128fbac329c852b4e05a47169b9b8796ace62cdaf2ed9b2ce85cc",
+      "bytes": 20422
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+      "sha256": "47b0303ea8fee43df4f5115b1e2a6a330c31acad2d34ef1e6b08af8c0ef7fe04",
+      "bytes": 15516
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-table-locator.js",
+      "sha256": "d4e8f18c9cd11a399355b4153e0a3bda72c14ca6307022be2cf38bd88f70f868",
+      "bytes": 11752
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-money-parser.js",
+      "sha256": "e779eea12a173cd827b0dcf2380caa91e7184980a13da401e50dd5d5fc46e3f2",
+      "bytes": 9244
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-analysis-cache.js",
+      "sha256": "ae4d303fcc0a563366bdb67481aabc715c0b663cd57cf61ec87c2d14736647a5",
+      "bytes": 5038
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-market-baseline.js",
+      "sha256": "26cb7bd5497165b7f4d134233823c27f0c6a783e6f5affdc9f5a5d5d35676a3c",
+      "bytes": 7955
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
+      "sha256": "71b7748958de769eb74c38b39a94e3598f71c825390046e38a7714416d5c7c0b",
+      "bytes": 25754
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-details-html-builder.js",
+      "sha256": "72692de9c2b171ce9c8c71fe8fd0e75f417abb3959097f10de64abe95579ccf3",
+      "bytes": 19948
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-marker-builder.js",
+      "sha256": "54ee08b9cdee9c96518740015035b4d4821a81193162524f7ff28b70bac7d192",
+      "bytes": 28840
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-verdict-engine.js",
+      "sha256": "ea2465e58c2c9e614716dfc767c7eb5e8b592ff6a07c7e25fbe25af8e530eebc",
+      "bytes": 9393
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-badge-renderer.js",
+      "sha256": "538709721499df22f8dc53483fb242ea732486f573ed6f22a7ab07963a06e2b9",
+      "bytes": 12083
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-badge-marker-taxonomy.js",
+      "sha256": "251a1412e7eb4546fa875a6eb366dbf9e3fb810c2cba1ec908ab7f25bab2a947",
+      "bytes": 4560
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
+      "sha256": "fac1727a69d19ced0525068d4696778c0c2a143204e0ca26edcf3d83bde95e11",
+      "bytes": 12298
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
+      "sha256": "68e89f888a0fcf169629ff9508d1cfa6967a7e533fa3a30ebe13b72f7c2d37c5",
+      "bytes": 21063
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-table-sorter.js",
+      "sha256": "0ec5c10476705b9e1ff42f3321472d5fd0bf5353b770bea1adce00774517289a",
+      "bytes": 2400
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-history-money-parser.js",
+      "sha256": "174e041c173f68462b27e73e8b994e59f40f4a3f0cd6cb4fad12f4cdcfd81449",
+      "bytes": 2017
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js",
+      "sha256": "c6061788a8a3e2d7bf3cc8cd50de2730e450651de560656fd186227f08cf6bfd",
+      "bytes": 31445
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+      "sha256": "0e576bb1ec5e94a139c04a37e22b42a28b581f2b227400fc233070ddca3bde21",
+      "bytes": 32263
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
+      "sha256": "e14a53a9cf714cbe952d4c3090542c27933cd191a475591fb338315749faba84",
+      "bytes": 923
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
+      "sha256": "8cd0343286a4379a41ec561a3e9e0d514d07dbf318157c0ad7880929fc82ab67",
+      "bytes": 28093
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js",
+      "sha256": "e790b2ef41e62ea1239f058fec46d13c2a3233d2f94e0b5c6bcc75232f30b5be",
+      "bytes": 7211
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-candidate-four-ranking-policy.js",
+      "sha256": "967c5b32df54a592768d6814325d8108eb9b3b00caa18ed3a72f9b631f3227ce",
+      "bytes": 15900
+    },
+    {
+      "path": "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
+      "sha256": "ef3ef480344799d7081c65aa98bc1bdb0c1027b933b81500e9f6b7848b6713d3",
+      "bytes": 2461
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
+      "sha256": "bdedb8c1fcffbc38db84ea204c1dfd972f3e0a50cd4555d2773d042192154a4f",
+      "bytes": 17102
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
+      "sha256": "407d99b2dc220e62b2136d1b3dbf6bffa94c25c2010d41d268b5bd9d9a015841",
+      "bytes": 21274
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
+      "sha256": "dd5e627fe1a995ff7f595d1a9b65447c30186c35479eed45672593c558a8bec9",
+      "bytes": 910
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js",
+      "sha256": "02c3b70cbcaf040159ee34fa54584027bd54fe6244463814252415ddb4158743",
+      "bytes": 27096
+    },
+    {
+      "path": "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
+      "sha256": "2c20e10d794fea7458595e6aecc89a763d3f2d2d8b5f841056c4ea338ff2609a",
+      "bytes": 16865
+    },
+    {
+      "path": "src/modules/team-management/training-reference-guide.js",
+      "sha256": "7f347aaba78802f2868ca34397bfcf7689e1ff0aa4e30c3ac5949f828e6fcd58",
+      "bytes": 26338
+    },
+    {
+      "path": "src/modules/team-management/team-loan-limit-helper.js",
+      "sha256": "28e6d96eedf288d1553d9597a451f66c763d36d562e35a7b4f9238c5fbae242f",
+      "bytes": 10127
+    },
+    {
+      "path": "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
+      "sha256": "7a044a2f1686f8a8a945c4cee27f00a80d87162bd39074f5a9aa6ecaee5e954d",
+      "bytes": 28526
+    },
+    {
+      "path": "src/modules/team-management/team4-championship-table-swap.js",
+      "sha256": "123f4d0df5f199add5bcf5d98eb866116a6e24e39d8a36f6312db0fdf78a40f8",
+      "bytes": 14338
+    },
+    {
+      "path": "src/modules/team-management/weekly-form-training.js",
+      "sha256": "2edc9dd206b2cda168586ece6954ca23e9435be17dd29772dfea2865ad4cd3cc",
+      "bytes": 55994
+    },
+    {
+      "path": "src/modules/team-management/manual-form-training.js",
+      "sha256": "3fd7aeceb099e6322e9769b1fb7b3cc5ba8c4f949a675e695813a0acff8637e8",
+      "bytes": 54986
+    },
+    {
+      "path": "src/modules/team-management/team4-form-saved-choice-notice.js",
+      "sha256": "e012354a276a879ed44bc536337e66f00f78d50d951f6630b8432b700b182552",
+      "bytes": 29347
+    },
+    {
+      "path": "src/modules/team-management/team4-leadership-upgrade-indicator.js",
+      "sha256": "3d9cc439c3543005e3970795dccbfbeaee717eb13bbbf9313092988de0ce518a",
+      "bytes": 10663
+    },
+    {
+      "path": "src/app/header-matches-layout-compatibility.js",
+      "sha256": "eb65e04936925b81da0ab08cfa02b7a6ffe94ae8423beddfd7727f65d17d70b7",
+      "bytes": 8821
+    },
+    {
+      "path": "src/app/bootstrap.js",
+      "sha256": "4274505db1a2229a0c88a7c39fdbe337abd8a7d5b48d3b3ae83895d4c36dc1e7",
+      "bytes": 8335
+    }
+  ],
+  "deploymentFiles": [
+    {
+      "path": "vps/api/server.py",
+      "sha256": "574c025244ae68fa16a2dbad4a541d9ec92c06599ba7d9991c2752952c0c7b68",
+      "bytes": 25160
+    },
+    {
+      "path": "vps/api/requirements.txt",
+      "sha256": "e22adebd0f50ea712244a4f591cba9db9541aaf141917a55fe9a2ad9d8063175",
+      "bytes": 48
+    },
+    {
+      "path": "vps/ops/slf-server.service",
+      "sha256": "5a2836dfa17b1417912bfa39c7c3b73fca7e463dd6ebbc65237e19970ef2ba2c",
+      "bytes": 489
+    },
+    {
+      "path": "vps/ops/deploy-code.sh",
+      "sha256": "6e8b4ad0927445f034bcfa4ff53c68bd7d507750aafd6f70ed6a3fbc30e3c81b",
+      "bytes": 10850
+    },
+    {
+      "path": "vps/ops/rollback-code.sh",
+      "sha256": "c34aa34c87840fa69129dbb8f02a78b288b6cc3e9592d9c0e0311b3625cff9d4",
+      "bytes": 5816
+    },
+    {
+      "path": "vps/ops/verify_api_deployment.py",
+      "sha256": "dbadb9a9756bdf625caf4d6ae5ec6b36cb729bfd15adc0ae5215b532d0462854",
+      "bytes": 11527
+    }
+  ],
+  "sbom": {
+    "format": "SPDX",
+    "version": "2.3",
+    "path": "sbom.spdx.json",
+    "directDependencyCount": 5,
+    "scope": "direct declared dependencies and userscript @require URLs"
+  },
+  "deploymentBoundary": {
+    "repositoryDeploymentExecuted": false,
+    "productionVerificationExecuted": false,
+    "requiredVerifier": "vps/ops/verify_api_deployment.py",
+    "deployedCommitMarker": "DEPLOYED_GIT_COMMIT",
+    "note": "CI evidence is not proof that a VPS deployment or production verification occurred."
+  },
+  "secretsIncluded": false
+}

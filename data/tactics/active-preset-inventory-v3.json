@@ -1,0 +1,2133 @@
+{
+  "schema": "slf_active_preset_inventory_v3",
+  "suiteVersion": "slf_tactic_suite_561_v12",
+  "recommendationSchema": "slf_rule_decision_v11_tactical_suite",
+  "generatorVersion": "5.61",
+  "generatedFrom": "src/modules/tactics-presets/active-preset-registry.js",
+  "fallbackPolicy": "5.61-tactical-suite-v12-hold-current",
+  "inventorySchema": "slf_active_preset_inventory_v3",
+  "presetCount": 13,
+  "defaultPresetId": "Emery_BalancedBase_v11",
+  "fixedLineupProfile": {
+    "id": "fixed_4231_cd1_cd3_rw_or_rm",
+    "canonicalPositions": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "rightWingAlternatives": [
+      "rw",
+      "rm"
+    ],
+    "formationVariants": {
+      "rw": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "rm": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rm",
+        "st2"
+      ]
+    },
+    "rightWingLock": "user_pre_match_selection",
+    "presetSwitchChangesFormation": false,
+    "preMatchConfirmationRequired": false
+  },
+  "controlFields": [
+    "def_line",
+    "press_line",
+    "def_width",
+    "press_intense",
+    "build_type",
+    "build_temp",
+    "build_long",
+    "build_fast",
+    "style",
+    "pass_risk",
+    "dribble",
+    "cross",
+    "corner",
+    "shot"
+  ],
+  "situations": [
+    "default_start",
+    "pressure_counter",
+    "pressure_escape",
+    "possession_control",
+    "press_cooldown",
+    "controlled_chase",
+    "positional_siege",
+    "width_attack",
+    "late_high_pressure",
+    "protect_lead",
+    "emergency_lock",
+    "protect_lead_with_outlet",
+    "lead_press_hold"
+  ],
+  "retiredActive": [
+    "Compact_Counter_def3",
+    "Bielsa_ChaosPress_att5"
+  ],
+  "presets": {
+    "Emery_BalancedBase_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "role": "default_start",
+      "riskClass": "low",
+      "primarySituation": "default_start",
+      "allowedSituations": [
+        "default_start"
+      ],
+      "fallbackEligible": false
+    },
+    "Mourinho_CleanCounter_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "1",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "role": "pressure_counter",
+      "riskClass": "medium",
+      "primarySituation": "pressure_counter",
+      "allowedSituations": [
+        "pressure_counter",
+        "pressure_escape"
+      ],
+      "fallbackEligible": false
+    },
+    "Guardiola_PressEscape_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "1",
+        "build_long": "1",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "role": "pressure_escape",
+      "riskClass": "low",
+      "primarySituation": "pressure_escape",
+      "allowedSituations": [
+        "pressure_escape"
+      ],
+      "fallbackEligible": false
+    },
+    "Arteta_SafePossession_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "1",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "role": "possession_control",
+      "riskClass": "low",
+      "primarySituation": "possession_control",
+      "allowedSituations": [
+        "possession_control"
+      ],
+      "fallbackEligible": false
+    },
+    "Guardiola_PressCooldown_v11": {
+      "controls": {
+        "def_line": "1",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "1",
+        "build_type": "1",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "role": "press_cooldown",
+      "riskClass": "low",
+      "primarySituation": "press_cooldown",
+      "allowedSituations": [
+        "press_cooldown",
+        "pressure_escape",
+        "default_start"
+      ],
+      "fallbackEligible": false
+    },
+    "Guardiola_ControlledPush_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "3",
+        "def_width": "2",
+        "press_intense": "3",
+        "build_type": "2",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "2",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "role": "controlled_chase",
+      "riskClass": "medium_high",
+      "primarySituation": "controlled_chase",
+      "allowedSituations": [
+        "controlled_chase",
+        "positional_siege",
+        "default_start"
+      ],
+      "fallbackEligible": false
+    },
+    "Guardiola_PositionalSiege_v11": {
+      "controls": {
+        "def_line": "3",
+        "press_line": "3",
+        "def_width": "3",
+        "press_intense": "4",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "5",
+        "pass_risk": "4",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "role": "positional_siege",
+      "riskClass": "very_high",
+      "primarySituation": "positional_siege",
+      "allowedSituations": [
+        "positional_siege",
+        "controlled_chase",
+        "late_high_pressure"
+      ],
+      "fallbackEligible": false
+    },
+    "Conte_WideChannels_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "3",
+        "press_intense": "3",
+        "build_type": "3",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "2",
+        "priority": [
+          "left",
+          "right"
+        ]
+      },
+      "role": "width_attack",
+      "riskClass": "high",
+      "primarySituation": "width_attack",
+      "allowedSituations": [
+        "width_attack",
+        "positional_siege"
+      ],
+      "fallbackEligible": false
+    },
+    "Klopp_LateGegenpress_v11": {
+      "controls": {
+        "def_line": "3",
+        "press_line": "3",
+        "def_width": "2",
+        "press_intense": "4",
+        "build_type": "3",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "role": "late_high_pressure",
+      "riskClass": "very_high",
+      "primarySituation": "late_high_pressure",
+      "allowedSituations": [
+        "late_high_pressure",
+        "positional_siege"
+      ],
+      "fallbackEligible": false
+    },
+    "Simeone_CompactLead_v11": {
+      "controls": {
+        "def_line": "1",
+        "press_line": "2",
+        "def_width": "1",
+        "press_intense": "2",
+        "build_type": "1",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "2",
+        "dribble": "1",
+        "cross": "2",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "role": "protect_lead",
+      "riskClass": "low",
+      "primarySituation": "protect_lead",
+      "allowedSituations": [
+        "protect_lead",
+        "emergency_lock",
+        "default_start"
+      ],
+      "fallbackEligible": false
+    },
+    "Simeone_EmergencyBlock_v11": {
+      "controls": {
+        "def_line": "1",
+        "press_line": "1",
+        "def_width": "1",
+        "press_intense": "1",
+        "build_type": "1",
+        "build_temp": "1",
+        "build_long": "2",
+        "build_fast": "1",
+        "style": "1",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "role": "emergency_lock",
+      "riskClass": "very_low",
+      "primarySituation": "emergency_lock",
+      "allowedSituations": [
+        "emergency_lock",
+        "protect_lead"
+      ],
+      "fallbackEligible": false
+    },
+    "Allegri_LeadOutlet_v11": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "1",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "2",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "role": "protect_lead_with_outlet",
+      "riskClass": "low",
+      "primarySituation": "protect_lead_with_outlet",
+      "allowedSituations": [
+        "protect_lead_with_outlet",
+        "protect_lead",
+        "default_start"
+      ],
+      "fallbackEligible": false
+    },
+    "Flick_LeadPressHold_v12": {
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "3",
+        "build_type": "2",
+        "build_temp": "1",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "role": "lead_press_hold",
+      "riskClass": "medium_high",
+      "primarySituation": "lead_press_hold",
+      "allowedSituations": [
+        "lead_press_hold",
+        "protect_lead"
+      ],
+      "fallbackEligible": false
+    }
+  },
+  "formations": {
+    "Emery_BalancedBase_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Mourinho_CleanCounter_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Guardiola_PressEscape_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Arteta_SafePossession_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Guardiola_PressCooldown_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Guardiola_ControlledPush_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Guardiola_PositionalSiege_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Conte_WideChannels_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Klopp_LateGegenpress_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Simeone_CompactLead_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Simeone_EmergencyBlock_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Allegri_LeadOutlet_v11": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ],
+    "Flick_LeadPressHold_v12": [
+      "gk",
+      "ld",
+      "cd1",
+      "cd3",
+      "rd",
+      "dm2",
+      "cm2",
+      "lw",
+      "am1",
+      "rw",
+      "st2"
+    ]
+  },
+  "roleContracts": {
+    "Emery_BalancedBase_v11": {
+      "presetId": "Emery_BalancedBase_v11",
+      "role": "default_start",
+      "primarySituation": "default_start",
+      "allowedSituations": [
+        "default_start"
+      ],
+      "entryConditions": [
+        "balanced_opposition",
+        "same_fixed_lineup"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "canon": {
+        "row": 1,
+        "variant": "default",
+        "exact": true,
+        "note": "Контроли 2 2 2 2 3 и приоритет [] совпадают со строкой 1 точно."
+      }
+    },
+    "Mourinho_CleanCounter_v11": {
+      "presetId": "Mourinho_CleanCounter_v11",
+      "role": "pressure_counter",
+      "primarySituation": "pressure_counter",
+      "allowedSituations": [
+        "pressure_counter",
+        "pressure_escape"
+      ],
+      "entryConditions": [
+        "confirmed_counter_exit",
+        "только подтверждённый чистый контрвыход"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "подтверждённый чистый выход",
+        "нет блокировки первого паса"
+      ],
+      "riskClass": "medium",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "1",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "canon": {
+        "row": 7,
+        "variant": null,
+        "exact": false,
+        "note": "Контрвыход через свободный первый пас — ассоциация со строкой 7; вектор не совпадает."
+      }
+    },
+    "Guardiola_PressEscape_v11": {
+      "presetId": "Guardiola_PressEscape_v11",
+      "role": "pressure_escape",
+      "primarySituation": "pressure_escape",
+      "allowedSituations": [
+        "pressure_escape"
+      ],
+      "entryConditions": [
+        "pressure_without_counter_exit",
+        "давление без открытого контрвыхода"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "1",
+        "build_long": "1",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "canon": {
+        "row": 6,
+        "variant": null,
+        "exact": false,
+        "note": "Выход из прессинга — ассоциация со строкой 6; вариант зависит от относительной силы XI."
+      }
+    },
+    "Arteta_SafePossession_v11": {
+      "presetId": "Arteta_SafePossession_v11",
+      "role": "possession_control",
+      "primarySituation": "possession_control",
+      "allowedSituations": [
+        "possession_control"
+      ],
+      "entryConditions": [
+        "manual_only",
+        "underperforming_in_three_user_matches"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "manual_only_diagnostic"
+      ],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": true,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "2",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "1",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "canon": {
+        "row": 11,
+        "variant": null,
+        "exact": false,
+        "note": "Схема контроля — ассоциация со строкой 11; manual-only, автоматический switch запрещён."
+      }
+    },
+    "Guardiola_PressCooldown_v11": {
+      "presetId": "Guardiola_PressCooldown_v11",
+      "role": "press_cooldown",
+      "primarySituation": "press_cooldown",
+      "allowedSituations": [
+        "press_cooldown",
+        "pressure_escape",
+        "default_start"
+      ],
+      "entryConditions": [
+        "press_fatigue",
+        "усталость/рост брака"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "1",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "1",
+        "build_type": "1",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "canon": {
+        "row": null,
+        "variant": null,
+        "exact": false,
+        "addition": "press_cooldown",
+        "note": "SLF-дополнение press_cooldown, не строка шпаргалки (R4)."
+      }
+    },
+    "Guardiola_ControlledPush_v11": {
+      "presetId": "Guardiola_ControlledPush_v11",
+      "role": "controlled_chase",
+      "primarySituation": "controlled_chase",
+      "allowedSituations": [
+        "controlled_chase",
+        "positional_siege",
+        "default_start"
+      ],
+      "entryConditions": [
+        "need_goal_or_attack_need",
+        "нужен гол без экстренного all-in"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "medium_high",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "3",
+        "def_width": "2",
+        "press_intense": "3",
+        "build_type": "2",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "2",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "canon": {
+        "row": 4,
+        "variant": null,
+        "exact": false,
+        "note": "Дожим при потребности в голе — ассоциация со строкой 4; фланг не выбран."
+      }
+    },
+    "Guardiola_PositionalSiege_v11": {
+      "presetId": "Guardiola_PositionalSiege_v11",
+      "role": "positional_siege",
+      "primarySituation": "positional_siege",
+      "allowedSituations": [
+        "positional_siege",
+        "controlled_chase",
+        "late_high_pressure"
+      ],
+      "entryConditions": [
+        "attacking_momentum",
+        "transition_control",
+        "моментум при контроле переходов"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "запрещено при угрозе переходов и усталости"
+      ],
+      "riskClass": "very_high",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "3",
+        "press_line": "3",
+        "def_width": "3",
+        "press_intense": "4",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "5",
+        "pass_risk": "4",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "canon": {
+        "row": 8,
+        "variant": null,
+        "exact": false,
+        "note": "Позиционный дожим против автобуса — ассоциация со строкой 8."
+      }
+    },
+    "Conte_WideChannels_v11": {
+      "presetId": "Conte_WideChannels_v11",
+      "role": "width_attack",
+      "primarySituation": "width_attack",
+      "allowedSituations": [
+        "width_attack",
+        "positional_siege"
+      ],
+      "entryConditions": [
+        "wide_quality",
+        "center_closed",
+        "закрытый центр, качественные фланги"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "high",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "3",
+        "press_intense": "3",
+        "build_type": "3",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "2",
+        "priority": [
+          "left",
+          "right"
+        ]
+      },
+      "canon": {
+        "row": 4,
+        "variant": null,
+        "exact": false,
+        "note": "Широкие каналы — ассоциация со строкой 4; включает оба фланга, ни один вариант не реализован точно."
+      }
+    },
+    "Klopp_LateGegenpress_v11": {
+      "presetId": "Klopp_LateGegenpress_v11",
+      "role": "late_high_pressure",
+      "primarySituation": "late_high_pressure",
+      "allowedSituations": [
+        "late_high_pressure",
+        "positional_siege"
+      ],
+      "entryConditions": [
+        "late_need_goal",
+        "fitness",
+        "позднее отставание и хорошая физика"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "только поздняя погоня",
+        "физика должна быть достаточна"
+      ],
+      "riskClass": "very_high",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "3",
+        "press_line": "3",
+        "def_width": "2",
+        "press_intense": "4",
+        "build_type": "3",
+        "build_temp": "3",
+        "build_long": "2",
+        "build_fast": "3",
+        "style": "4",
+        "pass_risk": "3",
+        "dribble": "3",
+        "cross": "3",
+        "corner": "1",
+        "shot": "3",
+        "priority": []
+      },
+      "canon": {
+        "row": 12,
+        "variant": null,
+        "exact": false,
+        "note": "Поздний навал — ассоциация со строкой 12; приоритеты и вектор не совпадают."
+      }
+    },
+    "Simeone_CompactLead_v11": {
+      "presetId": "Simeone_CompactLead_v11",
+      "role": "protect_lead",
+      "primarySituation": "protect_lead",
+      "allowedSituations": [
+        "protect_lead",
+        "emergency_lock",
+        "default_start"
+      ],
+      "entryConditions": [
+        "protect_lead",
+        "небольшое преимущество без осады"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "1",
+        "press_line": "2",
+        "def_width": "1",
+        "press_intense": "2",
+        "build_type": "1",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "2",
+        "dribble": "1",
+        "cross": "2",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "canon": {
+        "row": 5,
+        "variant": null,
+        "exact": false,
+        "note": "Удержание счёта — ассоциация со строкой 5."
+      }
+    },
+    "Simeone_EmergencyBlock_v11": {
+      "presetId": "Simeone_EmergencyBlock_v11",
+      "role": "emergency_lock",
+      "primarySituation": "emergency_lock",
+      "allowedSituations": [
+        "emergency_lock",
+        "protect_lead"
+      ],
+      "entryConditions": [
+        "mandatory_reassessment_next_window",
+        "экстренная осада при отсутствии выхода"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "только временная экстренная оборона"
+      ],
+      "riskClass": "very_low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "1",
+        "press_line": "1",
+        "def_width": "1",
+        "press_intense": "1",
+        "build_type": "1",
+        "build_temp": "1",
+        "build_long": "2",
+        "build_fast": "1",
+        "style": "1",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "1",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "canon": {
+        "row": 5,
+        "variant": null,
+        "exact": false,
+        "note": "Аварийная блокировка — ассоциация со строкой 5."
+      }
+    },
+    "Allegri_LeadOutlet_v11": {
+      "presetId": "Allegri_LeadOutlet_v11",
+      "role": "protect_lead_with_outlet",
+      "primarySituation": "protect_lead_with_outlet",
+      "allowedSituations": [
+        "protect_lead_with_outlet",
+        "protect_lead",
+        "default_start"
+      ],
+      "entryConditions": [
+        "protect_lead",
+        "safe_first_pass",
+        "преимущество и доступен первый пас"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [],
+      "riskClass": "low",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "1",
+        "build_type": "2",
+        "build_temp": "2",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "2",
+        "pass_risk": "1",
+        "dribble": "1",
+        "cross": "2",
+        "corner": "1",
+        "shot": "1",
+        "priority": []
+      },
+      "canon": {
+        "row": 5,
+        "variant": null,
+        "exact": false,
+        "note": "Удержание через outlet — ассоциация со строкой 5; outlet не входит в мануальные контроли."
+      }
+    },
+    "Flick_LeadPressHold_v12": {
+      "presetId": "Flick_LeadPressHold_v12",
+      "role": "lead_press_hold",
+      "primarySituation": "lead_press_hold",
+      "allowedSituations": [
+        "lead_press_hold",
+        "protect_lead"
+      ],
+      "entryConditions": [
+        "lead_one_goal",
+        "opponent_press_vector_high",
+        "преимущество в один гол против прессинга выше плана"
+      ],
+      "exitConditions": [],
+      "hardVetoes": [
+        "вне окна 60–85 минут при преимуществе",
+        "вектор прессинга соперника ниже +20%"
+      ],
+      "riskClass": "medium_high",
+      "fallbackEligible": false,
+      "manualOnly": false,
+      "fixedLineupProfileId": "fixed_4231_cd1_cd3_rw_or_rm",
+      "formation": [
+        "gk",
+        "ld",
+        "cd1",
+        "cd3",
+        "rd",
+        "dm2",
+        "cm2",
+        "lw",
+        "am1",
+        "rw",
+        "st2"
+      ],
+      "controls": {
+        "def_line": "2",
+        "press_line": "2",
+        "def_width": "2",
+        "press_intense": "3",
+        "build_type": "2",
+        "build_temp": "1",
+        "build_long": "2",
+        "build_fast": "2",
+        "style": "3",
+        "pass_risk": "2",
+        "dribble": "2",
+        "cross": "2",
+        "corner": "1",
+        "shot": "2",
+        "priority": []
+      },
+      "canon": {
+        "row": 5,
+        "variant": null,
+        "exact": false,
+        "note": "Удержание с прессингом — ассоциация со строкой 5."
+      }
+    }
+  },
+  "distanceMetric": {
+    "name": "unweighted_manhattan",
+    "fields": [
+      "def_line",
+      "press_line",
+      "def_width",
+      "press_intense",
+      "build_type",
+      "build_temp",
+      "build_long",
+      "build_fast",
+      "style",
+      "pass_risk",
+      "dribble",
+      "cross",
+      "corner",
+      "shot"
+    ]
+  },
+  "pairwiseDistances": {
+    "Emery_BalancedBase_v11": {
+      "Emery_BalancedBase_v11": 0,
+      "Mourinho_CleanCounter_v11": 2,
+      "Guardiola_PressEscape_v11": 4,
+      "Arteta_SafePossession_v11": 1,
+      "Guardiola_PressCooldown_v11": 8,
+      "Guardiola_ControlledPush_v11": 8,
+      "Guardiola_PositionalSiege_v11": 13,
+      "Conte_WideChannels_v11": 8,
+      "Klopp_LateGegenpress_v11": 12,
+      "Simeone_CompactLead_v11": 6,
+      "Simeone_EmergencyBlock_v11": 13,
+      "Allegri_LeadOutlet_v11": 5,
+      "Flick_LeadPressHold_v12": 2
+    },
+    "Mourinho_CleanCounter_v11": {
+      "Emery_BalancedBase_v11": 2,
+      "Mourinho_CleanCounter_v11": 0,
+      "Guardiola_PressEscape_v11": 6,
+      "Arteta_SafePossession_v11": 3,
+      "Guardiola_PressCooldown_v11": 8,
+      "Guardiola_ControlledPush_v11": 8,
+      "Guardiola_PositionalSiege_v11": 15,
+      "Conte_WideChannels_v11": 10,
+      "Klopp_LateGegenpress_v11": 12,
+      "Simeone_CompactLead_v11": 6,
+      "Simeone_EmergencyBlock_v11": 13,
+      "Allegri_LeadOutlet_v11": 7,
+      "Flick_LeadPressHold_v12": 4
+    },
+    "Guardiola_PressEscape_v11": {
+      "Emery_BalancedBase_v11": 4,
+      "Mourinho_CleanCounter_v11": 6,
+      "Guardiola_PressEscape_v11": 0,
+      "Arteta_SafePossession_v11": 3,
+      "Guardiola_PressCooldown_v11": 8,
+      "Guardiola_ControlledPush_v11": 12,
+      "Guardiola_PositionalSiege_v11": 17,
+      "Conte_WideChannels_v11": 12,
+      "Klopp_LateGegenpress_v11": 16,
+      "Simeone_CompactLead_v11": 8,
+      "Simeone_EmergencyBlock_v11": 11,
+      "Allegri_LeadOutlet_v11": 7,
+      "Flick_LeadPressHold_v12": 4
+    },
+    "Arteta_SafePossession_v11": {
+      "Emery_BalancedBase_v11": 1,
+      "Mourinho_CleanCounter_v11": 3,
+      "Guardiola_PressEscape_v11": 3,
+      "Arteta_SafePossession_v11": 0,
+      "Guardiola_PressCooldown_v11": 9,
+      "Guardiola_ControlledPush_v11": 9,
+      "Guardiola_PositionalSiege_v11": 14,
+      "Conte_WideChannels_v11": 9,
+      "Klopp_LateGegenpress_v11": 13,
+      "Simeone_CompactLead_v11": 7,
+      "Simeone_EmergencyBlock_v11": 14,
+      "Allegri_LeadOutlet_v11": 6,
+      "Flick_LeadPressHold_v12": 3
+    },
+    "Guardiola_PressCooldown_v11": {
+      "Emery_BalancedBase_v11": 8,
+      "Mourinho_CleanCounter_v11": 8,
+      "Guardiola_PressEscape_v11": 8,
+      "Arteta_SafePossession_v11": 9,
+      "Guardiola_PressCooldown_v11": 0,
+      "Guardiola_ControlledPush_v11": 16,
+      "Guardiola_PositionalSiege_v11": 21,
+      "Conte_WideChannels_v11": 16,
+      "Klopp_LateGegenpress_v11": 20,
+      "Simeone_CompactLead_v11": 4,
+      "Simeone_EmergencyBlock_v11": 5,
+      "Allegri_LeadOutlet_v11": 3,
+      "Flick_LeadPressHold_v12": 10
+    },
+    "Guardiola_ControlledPush_v11": {
+      "Emery_BalancedBase_v11": 8,
+      "Mourinho_CleanCounter_v11": 8,
+      "Guardiola_PressEscape_v11": 12,
+      "Arteta_SafePossession_v11": 9,
+      "Guardiola_PressCooldown_v11": 16,
+      "Guardiola_ControlledPush_v11": 0,
+      "Guardiola_PositionalSiege_v11": 7,
+      "Conte_WideChannels_v11": 6,
+      "Klopp_LateGegenpress_v11": 4,
+      "Simeone_CompactLead_v11": 14,
+      "Simeone_EmergencyBlock_v11": 21,
+      "Allegri_LeadOutlet_v11": 13,
+      "Flick_LeadPressHold_v12": 8
+    },
+    "Guardiola_PositionalSiege_v11": {
+      "Emery_BalancedBase_v11": 13,
+      "Mourinho_CleanCounter_v11": 15,
+      "Guardiola_PressEscape_v11": 17,
+      "Arteta_SafePossession_v11": 14,
+      "Guardiola_PressCooldown_v11": 21,
+      "Guardiola_ControlledPush_v11": 7,
+      "Guardiola_PositionalSiege_v11": 0,
+      "Conte_WideChannels_v11": 7,
+      "Klopp_LateGegenpress_v11": 5,
+      "Simeone_CompactLead_v11": 19,
+      "Simeone_EmergencyBlock_v11": 26,
+      "Allegri_LeadOutlet_v11": 18,
+      "Flick_LeadPressHold_v12": 13
+    },
+    "Conte_WideChannels_v11": {
+      "Emery_BalancedBase_v11": 8,
+      "Mourinho_CleanCounter_v11": 10,
+      "Guardiola_PressEscape_v11": 12,
+      "Arteta_SafePossession_v11": 9,
+      "Guardiola_PressCooldown_v11": 16,
+      "Guardiola_ControlledPush_v11": 6,
+      "Guardiola_PositionalSiege_v11": 7,
+      "Conte_WideChannels_v11": 0,
+      "Klopp_LateGegenpress_v11": 6,
+      "Simeone_CompactLead_v11": 14,
+      "Simeone_EmergencyBlock_v11": 21,
+      "Allegri_LeadOutlet_v11": 13,
+      "Flick_LeadPressHold_v12": 8
+    },
+    "Klopp_LateGegenpress_v11": {
+      "Emery_BalancedBase_v11": 12,
+      "Mourinho_CleanCounter_v11": 12,
+      "Guardiola_PressEscape_v11": 16,
+      "Arteta_SafePossession_v11": 13,
+      "Guardiola_PressCooldown_v11": 20,
+      "Guardiola_ControlledPush_v11": 4,
+      "Guardiola_PositionalSiege_v11": 5,
+      "Conte_WideChannels_v11": 6,
+      "Klopp_LateGegenpress_v11": 0,
+      "Simeone_CompactLead_v11": 18,
+      "Simeone_EmergencyBlock_v11": 25,
+      "Allegri_LeadOutlet_v11": 17,
+      "Flick_LeadPressHold_v12": 12
+    },
+    "Simeone_CompactLead_v11": {
+      "Emery_BalancedBase_v11": 6,
+      "Mourinho_CleanCounter_v11": 6,
+      "Guardiola_PressEscape_v11": 8,
+      "Arteta_SafePossession_v11": 7,
+      "Guardiola_PressCooldown_v11": 4,
+      "Guardiola_ControlledPush_v11": 14,
+      "Guardiola_PositionalSiege_v11": 19,
+      "Conte_WideChannels_v11": 14,
+      "Klopp_LateGegenpress_v11": 18,
+      "Simeone_CompactLead_v11": 0,
+      "Simeone_EmergencyBlock_v11": 7,
+      "Allegri_LeadOutlet_v11": 5,
+      "Flick_LeadPressHold_v12": 8
+    },
+    "Simeone_EmergencyBlock_v11": {
+      "Emery_BalancedBase_v11": 13,
+      "Mourinho_CleanCounter_v11": 13,
+      "Guardiola_PressEscape_v11": 11,
+      "Arteta_SafePossession_v11": 14,
+      "Guardiola_PressCooldown_v11": 5,
+      "Guardiola_ControlledPush_v11": 21,
+      "Guardiola_PositionalSiege_v11": 26,
+      "Conte_WideChannels_v11": 21,
+      "Klopp_LateGegenpress_v11": 25,
+      "Simeone_CompactLead_v11": 7,
+      "Simeone_EmergencyBlock_v11": 0,
+      "Allegri_LeadOutlet_v11": 8,
+      "Flick_LeadPressHold_v12": 13
+    },
+    "Allegri_LeadOutlet_v11": {
+      "Emery_BalancedBase_v11": 5,
+      "Mourinho_CleanCounter_v11": 7,
+      "Guardiola_PressEscape_v11": 7,
+      "Arteta_SafePossession_v11": 6,
+      "Guardiola_PressCooldown_v11": 3,
+      "Guardiola_ControlledPush_v11": 13,
+      "Guardiola_PositionalSiege_v11": 18,
+      "Conte_WideChannels_v11": 13,
+      "Klopp_LateGegenpress_v11": 17,
+      "Simeone_CompactLead_v11": 5,
+      "Simeone_EmergencyBlock_v11": 8,
+      "Allegri_LeadOutlet_v11": 0,
+      "Flick_LeadPressHold_v12": 7
+    },
+    "Flick_LeadPressHold_v12": {
+      "Emery_BalancedBase_v11": 2,
+      "Mourinho_CleanCounter_v11": 4,
+      "Guardiola_PressEscape_v11": 4,
+      "Arteta_SafePossession_v11": 3,
+      "Guardiola_PressCooldown_v11": 10,
+      "Guardiola_ControlledPush_v11": 8,
+      "Guardiola_PositionalSiege_v11": 13,
+      "Conte_WideChannels_v11": 8,
+      "Klopp_LateGegenpress_v11": 12,
+      "Simeone_CompactLead_v11": 8,
+      "Simeone_EmergencyBlock_v11": 13,
+      "Allegri_LeadOutlet_v11": 7,
+      "Flick_LeadPressHold_v12": 0
+    }
+  },
+  "nearestPairs": [
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Emery_BalancedBase_v11"
+      ],
+      "distance": 1
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Flick_LeadPressHold_v12"
+      ],
+      "distance": 2
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 2
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 3
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Flick_LeadPressHold_v12"
+      ],
+      "distance": 3
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 3
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 3
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 4
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Emery_BalancedBase_v11"
+      ],
+      "distance": 5
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 5
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 5
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 5
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Arteta_SafePossession_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Guardiola_PressEscape_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Mourinho_CleanCounter_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 6
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Flick_LeadPressHold_v12"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Simeone_CompactLead_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 7
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Emery_BalancedBase_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Flick_LeadPressHold_v12"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Guardiola_PressEscape_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 8
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Conte_WideChannels_v11"
+      ],
+      "distance": 9
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 9
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 9
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 10
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 10
+    },
+    {
+      "pair": [
+        "Guardiola_PressEscape_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 11
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Klopp_LateGegenpress_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 12
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Conte_WideChannels_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Guardiola_ControlledPush_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Emery_BalancedBase_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Flick_LeadPressHold_v12",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Mourinho_CleanCounter_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 13
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 14
+    },
+    {
+      "pair": [
+        "Arteta_SafePossession_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 14
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 14
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 14
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Mourinho_CleanCounter_v11"
+      ],
+      "distance": 15
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 16
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 16
+    },
+    {
+      "pair": [
+        "Guardiola_PressEscape_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 16
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 17
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Guardiola_PressEscape_v11"
+      ],
+      "distance": 17
+    },
+    {
+      "pair": [
+        "Allegri_LeadOutlet_v11",
+        "Guardiola_PositionalSiege_v11"
+      ],
+      "distance": 18
+    },
+    {
+      "pair": [
+        "Klopp_LateGegenpress_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 18
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Simeone_CompactLead_v11"
+      ],
+      "distance": 19
+    },
+    {
+      "pair": [
+        "Guardiola_PressCooldown_v11",
+        "Klopp_LateGegenpress_v11"
+      ],
+      "distance": 20
+    },
+    {
+      "pair": [
+        "Conte_WideChannels_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 21
+    },
+    {
+      "pair": [
+        "Guardiola_ControlledPush_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 21
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Guardiola_PressCooldown_v11"
+      ],
+      "distance": 21
+    },
+    {
+      "pair": [
+        "Klopp_LateGegenpress_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 25
+    },
+    {
+      "pair": [
+        "Guardiola_PositionalSiege_v11",
+        "Simeone_EmergencyBlock_v11"
+      ],
+      "distance": 26
+    }
+  ]
+}

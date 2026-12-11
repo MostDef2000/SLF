@@ -1,0 +1,643 @@
+{
+  "schema": "slf_runtime_reachability_manual_review_v1",
+  "reviewedAt": "2026-11-27",
+  "reviewCandidateCount": 62,
+  "scope": "Runtime review after introducing the FM 2026 design adapters for match, transfer, team and training surfaces. Active manual telemetry remains separated; the UI adapters preserve classic-DOM fallbacks and one read-only storage migration key remains. Issue #333 extension: direct symbol-level review of two active Tactical Suite v10 modules containing exact read-only old preset aliases; no deletion or new runtime behavior authorized by this evidence.",
+  "classificationDefinitions": {
+    "ACTIVE": "Directly used by the current production workflow.",
+    "ACTIVE_BUT_MISNAMED": "Active code stored under a historical or misleading namespace.",
+    "MIXED_ACTIVE_LEGACY": "Active module containing legacy or compatibility candidates that require symbol-level extraction before deletion.",
+    "LEGACY_CANDIDATE": "Potentially obsolete symbol or state; static and runtime evidence is still required before removal.",
+    "REVIEW_REQUIRED": "The automated audit found insufficient positive reachability evidence. Inclusion in the bundle is not deletion evidence; side effects and runtime patching must be inspected.",
+    "MIGRATION_ONLY": "Read-only compatibility retained solely to migrate persisted data from a published predecessor.",
+    "DISABLED_KEPT_FOR_REFERENCE": "Code kept in the bundle for reference but no longer started by any runtime entry point; behavior intentionally inactive."
+  },
+  "moduleReviews": [
+    {
+      "file": "src/app/header-matches-layout-compatibility.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #278 verbatim extraction from bootstrap.js; header-matches layout adapter with fail-open invocation, body verified identical.",
+        "Self-installing module loaded immediately before the bootstrap orchestrator; registered in bundle-order dependency audit."
+      ]
+    },
+    {
+      "file": "src/app/bootstrap.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "App.start() is the bundle entrypoint.",
+        "The bootstrap explicitly declares manual-only Coach Hint mode and does not call live parser auto-resume."
+      ]
+    },
+    {
+      "file": "src/app/ui-layer.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "The current match panel exposes finished-result submission and API status controls.",
+        "No start/stop live parser control is mounted by addMatchParserPanel()."
+      ]
+    },
+    {
+      "file": "src/app/version-badge.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "The module executes as an app-level side effect immediately after ui-layer.js and installs the FM 2026 design adapter and runtime version badge.",
+        "The legacy marker identifies a deliberate fallback for pages that do not expose the FM 2026 shell; it does not represent an obsolete parser, storage, API, or telemetry path.",
+        "The exact candidate browser test verifies the FM 2026 mount root, component decoration, version-badge target, duplicate prevention, and clean runtime execution."
+      ]
+    },
+    {
+      "file": "src/core/config.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "CONFIG, STATE, preset tracking and utilities have active runtime consumers.",
+        "Remaining legacy markers are collection aliases for historical server data and are unrelated to the removed live parser."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/config.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is included in bundle-order.json and in the published release bundle.",
+        "The dependency audit reports no declared public symbol and the static audit found no positive incoming, host-hook or public-symbol evidence.",
+        "A transfer-scope side-effect review is required before removal."
+      ]
+    },
+    {
+      "file": "src/core/api.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "Api, normalizeServerRows and fetchCanonicalApiStatus have recorded runtime consumers.",
+        "The module retains legacy collection aliases and compatibility naming that must be reviewed separately from the active API client."
+      ]
+    },
+    {
+      "file": "src/modules/match-reading/match-state-parser.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Provides gameId, match status, minute and generation-window parsing used by the manual workflow."
+      ]
+    },
+    {
+      "file": "src/modules/match-reading/match-stats-parser.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Provides current page statistics used to build manual snapshots and recommendations."
+      ]
+    },
+    {
+      "file": "src/modules/match-reading/squad-parser.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Provides lineup and formation data included in manually built snapshots."
+      ]
+    },
+    {
+      "file": "src/modules/manual-match-telemetry/snapshot-engine.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Builds explicit manual snapshots and submits snapshots and finished results.",
+        "Contains no automatic interval, live-state storage API or auto-resume path."
+      ]
+    },
+    {
+      "file": "src/modules/manual-match-telemetry/event-tracker.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Creates manual telemetry fingerprints, preset events and deterministic preset effects.",
+        "Contains no duplicate watcher or automatic live-parser path."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/recommendation-engine.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "RecommendationEngine is consumed by the current manual hint and match-result UI paths.",
+        "Legacy or deprecated markers are present inside an otherwise active engine and cannot be removed at module granularity."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/preset-fit-scoring.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is included in bundle-order.json and in the published release bundle.",
+        "The static audit found no incoming dependency, recognized host hook or externally referenced public symbol.",
+        "Inspect object patching and bundle-order side effects before deciding whether it is active or removable."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Directly invoked by strategy-data-task-a-ui-extension.js on /game.php (LLMSecondOpinion.buildPayload, requestSecondOpinion, renderAnswer, mountAnswer and, since the chat phase 1, renderChat/mountChat); registered in the bundle-order dependency audit and active in the production advisor flow, which applies presets only on explicit click.",
+        "The chat phase added cleanDialog/renderChat/mountChat to the same active object; no new module and no legacy API, storage, parser or telemetry path. The single legacy-marker word in the source is a comment on the pre-dialog payload keeping its legacy shape/bytes, not obsolete code."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "The automated audit found active host or symbol evidence while also detecting legacy/deprecated naming.",
+        "The extension must be split at symbol level; module-level deletion is not permitted."
+      ]
+    },
+    {
+      "file": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Owns manual-state persistence, pending-event migration, deterministic effect keys, retry recovery and the active manual tactic watcher.",
+        "The old storage key is read-only migration input; no legacy API or legacy write remains."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/team4-form-saved-choice-notice.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "The saved-form notice and championship table execute as Team4 main-page side effects and mount into the real FM 2026 `.team-body` dashboard contract.",
+        "The exact candidate browser fixture derived from the live Players page verifies the dashboard mount, active-team highlighting, duplicate prevention and containment inside `.content-ui__wrapper`.",
+        "The `.team_general_calendar` and `.team_general_content > #general` branches are deliberate compatibility fallbacks for classic pages; they do not add legacy API, storage, parser or telemetry behavior."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/team4-leadership-upgrade-indicator.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "The read-only leadership scanner is active on the Team4 main page and renders badges from bounded player-page checks without invoking the upgrade action.",
+        "The appended FM 2026 presentation adapter executes as a load-order side effect after the other team-management modules and decorates team and training surfaces created synchronously or asynchronously.",
+        "The legacy marker is limited to the presentation adapter's classic-DOM fallback classification; it does not introduce a legacy API, storage write, parser, or telemetry path.",
+        "Candidate Chromium fixtures verify saved-form, loan-limit, championship, leadership and training-guide rendering inside the FM content root."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-history-money-parser.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Transfer analyzer modules may patch shared objects by side effect, so absence of a public-symbol edge is not deletion evidence."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Its scanner integration and side-effect behavior require transfer-scope runtime inspection."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Policy attachment to the transfer scanner must be verified before removal."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Policy attachment to the transfer scanner must be verified before removal."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Date-normalization or forecast patching may occur by load-order side effect and requires dedicated inspection."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Guard installation may occur by direct mutation of an existing analyzer object; inspect before removal."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "Cache policy attachment and storage compatibility require transfer-scope runtime inspection."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
+      "auditStatus": "UNREFERENCED_CANDIDATE",
+      "classification": "REVIEW_REQUIRED",
+      "evidence": [
+        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
+        "DOM cleanup or analyzer patching may be data-driven and is not proven unreachable by the current static scan."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-table-locator.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-money-parser.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-analysis-cache.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-market-baseline.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-details-html-builder.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-marker-builder.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-verdict-engine.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-badge-renderer.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Issue #275 split: facade retains row-badge core, ranks and cleanup; 33/33 method bodies verified identical across the four badge files.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-badge-marker-taxonomy.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #275 verbatim extraction from transfer-badge-renderer.js; marker category/slot/rank helpers, 8/8 bodies identical.",
+        "Assigned onto the TransferMarketAnalyzer facade via Object.assign; pure logic, no host capabilities.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #275 verbatim extraction from transfer-badge-renderer.js; analysis-group and verdict rendering, 11/11 bodies identical.",
+        "Assigned onto the TransferMarketAnalyzer facade via Object.assign; string/HTML builders without direct host capabilities.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #275 verbatim extraction from transfer-badge-renderer.js; tooltip styles, portal positioning, structured tooltips and compact chips, 5/5 bodies identical.",
+        "Assigned onto the TransferMarketAnalyzer facade via Object.assign; document/window host capabilities declared.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-table-sorter.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
+      ]
+    },
+    {
+      "file": "src/modules/manual-match-telemetry/manual-state-integrity.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 2 verbatim extraction from manual-match-runtime.js (specs/002-refactoring-program); IIFE boundary split verified byte-identical.",
+        "Installs runtime telemetry integrity via preserved guard flag SnapshotEngine.__runtimeTelemetryIntegrityInstalled.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after event-tracker.js."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/tm-enrichment-cache.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/tm-enrichment-transport.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/tm-enrichment-url-text-utils.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/tm-enrichment-profile.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/tm-enrichment-history-rumors.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
+        "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/tactic-control-bridge.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/tactic-control-engine.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); engine facade body verified identical programmatically.",
+        "Issue #377 (2026-10-20): adds the shared hasLegacyPriorityInputs() family predicate consumed by the bridge preflight, the lab controlsAvailable and the manual watcher; the word 'legacy' in the new comments names the checkbox control family, not obsolete code — no deletion and no behavior beyond the documented family precedence is authorized by this entry."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/tactical-lab-v1.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/re-html-utils.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/re-snapshot-model.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/re-preset-family.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/re-plan-engine.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/cah-value-utils.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/cah-runtime-context.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/cah-decision-core.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Stage 4 verbatim extraction (specs/002-refactoring-program); method bodies verified identical programmatically.",
+        "Assigned onto the owning facade via Object.assign or split along an existing IIFE boundary; call sites unchanged.",
+        "Registered in src/app/bundle-order.json dependency audit adjacent to the facade."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/current-action-hint-engine.js",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "v9 (issue #325, PR #326): retired Compact_Counter_def3 removed from ACTIVE_PRESETS; the id remains in TACTIC_SIGNATURES marked legacy_retired for tactic detection only and is never selectable.",
+        "No implicit preset fallback remains: invalid or absent decisions hold the current tactic with null preset (covered by tools/test-tactic-fallback-hold-current.mjs).",
+        "Active path: schema slf_rule_decision_v9_tactical_suite, registry-aware recommendations; the legacy_retired signature is a detection alias pending symbol-level extraction in a future cleanup."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/active-preset-registry.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "Issue #333: this active registry publishes 12 coach-named v10 canonical production IDs via window.SLFActivePresetRegistry and installs exact same canonical numeric controls/roles into BASE_PRESETS. Bundle dependency and Node/browser v10 tests prove active reachability.",
+        "The literal legacy markers belong to exactly three closed old v10 preset aliases (MidBlock_Control4231_neutr, MidBlock_Counter4411_neutr, Lead_Outlet4141_def1). They are read-only compatibility inputs to resolvePresetId; all three IDs are in removed and cannot reappear in active choices.",
+        "No historic match, snapshot, event or effect is rewritten; generated release and published v9 cohorts are separate. Registry vectors and eleven-player formations were compared byte-for-byte with prior v10 by alias."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/tactic-preset-direction-policy.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "Issue #333: the active v10 direction-policy patch exports SLFTacticDirectionPolicy, installs current-action scorer and RecommendationEngine guards, and is loaded in bundle order after the canonical registry.",
+        "Legacy naming marks the explicit read-time ID compatibility boundary; input-only resolvePresetId maps exactly the three old v10 names before hard-veto/scoreCandidate/shortestStep and prior-progress state is normalized by the audited re-preset-family facade.",
+        "Production scoring weights, risk constraints, 12 eligible names, graph reachability and hold_current semantics are unchanged; targeted Node tests verify aliases and browser E2E checks canonical menu names. Never delete the module solely because its documented legacy names appear."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Module is bundled, has incoming dependencies and external symbol references (active evidence).",
+        "Legacy markers come from the intentional legacy-storage purge: scanner init enumerates and removes localStorage keys v1..v9 with a key!==this.storageKey guard (round-1 audit fix, PR #344).",
+        "No obsolete symbols introduced; the legacy key chain is a cleanup list, not legacy code."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/team-loan-limit-helper.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "MIXED_ACTIVE_LEGACY",
+      "evidence": [
+        "Issue #353: the \"legacy\" mentions in this module are the deliberately retained tr.view-team__player.pl--1 fallback anchor (old-design compatibility), not dead code; the active path is the span.player-loan anchor verified live on team4.php in both design states on 2026-10-16 (3/3 loaned players matched).",
+        "Panel mount (#generallist afterend), LIMIT constants and fail-closed no-op unchanged; registered in bundle-order (90 modules, check-bundle-order OK).",
+        "Unit-covered by tools/test-loan-limit-fm2026.mjs T1-T8 (incl. dual-anchor dedupe union, tablesorter header-row trap and the tab-gating boundary with legacy pl--1 fallback pin); independent peer review pass on fix/loan-limit-fm2026 (base 71478b0); live probe under owner session shows the panel visible with live counts in both designs."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/team4-championship-table-swap.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #385: UI-only patch that fetches the championship table from roster.php and mounts it as a card in the left column right below the lineup pitch, moving the infirmary / disqualified / loan-request cards to the bottom of the right column; bundle-registered active code with no deletion candidates of its own.",
+        "Legacy-shaped identifiers (LEGACY_PANEL_ID, suppressLegacyPanel) reference the EXTERNAL legacy side panel #slf-team4-championship-table: after a successful mount the module disarms the legacy placement controller (panel.dataset.slfRosterSideActive='0'), mirrors the legacy module's own cleanup branch (366px grid / overflow layout classes removed) and detaches the panel — an external cleanup target, not retained in-module legacy code.",
+        "Registered in bundle-order dependency audit (91 modules, check-bundle-order OK).",
+        "E2E-covered by tests/browser/test_team4_champ_table_swap.py (RED on the base artifact, GREEN on the built artifact)."
+      ]
+    },
+    {
+      "file": "src/modules/tactics-presets/preset-migration.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #409 wave 2 (2026-11-11): new migration coordinator importing pre-migration presets onto native site templates; registered in src/app/bundle-order.json (94 modules, check-bundle-order green) and covered by 14 standalone node scenarios (tests/test-preset-migration.mjs).",
+        "The literal legacy/deprecated markers are semantic, not stale: readLegacyLocalRaw() and the legacy_local source label name the REAL pre-migration localStorage store (CONFIG.STORAGE_KEY) the migration reads once; the word deprecated marks the defense-in-depth guard that EXCLUDES retired preset names from import (PresetStorage.isRetiredBuiltInPreset).",
+        "No legacy code paths exist to extract: the module is new, issues only NativeTemplateApi.saveTemplate (never delete/rename — verified by two independent adversarial reviews), and its only localStorage writes are the migration receipt and the scoped cache via the recordMigratedTemplate seam."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/weekly-form-training.js",
+      "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
+      "classification": "DISABLED_KEPT_FOR_REFERENCE",
+      "evidence": [
+        "Issue #495 (2026-12-09): still registered in src/app/bundle-order.json (files and dependencyAudit entries) but no longer started from App.start() in src/app/bootstrap.js. The SLFWeeklyFormTraining.start() try/catch is commented out by owner decision, so the module is disabled by a commented-out entry point and kept for reference; its logic is unchanged.",
+        "Owner decision 2026-12-09: the site form on the main page is sufficient; disable the weekly form training, do not delete the module.",
+        "The form-expiry-date notice is a separate module (src/modules/team-management/team4-form-saved-choice-notice.js), untouched by #495; it keeps its own startup and rendering.",
+        "Earlier review evidence still applies to the kept code: the module implements weekly background form-training reads/writes against https://slf.fm only (top-level origin check), inside one cross-tab navigator.locks election (LOCK_NAME slf:weekly-form-training:v1); no page-global save function and no debug export are provided. Static/source-level review only; no live runtime verification was performed.",
+        "Issue #499 (2026-12-10): the frozen read-only facade SLFWeeklyFormTraining.read (parsers and projections only, no fetch/save/storage/scheduler) is consumed by src/modules/team-management/manual-form-training.js; the weekly start() entry point stays disabled, so the classification above is unchanged."
+      ]
+    },
+    {
+      "file": "src/modules/team-management/manual-form-training.js",
+      "auditStatus": "ACTIVE_EVIDENCE",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #499 (2026-12-10): owner-initiated one-click form training; registered in src/app/bundle-order.json files and dependencyAudit, and reached at runtime from src/modules/team-management/team4-form-saved-choice-notice.js (requires SLFManualFormTraining, phase runtime).",
+        "Its only entry points are requestFill/requestRecovery, invoked by trusted clicks from the notice; there is no background timer, no automatic run, no auto-resume after reload, and no page-global export (bundle-local const only).",
+        "All mutations are owner-triggered and guard-bounded (cross-tab lock slf:weekly-form-training:v1, durable run marker, visible iframe work area, independent fresh-read verification, guarded restore); no symbol is a deletion candidate. Static/source-level review only; no live runtime verification was performed."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/dave56-etalon-layer.js",
+      "classification": "ACTIVE_WITH_LEGACY_MARKERS",
+      "evidence": [
+        "Issue #477: canon situation matcher added at the existing dave56 etalon seam; registered in bundle-order dependency audit (95 modules, no new src file).",
+        "Legacy etalon path preserved: canon-first selection only when a matched canon decision exists; autoApply stays false; existing T1-T6 etalon tests green."
+      ]
+    },
+    {
+      "file": "src/modules/strategy-data-recommendations/final-tactic-merge-layer.js",
+      "classification": "ACTIVE_WITH_LEGACY_MARKERS",
+      "evidence": [
+        "Issue #477: canon-first final selection added at the existing merge seam; matched canon owns six manual settings, unresolved canon suppresses the actionable vector (P1-2).",
+        "Legacy preset/etalon path preserved when no canon decision exists; autoApply stays false; existing T1-T6 + s2/s3/s6 tests green."
+      ]
+    }
+  ],
+  "symbolReviewQueue": [
+    {
+      "owner": "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "identifiers": [
+        "slf_live_parser_state_v2"
+      ],
+      "classification": "MIGRATION_ONLY",
+      "notes": "Read-only fallback for users upgrading from a published predecessor. Manual writes use slf_manual_match_state_v1 only."
+    }
+  ],
+  "nonGoals": [
+    "No tactical policy, preset or recommendation behavior is changed.",
+    "No historical VPS data or deployment is changed.",
+    "The read-only predecessor storage key is not removed before production acceptance."
+  ],
+  "stage6": {
+    "issue": 151,
+    "status": "repository_complete",
+    "externalGate": "post-release production manual event-to-effect verification"
+  }
+}
