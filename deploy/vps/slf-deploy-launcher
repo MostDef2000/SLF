@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # slf-deploy-launcher — forced command for the SLF deploy user on the VPS
-# (135.106.195.18; same host pattern as the lifesim forced command, T7 of
+# (unified push-model forced command, T7 of
 # specs/deploy-unification/ in the workspace repo ai-playground).
 #
 # Installed path : /usr/local/sbin/slf-deploy-launcher (root:root, mode 0755).
@@ -17,7 +17,7 @@
 #                    deploy <sha> (restores the recorded pre-deploy state)
 #   slf-status-v1                                    read-only state report
 #
-# Documented deviation from the lifesim/content verb shape: SLF deploys two
+# Documented deviation from the unified verb shape: SLF deploys two
 # components through one deploy user, so the mutating verbs carry a third
 # token — a CLOSED allowlist (api|exporter-rag), never free text. The SHA
 # token is validated twice: by the dispatch regex and again by require_sha
@@ -52,10 +52,10 @@
 #     that deploy's manifest record, or unknown) is written to the rollback
 #     manifest record, and the checkout is moved to it when its objects are
 #     present. The strings are byte-identical to the unified contract used
-#     by lifesim/deploy/deploy-engine (content/deploy/deploy-wrapper prints
+#     by the unified deploy engine (the workspace deploy-wrapper prints
 #     the same DEPLOYMENT_ACCEPTED fixed substring via printf).
 #   * lock: flock -n on /var/tmp/slf-deploy.lock, taken BEFORE any mutation
-#     and before the engine runs; self-heal like the content/lifesim
+#     and before the engine runs; self-heal like the unified
 #     contract: the file is created by this script when absent (/var/tmp is
 #     1777 on stock Ubuntu — no root bootstrap), mode 0666 umask-independently
 #     so peer deploy users can touch it (keeps mtime fresh against

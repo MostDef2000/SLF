@@ -21,6 +21,7 @@ import tempfile
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slf_ai_export
@@ -224,6 +225,82 @@ class BuildWikiExportSupplementTests(unittest.TestCase):
             EXPECTED_SUPPLEMENT_IDS_TEXT.issubset(index_ids),
             f"missing supplement postIds in index: {sorted(EXPECTED_SUPPLEMENT_IDS_TEXT - index_ids)}",
         )
+
+
+class ApiBaseValidationTests(unittest.TestCase):
+    """The effective API base is validated before any fetch or cache fallback.
+
+    Runs fully offline: fetch_collection / requests.get are patched, no
+    external network is touched.
+    """
+
+    def test_default_api_base_is_loopback(self):
+        captured = {}
+
+        def fake_fetch(api_base, token, collection, timeout=60):
+            captured["api_base"] = api_base
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(slf_ai_export, "fetch_collection", fake_fetch):
+                rc = slf_ai_export.main([
+                    "--api-token", "synthetic-token", "--collections", "tactics",
+                    "--out", tmp, "--cache-dir", tmp,
+                ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(captured["api_base"], "http://127.0.0.1:5000/api")
+
+    def test_loopback_http_accepted(self):
+        for base in ("http://127.0.0.1:5000/api", "http://localhost:5000/api", "http://[::1]:5000/api"):
+            with self.subTest(base=base):
+                self.assertEqual(slf_ai_export.validate_api_base(base), base)
+
+    def test_https_remote_host_accepted(self):
+        base = "https://api.example.com/slf"
+        self.assertEqual(slf_ai_export.validate_api_base(base), base)
+
+    def test_http_remote_rejected_before_any_network_call(self):
+        def boom(*args, **kwargs):
+            raise AssertionError("requests.get must not be called for a rejected base")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(slf_ai_export.requests, "get", boom):
+                rc = slf_ai_export.main([
+                    "--api-base", "http://api.example.com/slf",
+                    "--api-token", "synthetic-token", "--collections", "tactics",
+                    "--out", tmp, "--cache-dir", tmp,
+                ])
+        self.assertEqual(rc, 2)
+
+    def test_misleading_hosts_rejected(self):
+        for base in ("http://127.0.0.1.evil.com/api", "http://localhost@evil.com/api"):
+            with self.subTest(base=base):
+                with self.assertRaises(slf_ai_export.ApiError):
+                    slf_ai_export.validate_api_base(base)
+
+    def test_malformed_url_rejected(self):
+        for base in ("not a url", "http://[::1", "ftp://127.0.0.1/api", "http://127.0.0.1:notaport/api"):
+            with self.subTest(base=base):
+                with self.assertRaises(slf_ai_export.ApiError):
+                    slf_ai_export.validate_api_base(base)
+
+    def test_error_never_echoes_userinfo(self):
+        secret = "synthetic-secret-token"
+        with self.assertRaises(slf_ai_export.ApiError) as ctx:
+            slf_ai_export.validate_api_base(f"http://user:{secret}@127.0.0.1:5000/api")
+        message = str(ctx.exception)
+        self.assertNotIn(secret, message)
+        self.assertNotIn("user", message)
+
+    def test_skip_api_runs_without_base_validation(self):
+        # A remote http base would be rejected on the fetch path; --skip-api
+        # must not validate it at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = slf_ai_export.main([
+                "--skip-api", "--api-base", "http://api.example.com/slf",
+                "--collections", "tactics", "--out", tmp, "--cache-dir", tmp,
+            ])
+        self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

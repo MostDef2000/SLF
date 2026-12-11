@@ -1841,6 +1841,24 @@ class AdvisorProxyTestCase(unittest.TestCase):
     def test_proxy_config_rejects_garbage(self):
         self._assert_invalid_proxy("not a url")
 
+    def test_proxy_config_error_never_echoes_userinfo(self):
+        secret = "synthetic-secret-token"
+        # Missing port -> invalid; the message must not leak the userinfo.
+        raw = f"socks5h://user:{secret}@127.0.0.1"
+        with mock.patch.dict(os.environ, {self.advisor.PROXY_ENV_VAR: raw}):
+            with self.assertRaises(self.advisor.AdvisorError) as ctx:
+                self.advisor._proxy_config()
+        message = str(ctx.exception)
+        self.assertEqual(ctx.exception.kind, "misconfigured")
+        self.assertIn("invalid SLF_ADVISOR_PROXY", message)
+        self.assertNotIn(secret, message)
+
+    def test_proxy_config_rejects_malformed_url_without_crash(self):
+        # urlsplit raises ValueError on an invalid IPv6 bracket; it must be
+        # reported as a misconfiguration, not an uncaught crash.
+        self._assert_invalid_proxy("socks5h://[::1")
+        self._assert_invalid_proxy("socks5h://127.0.0.1:notaport")
+
     def test_socks5_connect_success_sends_remote_dns_connect(self):
         server = _FakeSocks5Server(echo_after_connect=True)
         sock = None

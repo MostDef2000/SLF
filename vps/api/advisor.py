@@ -1269,15 +1269,20 @@ def _proxy_config():
     raw = os.environ.get(PROXY_ENV_VAR, "").strip()
     if not raw:
         return None
-    parts = urllib.parse.urlsplit(raw)
     try:
+        parts = urllib.parse.urlsplit(raw)
         port = parts.port
     except ValueError:
-        port = None
-    if parts.scheme not in ("socks5", "socks5h") or not parts.hostname or port is None:
+        # urlsplit itself (invalid bracket) or .port (bad/out-of-range port)
+        # can raise; report it as misconfiguration instead of crashing.
         raise AdvisorError(
             "misconfigured",
-            f"invalid {PROXY_ENV_VAR} {raw!r}: expected socks5h://host:port or socks5://host:port")
+            f"invalid {PROXY_ENV_VAR}: expected socks5h://host:port or socks5://host:port")
+    if parts.scheme not in ("socks5", "socks5h") or not parts.hostname or port is None:
+        # Never echo the raw value: it may carry credentials/userinfo.
+        raise AdvisorError(
+            "misconfigured",
+            f"invalid {PROXY_ENV_VAR}: expected socks5h://host:port or socks5://host:port")
     return parts.hostname, port
 
 
