@@ -124,7 +124,6 @@ jobs:
           node --check tools/test-final-tactic-merge.mjs
           node --check tools/test-tactic-dropdown-mount.mjs
           node --check tools/test-loan-limit-fm2026.mjs
-          node --check tools/test-champ-table-form-column.mjs
           node --check tools/test-boot-continuation.mjs
           node --check tools/test-tactical-record-keys.mjs
           node --check tools/aggregate-tactic-performance.mjs
@@ -187,7 +186,6 @@ jobs:
           node tools/test-final-tactic-merge.mjs
           node tools/test-tactic-dropdown-mount.mjs
           node tools/test-loan-limit-fm2026.mjs
-          node tools/test-champ-table-form-column.mjs
           node tools/test-boot-continuation.mjs
 
       - name: Run VPS API and deployment contract tests
@@ -267,7 +265,6 @@ jobs:
           python3 -m py_compile tests/browser/test_team4_championship_subtab_layout.py
           python3 -m py_compile tests/browser/test_save_dialog_xss_fixtures.py
           python3 -m py_compile tests/browser/test_team4_champ_table_swap.py
-          python3 -m py_compile tests/browser/test_champ_table_form_column.py
           python3 -m py_compile tests/browser/test_beta_tcseg_controls.py
 
       - name: Install pinned browser test dependencies
@@ -290,7 +287,6 @@ jobs:
           python3 tests/browser/test_team4_championship_subtab_layout.py
           python3 tests/browser/test_save_dialog_xss_fixtures.py
           python3 tests/browser/test_team4_champ_table_swap.py
-          python3 tests/browser/test_champ_table_form_column.py
           python3 tests/browser/test_beta_tcseg_controls.py
           python3 tests/browser/test_llm_match_refresh.py
 

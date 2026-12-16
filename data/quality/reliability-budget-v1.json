@@ -6,11 +6,11 @@
     "maxParseMilliseconds": 1500
   },
   "bundle": {
-    "expectedModules": 97
+    "expectedModules": 96
   },
   "runtimeStaticInventory": {
     "maxSetIntervalCalls": 20,
-    "maxMutationObservers": 11,
+    "maxMutationObservers": 10,
     "manualWatcherInstallIntervalMilliseconds": 500,
     "manualWatcherMaxAttempts": 120
   },
