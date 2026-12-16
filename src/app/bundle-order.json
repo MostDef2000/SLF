@@ -94,7 +94,6 @@
     "src/modules/team-management/team-loan-limit-helper.js",
     "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
     "src/modules/team-management/team4-championship-table-swap.js",
-    "src/modules/team-management/champ-table-form-column.js",
     "src/modules/team-management/weekly-form-training.js",
     "src/modules/team-management/manual-form-training.js",
     "src/modules/team-management/team4-form-saved-choice-notice.js",
@@ -105,7 +104,7 @@
   "dependencyAudit": {
     "schema": "slf_module_dependency_audit_v1",
     "status": "complete",
-    "expectedModuleCount": 97,
+    "expectedModuleCount": 96,
     "modules": [
       {
         "file": "src/core/domain.js",
@@ -2762,24 +2761,6 @@
           "fetch",
           "setTimeout",
           "clearTimeout",
-          "console"
-        ]
-      },
-      {
-        "file": "src/modules/team-management/champ-table-form-column.js",
-        "declares": [
-          "SLFChampTableFormColumn"
-        ],
-        "public": [],
-        "requires": [],
-        "hostCapabilities": [
-          "MutationObserver",
-          "URLSearchParams",
-          "document",
-          "window",
-          "unsafeWindow",
-          "location",
-          "requestAnimationFrame",
           "console"
         ]
       },
