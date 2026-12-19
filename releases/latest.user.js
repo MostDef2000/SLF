@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLF Tactics Helper (+VPS Sync + Match Telemetry)
 // @namespace    http://tampermonkey.net/
-// @version      4.4.404
+// @version      4.4.407
 // @description  Modular SLF helper: tactics, manual match telemetry, TM + SLF transfer analyzer
 // @author       You
 // @match        https://slf.fm/
@@ -37,15 +37,15 @@
 
     // BEGIN SLF RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.407',
+        scriptVersion: '4.4.407',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.407',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF RUNTIME VERSION EXPORT
@@ -14513,10 +14513,6 @@ const LLMSecondOpinion = {
     // #461: partial-data mode. On an early match the rules engine has no
     // decision yet; the payload then says so honestly instead of refusing.
     PARTIAL_DATA_NOTE: 'Правила не дали решения на текущих данных матча',
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // exact payload that produced it. WeakMap keeps the payloads collectable
-    // and lets a late answer validate against ITS request, not a mutable slot.
-    __payloadCanon: new WeakMap(),
 
     // Compact whitelist of decision-context signals sent to the advisor.
     // Everything else in the moment context stays local (payload budget).
@@ -14608,48 +14604,9 @@ const LLMSecondOpinion = {
                     : null
             })) : [];
         const evidence = Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [];
-        // #493: for a matched row the reference channel states the exact-switch
-        // eligibility computed from the SAME role contracts the switch
-        // validator reads, so the advisor knows whether ANY preset may realize
-        // the row (and is told to propose adjust when none can). A missing
-        // registry or canon.id adds no note: the legacy payload stays
-        // byte-identical.
-        if (canon.status === 'matched' && canon.id != null) {
-            const registry = this.__lastRegistry
-                || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
-                || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-            const contracts = registry && typeof registry.roleContracts === 'object' && registry.roleContracts
-                ? registry.roleContracts
-                : null;
-            if (contracts) {
-                const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-                const lanes = Array.isArray(canon.priorityLanes) ? canon.priorityLanes : [];
-                const exactIds = Object.keys(contracts)
-                    .filter(id => {
-                        const mapping = contracts[id] && contracts[id].canon;
-                        if (!mapping || typeof mapping !== 'object' || mapping.exact !== true) return false;
-                        if (Number(mapping.row) !== Number(canon.id)) return false;
-                        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) return false;
-                        // #493: mirror validateSwitchAgainstCanon's stale-mapping
-                        // guards so a drifted exact mapping is never advertised as
-                        // exact: the declared preset controls must still equal the
-                        // selected manual vector and the priority lanes must match.
-                        const controls = registry.presets && registry.presets[id];
-                        if (!controls || !vector) return false;
-                        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-                            if (String(controls[key]) !== String(vector[key])) return false;
-                        }
-                        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-                        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) return false;
-                        return true;
-                    })
-                    .sort();
-                const note = exactIds.length
-                    ? `Точный switch для строки ${canon.id}: ${exactIds.join(', ')}.`
-                    : `Точного switch для строки ${canon.id} нет — переключение запрещено, предлагай adjust.`;
-                evidence.unshift(note.slice(0, 120));
-            }
-        }
+        // #510: the canon is advisory context only. The reference carries the
+        // matcher's factual decision (row, vector, legend, evidence, bounded
+        // alternatives); eligibility/prohibition notes are not injected here.
         return {
             version: typeof canon.version === 'string' ? canon.version : null,
             title: 'Шпаргалка: построение атаки',
@@ -14672,36 +14629,19 @@ const LLMSecondOpinion = {
         };
     },
 
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // REQUEST that produced it, not to a mutable slot that a later request can
-    // overwrite. options.payload binding wins; the legacy single slot is the
-    // fallback for callers that do not pass the payload.
-    resolveCanonFor(options) {
-        const payload = options && options.payload;
-        if (payload && this.__payloadCanon && this.__payloadCanon.has(payload)) {
-            return this.__payloadCanon.get(payload) || null;
-        }
-        return this.__lastCanonDecision || null;
-    },
-
-    // Client-boundary validation for «adjust» (#477 R8/R10). A matched row
-    // makes its six manual settings authoritative: a change to one of those
-    // fields must move TO the selected value. Valid changes on other
-    // controls are allowed; any contradiction rejects the whole proposal
-    // (never apply the valid half of a mixed answer).
+    // Client-boundary structural validation for «adjust» (#510). Independent
+    // of any canon decision: 1..3 changes, known sliders, no duplicates,
+    // in-domain decimal string values. A mixed proposal is rejected whole
+    // (never apply the valid half of an invalid answer).
     CONTROL_DOMAINS: {
         def_line: [1, 3], press_line: [1, 3], def_width: [1, 3], press_intense: [1, 5],
         build_type: [1, 3], build_temp: [1, 3], build_long: [1, 3], build_fast: [1, 3],
         style: [1, 5], pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3]
     },
 
-    validateAdjustAgainstCanon(changes, canon) {
-        // Legacy path (no canon decision): preserve the pre-#477 rendering contract.
-        if (!canon) return { ok: true, legacy: true, changes };
+    validateAdjustChanges(changes) {
         if (!Array.isArray(changes) || !changes.length) return { ok: false, reason: 'пустой список изменений' };
         if (changes.length > 3) return { ok: false, reason: 'больше 3 изменений за раз' };
-        const matched = canon && canon.status === 'matched' && canon.vector && typeof canon.vector === 'object' ? canon : null;
-        const manualKeys = ['build_type', 'build_temp', 'build_long', 'build_fast', 'style'];
         const seen = new Set();
         for (const change of changes) {
             if (!change || typeof change !== 'object') return { ok: false, reason: 'изменение не объект' };
@@ -14716,68 +14656,45 @@ const LLMSecondOpinion = {
             if (!/^\d{1,2}$/.test(text)) return { ok: false, reason: `значение ${control} вне диапазона` };
             const [low, high] = this.CONTROL_DOMAINS[control];
             if (Number(text) < low || Number(text) > high) return { ok: false, reason: `значение ${control} вне диапазона` };
-            if (matched && manualKeys.includes(control) && String(text) !== String(matched.vector[control])) {
-                return {
-                    ok: false,
-                    reason: `противоречит строке ${matched.id} канона: ${control} должно быть ${matched.vector[control]}, предложено ${text}`
-                };
-            }
         }
         return { ok: true, changes };
     },
 
-    // Client-boundary validation for «switch» (#477 R8/R10). When a manual
-    // row is matched, only an eligible preset mapped to that exact row AND
-    // variant may be offered. A coach name, catalog id or a different
-    // variant is never enough. Without a canon decision the legacy behaviour
-    // is preserved; with an unresolved canon decision no canon switch is
-    // offered at all.
-    validateSwitchAgainstCanon(preset, canon) {
-        if (!canon) return { ok: true, legacy: true };
-        // #477 NEW-P1-1/P1-2: an actionable addition is switchable ONLY
-        // through its eligible role preset. Any other preset is refused.
-        if (canon.status === 'addition') {
-            if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-            const eligible = typeof canon.eligibleRole === 'string' && canon.eligibleRole
-                ? canon.eligibleRole
-                : (Array.isArray(canon.eligibleRoles)
-                    ? canon.eligibleRoles.find(item => typeof item === 'string' && item)
-                    : null);
-            if (eligible && preset === eligible) return { ok: true };
-            return { ok: false, reason: `пресет ${preset} не реализует дополнение канона` };
+    // #510: the catalog of the request that produced the answer. options.payload
+    // is the originating request when the caller has it; otherwise the last
+    // built payload (the apply button only exists for the newest answer).
+    // Falls back to the active registry so an isolated click still checks
+    // against a real catalog.
+    resolveCatalogIds(options = {}) {
+        const payload = options && options.payload;
+        if (payload && Array.isArray(payload.presetCatalog)) {
+            return new Set(payload.presetCatalog.map(entry => entry && entry.id).filter(Boolean));
         }
-        // Any other non-matched decision (ambiguous/missing_inputs/no_match)
-        // is authoritative in the negative: no canon switch is offered.
-        if (canon.status !== 'matched') {
-            return { ok: false, reason: `канон не сопоставлен (${canon.status}) — переключение не предлагается` };
-        }
-        const registry = this.__lastRegistry
+        if (this.__lastCatalogIds) return this.__lastCatalogIds;
+        const registry = this.resolveRegistry(options);
+        const active = registry && Array.isArray(registry.active) ? registry.active : null;
+        return active ? new Set(active) : null;
+    },
+
+    resolveRegistry(options = {}) {
+        return (options && options.registry)
+            || this.__lastRegistry
             || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
             || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-        if (!registry || typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-        const contract = registry.roleContracts && registry.roleContracts[preset];
-        const mapping = contract && contract.canon;
-        if (!mapping || mapping.exact !== true || Number(mapping.row) !== Number(canon.id)) {
-            return { ok: false, reason: `пресет ${preset} не реализует строку ${canon.id} канона точно` };
-        }
-        const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) {
-            return { ok: false, reason: `пресет ${preset} реализует другой вариант строки ${canon.id}` };
-        }
-        // Guard against a stale mapping: the declared preset controls must
-        // still equal the selected manual vector.
-        const controls = registry.presets && registry.presets[preset];
-        if (!controls) return { ok: false, reason: `нет настроек пресета ${preset}` };
-        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-            if (String(controls[key]) !== String(canon.vector[key])) {
-                return { ok: false, reason: `настройки пресета ${preset} не совпадают со строкой ${canon.id}` };
-            }
-        }
-        const lanes = canon.priorityLanes || [];
-        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) {
-            return { ok: false, reason: `приоритеты пресета ${preset} не совпадают со строкой ${canon.id}` };
-        }
+    },
+
+    // Client-boundary structural validation for «switch» (#510). The preset
+    // must be a member of the originating request's catalog AND available in
+    // the active registry. Canon agreement is not checked: canon is advice.
+    validateSwitchPreset(preset, options = {}) {
+        if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресете' };
+        const registry = this.resolveRegistry(options);
+        if (!registry) return { ok: false, reason: 'нет данных о пресетах' };
+        const catalogIds = this.resolveCatalogIds(options);
+        if (!catalogIds) return { ok: false, reason: 'нет данных о каталоге запроса' };
+        if (!catalogIds.has(preset)) return { ok: false, reason: 'пресет отсутствует в каталоге запроса' };
+        const active = Array.isArray(registry.active) ? registry.active : [];
+        if (!active.includes(preset)) return { ok: false, reason: 'пресет недоступен в активном реестре' };
         return { ok: true };
     },
 
@@ -14871,21 +14788,13 @@ const LLMSecondOpinion = {
         // cleaning, so a caller without it keeps the exact legacy bytes.
         const controls = this.cleanCurrentControls(currentControls);
         if (controls) payload.currentControls = controls;
-        // #477: the canon reference + deterministic decision ride in their own
-        // field, appended only when the local matcher produced one. Legacy
-        // (no canon) requests keep the exact legacy payload bytes.
+        // #477: the canon reference rides in its own field, appended only when
+        // the local matcher produced one. Legacy (no canon) requests keep the
+        // exact legacy payload bytes. #510: the canon is advisory context for
+        // the model, not a constraint on its answer.
         const canon = this.canonDecisionFrom(ruleDecision);
-        // #477 P1-3: bind the decision to the payload that carries it, so the
-        // render validates against its OWN request instead of a shared slot.
-        this.__payloadCanon.set(payload, canon || null);
-        // #477: an absent canon clears the legacy slot so a stale row never
-        // constrains a canon-less request. A decision that resolves no row
-        // (ambiguous/missing_inputs) cannot constrain an answer either, so it
-        // leaves the last constraining decision in place for legacy callers
-        // that do not pass the payload. An actionable addition IS constraining
-        // (only its eligible role is switchable), so it is stored too.
-        if (!canon || canon.status === 'matched' || canon.status === 'addition') this.__lastCanonDecision = canon || null;
         this.__lastRegistry = registry;
+        this.__lastCatalogIds = new Set(catalog.map(entry => entry.id));
         if (canon) payload.canonReference = this.buildCanonReference(canon);
         return payload;
     },
@@ -14913,22 +14822,13 @@ const LLMSecondOpinion = {
         return true;
     },
 
-    malformedChange(change) {
-        if (!change || typeof change !== 'object') return true;
-        const control = change.control;
-        if (typeof control !== 'string' || !Object.prototype.hasOwnProperty.call(this.CONTROL_DOMAINS, control)) return true;
-        const text = typeof change.value === 'string' ? change.value.trim() : '';
-        if (!/^\d{1,2}$/.test(text)) return true;
-        const [low, high] = this.CONTROL_DOMAINS[control];
-        return Number(text) < low || Number(text) > high;
-    },
-
     localSituationLabel(ruleDecision, canon) {
         try {
             if (canon && typeof canon.situationText === 'string' && canon.situationText.trim()) {
                 return canon.situationText.trim();
             }
-            if (canon && canon.id != null) return `строка ${canon.id}`;
+            const canonId = canon && canon.id != null ? canon.id : (canon && canon.matchedId);
+            if (canonId != null && canonId !== '') return `строка ${canonId}`;
             if (ruleDecision && ruleDecision.action
                 && typeof ruleDecision.action.decision === 'string' && ruleDecision.action.decision) {
                 return ruleDecision.action.decision;
@@ -14945,45 +14845,32 @@ const LLMSecondOpinion = {
 
     composeLocalExplanation(answer, options = {}) {
         const ruleDecision = options.ruleDecision || null;
-        const canon = this.resolveCanonFor(options);
+        // #510: the canon reference is context for the wording only; it no
+        // longer decides whether an action is allowed.
+        const canon = (options.payload && options.payload.canonReference) || null;
         const situation = this.localSituationLabel(ruleDecision, canon);
         const situationText = situation ? ` ситуации «${situation}»` : '';
         const changes = Array.isArray(answer.changes) ? answer.changes : [];
         const preset = typeof answer.preset === 'string' ? answer.preset : '';
         const mode = typeof answer.mode === 'string' ? answer.mode : '';
         const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
-        // #492: a canon-rejected switch must still explain itself with the
-        // mandated non-actionable wording («Не применено» + «канона»), naming
-        // the canon row when one is known and never echoing the rejected
-        // preset id/label or any model prose.
-        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
-        const nonActionablePreset = {
-            actionable: false,
-            reason: canonRow
-                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
-                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
-        };
+        // A structurally unusable switch is explained locally; the rejected
+        // preset id/label and any model prose are never echoed.
+        const nonActionablePreset = { actionable: false, reason: 'Локальная оценка: Не применено — выбранный пресет недоступен в текущем каталоге.' };
         if (mode === 'adjust' || changes.length) {
-            if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
-                return nonActionableChange;
-            }
-            if (!this.validateAdjustAgainstCanon(changes, canon).ok) return nonActionableChange;
+            if (!this.validateAdjustChanges(changes).ok) return nonActionableChange;
             const rows = changes
                 .map(change => `${change.control}: ${String(change.value).trim()}`)
                 .join(', ');
             return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
         }
         if (mode === 'switch' || preset) {
-            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) {
-                // #493: a canon-rejected switch to the APPLIED preset is a no-op,
-                // not a rejection: the model agrees with what is already applied,
-                // so say so instead of blaming the preset. The applied preset is
-                // payload.currentPreset (telemetry.currentPreset at runtime); the
-                // recommendation (ruleDecision.action.preset) is NEVER used here —
-                // falling back to it would suppress a real change when the
-                // recommendation differs from the applied preset. A missing applied
-                // preset keeps the canon rejection. A valid switch (no canon or an
-                // exact match) never reaches this check.
+            if (!preset || !this.validateSwitchPreset(preset, options).ok) {
+                // A structurally unusable switch to the APPLIED preset is a
+                // no-op, not a rejection: the model agrees with what is
+                // already applied. The applied preset is payload.currentPreset;
+                // the recommendation (ruleDecision.action.preset) is NEVER used
+                // here. A valid switch never reaches this check.
                 const current = (options.payload && typeof options.payload.currentPreset === 'string' && options.payload.currentPreset)
                     || '';
                 if (preset && preset === current) {
@@ -15052,13 +14939,16 @@ const LLMSecondOpinion = {
         // JSON data attribute.
         const adjustChanges = Array.isArray(answer.changes) ? answer.changes : [];
         if (answer.mode === 'adjust' || adjustChanges.length) {
-            const check = this.validateAdjustAgainstCanon(adjustChanges, this.resolveCanonFor(options));
+            // #510: structural fail-closed gate before rendering an apply
+            // control (domains, uniqueness, 1..3 changes). The canon is not
+            // consulted: it no longer decides whether the advice is allowed.
+            const check = this.validateAdjustChanges(adjustChanges);
             if (!check.ok) {
-                const blocked = this.escapeHtml(check.reason || 'предложение не соответствует канону');
-                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+                const rejected = this.escapeHtml(check.reason || 'предложение не прошло структурную проверку');
+                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                     partialHtml +
                     `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                    `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                    `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                     `${reason}<br>` +
                     `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
             }
@@ -15086,16 +14976,17 @@ const LLMSecondOpinion = {
         // applies strictly on explicit click — never auto.
         const presetId = typeof answer.preset === 'string' ? answer.preset : '';
         const adviceId = typeof answer.adviceId === 'string' ? answer.adviceId : '';
-        // #477 R8: a «switch» is actionable only for an eligible preset that
-        // exactly realizes the matched canon row AND variant. Without a canon
-        // decision (legacy/old API) the pre-existing switch path is preserved.
-        const switchCheck = presetId ? this.validateSwitchAgainstCanon(presetId, this.resolveCanonFor(options)) : { ok: true };
+        // #510: the switch is structurally checked against the originating
+        // request's catalog and the active registry; canon agreement is not
+        // checked. Without payload/registry data the check falls back to the
+        // last built request (fail-closed when nothing is known).
+        const switchCheck = presetId ? this.validateSwitchPreset(presetId, options) : { ok: true };
         if (presetId && !switchCheck.ok) {
-            const blocked = this.escapeHtml(switchCheck.reason || 'предложение не соответствует канону');
-            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+            const rejected = this.escapeHtml(switchCheck.reason || 'предложение не прошло структурную проверку');
+            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                 partialHtml +
-                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>${label}</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Смена пресета</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
+                `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                 `${reason}<br>` +
                 `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
         }
@@ -16491,6 +16382,18 @@ if (typeof window !== 'undefined') {
         const presetId = (btn && btn.dataset && btn.dataset.slfLlmApplyPreset) || '';
         if (!presetId || typeof applyPresetAsync !== 'function') return;
         if (btn.dataset.slfApplyInFlight === '1') return;
+        // #510: independent structural re-check at the click boundary (the
+        // button data is not trusted on its own): the preset must belong to
+        // the originating request's catalog and the active registry. A
+        // missing validator fails closed.
+        const switchCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateSwitchPreset === 'function'
+            ? LLMSecondOpinion.validateSwitchPreset(presetId)
+            : null;
+        if (!switchCheck || !switchCheck.ok) {
+            UI.addParserLog('Совет LLM: пресет не прошёл структурную проверку — ничего не применено');
+            return;
+        }
         btn.dataset.slfApplyInFlight = '1';
         btn.disabled = true;
         btn.textContent = 'Применяю…';
@@ -16573,6 +16476,18 @@ if (typeof window !== 'undefined') {
         const changes = parseLlmAdjustChanges(btn);
         if (!changes || !changes.length) {
             UI.addParserLog('Совет LLM: список изменений не прочитан — ничего не применено');
+            return;
+        }
+        // #510: independent structural re-check at the click boundary. The
+        // button data is reconstructed from the DOM, so it is validated again
+        // (known controls, no duplicates, 1..3 changes, in-domain values)
+        // before any bridge call. A missing validator fails closed.
+        const changesCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateAdjustChanges === 'function'
+            ? LLMSecondOpinion.validateAdjustChanges(changes)
+            : null;
+        if (!changesCheck || !changesCheck.ok) {
+            UI.addParserLog('Совет LLM: изменения не прошли структурную проверку — ничего не применено');
             return;
         }
         const current = safeGetCurrentTactic();
@@ -33354,15 +33269,15 @@ App.start();
 
     // BEGIN SLF FINAL RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.407',
+        scriptVersion: '4.4.407',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.407',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF FINAL RUNTIME VERSION EXPORT

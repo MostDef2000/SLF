@@ -1,13 +1,18 @@
 {
   "schema": "slf_release_evidence_v1",
-  "scriptVersion": "4.4.404",
+  "scriptVersion": "4.4.407",
   "releaseChannel": "github-tampermonkey",
-  "validationRevision": "f028538fce26e8d919943b52df50a97a84331404",
-  "approvedBaseCommit": "e94298614cb5104e2d12510538ceccce410c0c23",
-  "approvedCommit": "f028538fce26e8d919943b52df50a97a84331404",
+  "validationRevision": "a3625a65457acc930d0f00a48bf59cced053a626",
+  "approvedBaseCommit": "c50c51050a6cd2de90e0d9f40c2a988722681e19",
+  "approvedCommit": "a3625a65457acc930d0f00a48bf59cced053a626",
   "approvedFiles": [
-    ".github/workflows/quality-integration.yml",
-    "docs/decision_records/DR-009-private-vps-api-bearer-credential.md"
+    "src/modules/strategy-data-recommendations/llm-second-opinion.js",
+    "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
+    "tests/browser/test_exact_userscript.py",
+    "tools/test-477-canon-situation-presets.mjs",
+    "tools/test-llm-second-opinion.mjs",
+    "vps/api/advisor.py",
+    "vps/api/test_advisor.py"
   ],
   "sourceBranch": "main",
   "bundleManifestSha256": "c0a8aaff3e0d2d805b21658bcf9ddb901536c19324ed5b65750eef060981f6d0",
@@ -16,23 +21,23 @@
   "releaseFiles": [
     {
       "path": "releases/latest.user.js",
-      "sha256": "2682d8740b87eebe58ff53ab9ee487b2a97b0e33de6dbffd58f9aaddc559530e",
-      "bytes": 1679166
+      "sha256": "92f7340723b8469a99e9fd7173185d6d11b1adeae51ee81f2459baeb3d63b2fa",
+      "bytes": 1672932
     },
     {
       "path": "releases/latest.meta.js",
-      "sha256": "dc095165c27ba4c96256c393f384fbc31ba475b5f0834adc33a7292cd3a0affc",
+      "sha256": "4c2ff0dd89572ea673f4c742858e001977e18a2e1e5a8fcc995a57d634979e61",
       "bytes": 1389
     },
     {
       "path": "data/version.json",
-      "sha256": "5a3cc8ab4a10c10d92df8dc8a69a89e861c1f114a88ba3401ca296db77375437",
-      "bytes": 978
+      "sha256": "1c389de8979f17ddce3df5343eaf0639e5d2e4568e7f66ceab24b53418ffff84",
+      "bytes": 1217
     },
     {
       "path": "CHANGELOG.md",
-      "sha256": "c96820f7e71ccbd432d4482d431c31bbb3ce61cdab4cfc5f9329f469b71ff246",
-      "bytes": 581
+      "sha256": "bf0cf416c592383236b5defa356d35c907eb98409c345974b60bcea0b6f9e930",
+      "bytes": 3201
     },
     {
       "path": "src/app/bundle-order.json",
@@ -300,13 +305,13 @@
     },
     {
       "path": "src/modules/strategy-data-recommendations/llm-second-opinion.js",
-      "sha256": "5f397ec6060791123ab3c51a47304cd9b2e15c60e4c89dfeda4808639209439f",
-      "bytes": 44260
+      "sha256": "75e6ef3d5640ecfeba81ec7626869d3990275be1f60511e77d59e4cfe86043bc",
+      "bytes": 36525
     },
     {
       "path": "src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js",
-      "sha256": "ee9b56cf0b849874ffd7806c8cba7a60d0e6ef533f1648399b6fe1e63869a0bd",
-      "bytes": 79160
+      "sha256": "3fcbcb80da5638ecac0aa302ea87493edec8d0d17a397a4529a70e9351ea76f4",
+      "bytes": 80661
     },
     {
       "path": "src/modules/manual-match-telemetry/manual-state-integrity.js",
