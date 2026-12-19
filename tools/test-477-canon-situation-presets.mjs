@@ -400,7 +400,7 @@ function canonicalLanes(priority) {
 }
 
 // ===========================================================================
-// R8 — LLM reference is a separate structured channel; validation is exact
+// R8 / #510 — LLM reference is advisory; action validation is structural
 // ===========================================================================
 async function loadLlm() {
     const context = { console };
@@ -414,12 +414,9 @@ async function loadLlm() {
 {
     const LLM = await loadLlm();
     const canonDecision = advise({ deepBlock: true }).canon;
-    // Fixture registry mirrors the runtime contract the switch validator reads:
-    // presets (controls) plus roleContracts[id].canon (exact row/variant).
-    // Emery realizes row 1 exactly (000 2 2 2 2 3, priority []); Conte is a
-    // documented non-exact association and must never become actionable.
+    // Include both an exact row 1 association and a non-exact association.
     const registry = {
-        active: ['Emery_BalancedBase_v11', 'Conte_WideChannels_v11'],
+        active: ['Emery_BalancedBase_v11', 'Conte_WideChannels_v11', 'Guardiola_PressCooldown_v11'],
         labels: { Emery_BalancedBase_v11: 'Emery', Conte_WideChannels_v11: 'Conte' },
         meta: {},
         presets: { Emery_BalancedBase_v11: EMERY, Conte_WideChannels_v11: CONTE, Guardiola_PressCooldown_v11: PRESS_COOLDOWN },
@@ -439,9 +436,8 @@ async function loadLlm() {
     assert.equal(payload.canonReference.situationText, canonDecision.situationText, 'verbatim situation text');
     assert.equal(payload.canonReference.legend.length, 8, 'all eight legend lines');
     assert.equal(payload.canonReference.vector.build_temp, '1', 'selected vector');
-    assert.ok(payload.canonReference.evidence.includes(
-        'Точного switch для строки 8 нет — переключение запрещено, предлагай adjust.'
-    ), 'row 8 reference evidence tells the advisor to adjust instead of switching');
+    assert.deepEqual(Array.from(payload.canonReference.evidence), Array.from(canonDecision.evidence),
+        'row 8 supplies factual matcher evidence without an injected switch prohibition');
     assert.ok(!payload.developerHints.includes(canonDecision.situationText), 'canon is NOT smuggled into developerHints');
     assert.equal(payload.developerHints.length, 1, 'developerHints keeps only page hints');
     // #477 P1-5: candidates travel in the reference channel (bounded), so the
@@ -472,20 +468,25 @@ async function loadLlm() {
     assert.ok(validHtml.includes('применение только по клику'), 'apply is click-only');
     assert.ok(!validHtml.includes('данные устарели'), 'valid adjustment is not marked stale');
 
-    // Mixed contradictory adjustment: one valid, one contradicts row 8 → not actionable.
-    const contradictory = { ...valid, changes: [{ control: 'build_temp', value: '1' }, { control: 'build_temp2', value: 'x' }] };
-    const contradictoryMixed = { ...valid, changes: [{ control: 'build_temp', value: '1' }, { control: 'build_temp', value: '3' }] };
-    const mixedHtml = LLM.renderAnswer(contradictoryMixed);
-    assert.ok(!mixedHtml.includes('id="slf-llm-apply-adjust"'), 'duplicate/contradictory controls render no apply button');
-    assert.ok(mixedHtml.includes('не примен'), 'contradictory proposal is visibly non-actionable');
-    assert.ok(!contradictory.changes[1].control.includes('★'), 'sanity');
+    for (const [changes, reason] of [
+        [[valid.changes[0], { control: 'build_temp2', value: '1' }], /неизвестный ползунок/],
+        [[valid.changes[0], { control: 'build_temp', value: '3' }], /повторяется/],
+        [[{ control: 'build_temp', value: '4' }], /вне диапазона/],
+        [[{ control: 'build_temp', value: '1'.repeat(5000) }], /вне диапазона/],
+        [[...valid.changes, { control: 'build_type', value: '2' }, { control: 'style', value: '3' }], /больше 3/]
+    ]) {
+        const html = LLM.renderAnswer({ ...valid, changes }, { payload });
+        assert.doesNotMatch(html, /slf-llm-apply-(btn|adjust)/);
+        assert.match(html, /Совет не применён/);
+        assert.match(html, reason);
+    }
 
     const conflictingTarget = { ...valid, changes: [{ control: 'build_temp', value: '3' }] };
-    const conflictingHtml = LLM.renderAnswer(conflictingTarget);
-    assert.ok(!conflictingHtml.includes('id="slf-llm-apply-adjust"'), 'a manual control moved away from row 8 target is rejected');
-    assert.ok(conflictingHtml.includes('row 8') || conflictingHtml.includes('строк'), 'rejection names the deterministic row');
+    const conflictingHtml = LLM.renderAnswer(conflictingTarget, { payload });
+    assert.ok(conflictingHtml.includes('id="slf-llm-apply-adjust"'), 'a valid value different from row 8 is actionable');
+    assert.doesNotMatch(conflictingHtml, /Совет не применён|Не применено/);
 
-    // Canon switch: only an exact eligible preset realizing the matched variant.
+    // Catalog switches do not have to realize the matched row or variant.
     const row1Decision = advise({ strength: 'equal' }).canon;
     const row1Payload = LLM.buildPayload({
         snapshot: { gameId: 'g477', minute: 20 },
@@ -493,16 +494,17 @@ async function loadLlm() {
         registry
     });
     assert.equal(row1Payload.canonReference.matchedId, 1);
-    assert.ok(row1Payload.canonReference.evidence.includes(
-        'Точный switch для строки 1: Emery_BalancedBase_v11.'
-    ), 'resolved row 1 reference advertises its exact switch');
+    assert.deepEqual(Array.from(row1Payload.canonReference.evidence), Array.from(row1Decision.evidence));
     const eligibleSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'row 1', model: 'm', latencyMs: 10 });
     assert.ok(eligibleSwitch.includes('id="slf-llm-apply-btn"'), 'exact canon-mapped preset switch is actionable');
     const ineligibleSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Conte_WideChannels_v11', confidence: 'medium', reason: 'row 1', model: 'm', latencyMs: 10 });
-    assert.ok(!ineligibleSwitch.includes('id="slf-llm-apply-btn"'), 'unmapped preset switch is not actionable');
+    assert.ok(ineligibleSwitch.includes('id="slf-llm-apply-btn"'), 'unmapped catalog preset is actionable');
+    assert.doesNotMatch(ineligibleSwitch, /Совет не применён|Не применено/);
+    const unknownSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'unknown-preset' }, { payload: row1Payload });
+    assert.doesNotMatch(unknownSwitch, /slf-llm-apply-(btn|adjust)/);
+    assert.match(unknownSwitch, /пресет отсутствует в каталоге запроса/);
 
-    // NEW-P1-1 + NEW-P1-2: an actionable addition is switchable ONLY through
-    // its eligible role; an unresolved canon decision never exposes a switch.
+    // Additions and unresolved references still allow catalog switches.
     const additionDecision = advise({ pressFatigue: true }).canon;
     const additionPayload = LLM.buildPayload({
         snapshot: { gameId: 'g477', minute: 20 },
@@ -513,12 +515,12 @@ async function loadLlm() {
     const additionSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Guardiola_PressCooldown_v11', confidence: 'medium', reason: 'addition', model: 'm', latencyMs: 10 }, { payload: additionPayload });
     assert.ok(additionSwitch.includes('id="slf-llm-apply-btn"'), 'the addition eligible role is actionable');
     const additionOtherSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'addition', model: 'm', latencyMs: 10 }, { payload: additionPayload });
-    assert.ok(!additionOtherSwitch.includes('id="slf-llm-apply-btn"'), 'a non-eligible preset is not actionable for an addition');
-    assert.ok(additionOtherSwitch.includes('Не применено'), 'a non-eligible addition switch is visibly refused');
+    assert.ok(additionOtherSwitch.includes('id="slf-llm-apply-btn"'), 'an addition does not limit switches to its eligible role');
+    assert.doesNotMatch(additionOtherSwitch, /Совет не применён|Не применено/);
 
     const ambiguousSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'ambiguous', model: 'm', latencyMs: 10 }, { payload: ambiguousPayload });
-    assert.ok(!ambiguousSwitch.includes('id="slf-llm-apply-btn"'), 'ambiguous canon rejects a switch');
-    assert.ok(ambiguousSwitch.includes('Не применено'), 'an ambiguous switch is visibly refused');
+    assert.ok(ambiguousSwitch.includes('id="slf-llm-apply-btn"'), 'ambiguous canon does not block a switch');
+    assert.doesNotMatch(ambiguousSwitch, /Совет не применён|Не применено/);
     const missingDecision = advise({}).canon;
     const missingPayload = LLM.buildPayload({
         snapshot: { gameId: 'g477', minute: 20 },
@@ -526,10 +528,10 @@ async function loadLlm() {
         registry
     });
     const missingSwitch = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'missing', model: 'm', latencyMs: 10 }, { payload: missingPayload });
-    assert.ok(!missingSwitch.includes('id="slf-llm-apply-btn"'), 'missing-inputs canon rejects a switch');
-    assert.ok(missingSwitch.includes('Не применено'), 'a missing-inputs switch is visibly refused');
+    assert.ok(missingSwitch.includes('id="slf-llm-apply-btn"'), 'missing canon inputs do not block a switch');
+    assert.doesNotMatch(missingSwitch, /Совет не применён|Не применено/);
 
-    // Row 4 right: no preset exactly realizes it, so every switch is rejected.
+    // Row 4 right: absence of an exact preset is not a switch prohibition.
     const row4Right = advise({ needGoal: true, attackFlank: 'right' }).canon;
     LLM.buildPayload({
         snapshot: { gameId: 'g477', minute: 20 },
@@ -537,16 +539,14 @@ async function loadLlm() {
         registry
     });
     const wrongVariant = LLM.renderAnswer({ available: true, mode: 'switch', preset: 'Emery_BalancedBase_v11', confidence: 'medium', reason: 'row 4', model: 'm', latencyMs: 10 });
-    assert.ok(!wrongVariant.includes('id="slf-llm-apply-btn"'), 'row 4 right rejects an entry that only realizes row 1');
+    assert.ok(wrongVariant.includes('id="slf-llm-apply-btn"'), 'row 4 right allows a catalog entry that only realizes row 1');
 
     // No canon decision (legacy/old client) keeps the pre-existing switch path.
     LLM.buildPayload({ snapshot: { gameId: 'g477' }, ruleDecision: { action: { preset: 'Emery_BalancedBase_v11' }, moment: { context: {} } }, registry });
     const legacy = LLM.renderAnswer({ available: true, preset: 'Emery_BalancedBase_v11', confidence: 'low', reason: 'legacy', model: 'm', latencyMs: 10 });
     assert.ok(legacy.includes('id="slf-llm-apply-btn"'), 'legacy switch rendering is preserved without a canon decision');
 
-    // #477 P1-3: the canon must be bound to the REQUEST, not to a single
-    // mutable slot. Two overlapping payloads: an answer from payload A must
-    // validate against A's canon even after payload B was built.
+    // Overlapping requests keep their own context but validate adjust alike.
     const payloadA = LLM.buildPayload({
         snapshot: { gameId: 'g477', minute: 60 },
         ruleDecision: { action: { preset: 'Emery_BalancedBase_v11' }, moment: { context: {} }, finalTactic: { canon: canonDecision } },
@@ -563,10 +563,12 @@ async function loadLlm() {
         changes: [{ control: 'build_temp', value: '1' }, { control: 'build_fast', value: '3' }]
     };
     const boundToA = LLM.renderAnswer(lateAnswer, { payload: payloadA });
-    assert.ok(boundToA.includes('id="slf-llm-apply-adjust"'), 'answer validated against payload A (row 8) is actionable');
+    assert.equal(payloadA.canonReference.matchedId, 8);
+    assert.equal(payloadB.canonReference.matchedId, 1);
+    assert.ok(boundToA.includes('id="slf-llm-apply-adjust"'), 'answer to payload A (row 8) is actionable');
     const boundToB = LLM.renderAnswer(lateAnswer, { payload: payloadB });
-    assert.ok(!boundToB.includes('id="slf-llm-apply-adjust"'), 'the same answer validated against payload B (row 1) is rejected');
-    assert.ok(boundToB.includes('Не применено'), 'mismatched request canon is visibly non-actionable');
+    assert.ok(boundToB.includes('id="slf-llm-apply-adjust"'), 'the same adjustment is actionable with payload B (row 1)');
+    assert.doesNotMatch(boundToB, /Совет не применён|Не применено/);
 }
 
 // ===========================================================================

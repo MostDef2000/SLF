@@ -90,8 +90,9 @@ MAX_CANON_ADDITIONS = 5
 MAX_CANON_CANDIDATES = 12
 MAX_CANON_CANDIDATE_CHARS = 200
 CANON_STATUSES = ("matched", "ambiguous", "missing_inputs", "no_match", "addition")
-# The six manual settings: an adjust that touches one of these must move it TO
-# the matched row's value (client validation stays authoritative per plan §6).
+# The five manual settings carried by a canon vector. #510: the canon is
+# advisory context only; these values are reference data for the prompt,
+# never an action veto over the model's answer.
 CANON_MANUAL_KEYS = ("build_type", "build_temp", "build_long", "build_fast", "style")
 LOG_COLLECTION = "advisor_log_v1"
 LOG_MAX_RECORDS = 5000
@@ -1031,7 +1032,8 @@ def _render_canon_reference(canon):
 
     Returns "" when the reference is absent, so the legacy prompt keeps its
     exact bytes. The block is deliberately distinct from «Подсказки тренеров»:
-    the manual is authoritative for a matched situation, not a page hint.
+    the manual is advisory context for the model's own situation read, not a
+    page hint and not a prohibition.
     """
     if not canon:
         return ""
@@ -1048,6 +1050,17 @@ def _render_canon_reference(canon):
         lines.append(row)
     if canon.get("situationText"):
         lines.append("Ситуация по канону: " + canon["situationText"])
+    if canon.get("candidates"):
+        # #510: bounded alternatives are factual context the model should see;
+        # they are not a prohibition and never a vote.
+        lines.append("Ближайшие альтернативы канона:")
+        for candidate in canon["candidates"]:
+            description = f"№{candidate['id']}"
+            if candidate.get("variant"):
+                description += ", вариант " + candidate["variant"]
+            if candidate.get("situationText"):
+                description += ": " + candidate["situationText"]
+            lines.append("- " + description)
     if canon.get("vector"):
         settings = {key: canon["vector"][key] for key in CANON_MANUAL_KEYS
                     if key in canon["vector"]}
@@ -1087,11 +1100,9 @@ def _render_canon_reference(canon):
                 description += " (роль: " + addition["eligibleRole"] + ")"
             lines.append("- " + description)
     lines.append(
-        "Правила канона: для сопоставленной ситуации строка канона авторитетна — "
-        "режим adjust должен двигать ручные настройки ТОЛЬКО к значениям этой "
-        "строки; режим switch допустим только на пресет, точно реализующий эту "
-        "строку и её вариант. Если статус не matched, не выдавай выдуманную "
-        "строку и не предлагай переключение по догадке."
+        "Канон — справочный контекст, а не запрет: сопоставь ситуацию с каноном "
+        "и порекомендуй действие по ситуации. Если строка не сопоставлена, не "
+        "выдумывай её."
     )
     return "\n".join(lines) + "\n"
 
@@ -1376,37 +1387,104 @@ def call_openrouter(messages, api_key, model, timeout_s=REQUEST_TIMEOUT_S, max_t
     )
 
 
-def extract_json_object(text):
-    """Extract the first balanced JSON object from free-form model text."""
-    start = text.find("{")
-    while start != -1:
-        depth = 0
-        in_string = False
-        escaped = False
-        for index in range(start, len(text)):
-            char = text[index]
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
+def _top_level_json_spans(text):
+    """Return (spans, trailing_incomplete) for top-level {...} blocks.
+
+    #510: a single left-to-right scan. A span is recorded only when the brace
+    depth transitions 1 -> 0, so a nested object is always consumed inside
+    its parent and can never become an independent candidate. A '{' at depth
+    0 starts a block only when its first non-whitespace character is '"' or
+    '}' (object-like); otherwise it is a stray prose brace and is ignored.
+    Any block still open at EOF is therefore object-like and fails closed
+    (trailing_incomplete=True) instead of promoting a descendant.
+    """
+    spans = []
+    if not isinstance(text, str):
+        return spans, False
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    length = len(text)
+    for index, char in enumerate(text):
+        if depth == 0:
+            # Outside a block only an object-like '{' opens a candidate.
+            # Prose braces (and prose quotes) are ignored entirely.
+            if char == "{":
+                probe = index + 1
+                while probe < length and text[probe].isspace():
+                    probe += 1
+                if probe < length and text[probe] in ('"', '}'):
+                    start = index
+                    depth = 1
                     in_string = False
-                continue
-            if char == '"':
-                in_string = True
-            elif char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-                if depth == 0:
-                    try:
-                        obj = json.loads(text[start:index + 1])
-                    except json.JSONDecodeError:
-                        break
-                    return obj if isinstance(obj, dict) else None
-        start = text.find("{", start + 1)
-    return None
+                    escaped = False
+            continue
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                spans.append((start, index))
+                start = -1
+    return spans, depth > 0
+
+
+def iter_json_objects(text):
+    """Yield every valid top-level JSON object from free-form model text.
+
+    #510: nested objects are never yielded independently (see
+    _top_level_json_spans). Balanced blocks that are not valid JSON are
+    skipped; use the final-candidate helpers when the answer must be the last
+    block.
+    """
+    spans, _ = _top_level_json_spans(text)
+    for start, end in spans:
+        try:
+            obj = json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+def extract_final_json_object(text):
+    """Return (obj, error) for the FINAL top-level candidate.
+
+    #510 final-answer semantics: the LAST top-level block determines the
+    attempt. A truncated trailing block or an invalid final block is an
+    error, never a fallback to an earlier intermediate draft.
+    """
+    spans, trailing_incomplete = _top_level_json_spans(text)
+    if trailing_incomplete:
+        return None, "финальный JSON-объект обрезан"
+    if not spans:
+        return None, "ответ не содержит JSON-объекта"
+    start, end = spans[-1]
+    try:
+        obj = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None, "финальный JSON-объект невалиден"
+    return obj, None
+
+
+def extract_json_object(text):
+    """Extract the final top-level JSON object from free-form model text.
+
+    Returns None when the final candidate is invalid or truncated, so this
+    helper can never reintroduce a first-object fallback.
+    """
+    return extract_final_json_object(text)[0]
 
 
 def _validate_changes(raw):
@@ -1434,29 +1512,7 @@ def _validate_changes(raw):
     return changes
 
 
-def _canon_eligible_roles(canon):
-    """Preset ids that can realize an actionable canon addition.
-
-    The client matcher emits an "addition" decision with the eligible role on
-    each addition (and, defensively, on the decision itself); the server
-    derives the switchable preset set from both shapes.
-    """
-    roles = []
-    for key in ("eligibleRole", "eligibleRoles"):
-        value = canon.get(key)
-        if isinstance(value, str):
-            value = [value]
-        if isinstance(value, list):
-            roles.extend(role for role in value if isinstance(role, str) and role)
-    for addition in canon.get("additions") or []:
-        if isinstance(addition, dict):
-            role = addition.get("eligibleRole")
-            if isinstance(role, str) and role:
-                roles.append(role)
-    return roles
-
-
-def validate_answer(obj, catalog_ids, canon=None):
+def validate_answer(obj, catalog_ids):
     """Validate a model answer; return a normalized mode payload.
 
     Accepted shapes:
@@ -1466,12 +1522,9 @@ def validate_answer(obj, catalog_ids, canon=None):
     - {"mode":"adjust","changes":[{"control":...,"value":...}]}: 1..3 unique
       controls with in-domain string values; preset is not required.
 
-    #477 defense-in-depth: when a canon reference is present, an adjust that
-    touches a manual control must move it TO the matched row's value, and a
-    switch is refused unless the canon row is matched (or, for an actionable
-    addition, unless the preset is the addition's eligible role). Client
-    validation stays authoritative; the server never trusts the model more
-    than the client.
+    #510: the canon reference is advisory prompt context only. It is not a
+    validation input here: any structurally valid answer is accepted, and the
+    client keeps its own structural validation.
 
     Returns {"mode","preset","changes","confidence","reason"} or raises
     ValueError with corrective feedback.
@@ -1487,33 +1540,10 @@ def validate_answer(obj, catalog_ids, canon=None):
         preset = obj.get("preset")
         if not isinstance(preset, str) or preset not in catalog_ids:
             raise ValueError(f"preset '{preset}' отсутствует в каталоге; выбери id строго из каталога")
-        if canon is not None:
-            status = canon.get("status")
-            if status == "addition":
-                # #477: an actionable addition is switchable ONLY through its
-                # eligible role preset; any other preset is refused.
-                if preset not in _canon_eligible_roles(canon):
-                    raise ValueError(
-                        f"пресет {preset} не реализует дополнение канона")
-            elif status != "matched":
-                raise ValueError(
-                    "канон не определён — переключение по догадке не предлагается")
         changes = None
     else:
         preset = None
         changes = _validate_changes(obj.get("changes"))
-        if canon is not None and canon.get("status") in ("matched", "addition"):
-            vector = canon.get("vector") or {}
-            for change in changes:
-                control = change["control"]
-                if control not in CANON_MANUAL_KEYS:
-                    continue
-                expected = vector.get(control)
-                if expected is not None and change["value"] != expected:
-                    raise ValueError(
-                        "противоречит строке "
-                        f"{canon.get('matchedId')} канона: {control} должно быть "
-                        f"{expected}, предложено {change['value']}")
     confidence = obj.get("confidence", "medium")
     if confidence not in CONFIDENCE_LEVELS:
         raise ValueError("confidence должен быть low|medium|high")
@@ -1962,13 +1992,21 @@ def handle_advisor_request(data, data_dir, read_knowledge=None):
         prompt_tokens = call_result[5] if len(call_result) > 5 else None
         if not isinstance(prompt_tokens, int) or isinstance(prompt_tokens, bool):
             prompt_tokens = None
-        try:
-            answer = extract_json_object(content)
-            validated = validate_answer(
-                answer, catalog_ids, canon=context.get("canonReference"))
-        except ValueError as exc:
-            attempt_feedback = str(exc)
-            last_error = AdvisorError("invalid_answer", str(exc), status=200)
+        # #510: final-answer-only processing. Reasoning content is never read
+        # (only message.content is); within that content the LAST top-level
+        # JSON block is the answer. An invalid or truncated final block fails
+        # the attempt instead of rescuing an earlier intermediate draft.
+        # Structural validation and the catalog whitelist are unchanged.
+        answer, answer_error = extract_final_json_object(content)
+        validated = None
+        if answer is not None:
+            try:
+                validated = validate_answer(answer, catalog_ids)
+            except ValueError as exc:
+                answer_error = str(exc)
+        if validated is None:
+            attempt_feedback = answer_error or "ответ не является JSON-объектом"
+            last_error = AdvisorError("invalid_answer", attempt_feedback, status=200)
             continue
         mode = validated["mode"]
         preset = validated["preset"]

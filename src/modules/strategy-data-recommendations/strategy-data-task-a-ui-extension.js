@@ -1306,6 +1306,18 @@
         const presetId = (btn && btn.dataset && btn.dataset.slfLlmApplyPreset) || '';
         if (!presetId || typeof applyPresetAsync !== 'function') return;
         if (btn.dataset.slfApplyInFlight === '1') return;
+        // #510: independent structural re-check at the click boundary (the
+        // button data is not trusted on its own): the preset must belong to
+        // the originating request's catalog and the active registry. A
+        // missing validator fails closed.
+        const switchCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateSwitchPreset === 'function'
+            ? LLMSecondOpinion.validateSwitchPreset(presetId)
+            : null;
+        if (!switchCheck || !switchCheck.ok) {
+            UI.addParserLog('Совет LLM: пресет не прошёл структурную проверку — ничего не применено');
+            return;
+        }
         btn.dataset.slfApplyInFlight = '1';
         btn.disabled = true;
         btn.textContent = 'Применяю…';
@@ -1388,6 +1400,18 @@
         const changes = parseLlmAdjustChanges(btn);
         if (!changes || !changes.length) {
             UI.addParserLog('Совет LLM: список изменений не прочитан — ничего не применено');
+            return;
+        }
+        // #510: independent structural re-check at the click boundary. The
+        // button data is reconstructed from the DOM, so it is validated again
+        // (known controls, no duplicates, 1..3 changes, in-domain values)
+        // before any bridge call. A missing validator fails closed.
+        const changesCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateAdjustChanges === 'function'
+            ? LLMSecondOpinion.validateAdjustChanges(changes)
+            : null;
+        if (!changesCheck || !changesCheck.ok) {
+            UI.addParserLog('Совет LLM: изменения не прошли структурную проверку — ничего не применено');
             return;
         }
         const current = safeGetCurrentTactic();

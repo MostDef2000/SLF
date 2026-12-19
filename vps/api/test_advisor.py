@@ -333,6 +333,115 @@ class AdvisorTestCase(unittest.TestCase):
             return _Response(payload)
         return fake_urlopen
 
+    def test_reasoning_model_uses_final_answer_not_intermediate_json(self):
+        draft = json.dumps({"preset": "Emery_BalancedBase_v11", "reason": "draft"})
+        changes = [{"control": "build_temp", "value": "3"}]
+        final = json.dumps({"mode": "adjust", "changes": changes, "reason": "final"})
+        upstream = self._provider_payload(f"Working: {draft}\nFinal:\n```json\n{final}\n```")
+        upstream["choices"][0]["message"]["reasoning"] = draft
+        captured = []
+        with mock.patch.object(self.advisor.urllib.request, "urlopen",
+                               side_effect=self._stub_transport([upstream], captured)):
+            response = self.client.post("/api/advisor", json=self.valid_body(), headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(captured), 1)
+        payload = response.get_json()
+        self.assertEqual(payload["reason"], "final")
+        self.assertEqual(payload["changes"], changes)
+        self.assertIsNone(payload["preset"])
+        self.assertIsNone(self.read_log()[0]["llmPreset"])
+
+    def test_reasoning_json_cannot_rescue_unusable_final_answer(self):
+        draft = json.dumps({"preset": "Pep_BoxControl_bal2", "reason": "draft"})
+        for content, finish, error, budgets in [
+            ("", "stop", "empty_answer", [1200]),
+            ("", "length", "empty_answer", [1200, 2400]),
+            ('{"mode":"adjust","changes":[', "length", "invalid_answer", [1200, 1200]),
+            (f"Working: {draft}\nFinal: {{\"mode\":\"adjust\",\"changes\":[", "length",
+             "invalid_answer", [1200, 1200]),
+            (f'Working: {draft}\nFinal: {{"mode":"switch","preset":"unknown-preset"}}', "stop",
+             "invalid_answer", [1200, 1200]),
+        ]:
+            with self.subTest(content=content, finish=finish):
+                upstream = self._provider_payload(content, finish_reason=finish)
+                upstream["choices"][0]["message"]["reasoning"] = draft
+                captured = []
+                with mock.patch.object(self.advisor.urllib.request, "urlopen",
+                                       side_effect=self._stub_transport([upstream], captured)), \
+                        mock.patch.object(self.advisor.time, "sleep"):
+                    response = self.client.post("/api/advisor", json=self.valid_body(), headers=self.auth)
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(response.get_json()["errorKind"], error)
+                self.assertNotIn("adviceId", response.get_json())
+                self.assertEqual([call["max_tokens"] for call in captured], budgets)
+                self.assertEqual(self.read_log()[-1]["outcome"], "error")
+
+    def _reasoning_with_truncated_outer_object(self):
+        draft = {"preset": "Pep_BoxControl_bal2", "reason": "draft"}
+        nested = {"mode": "switch", "preset": "Pep_BoxControl_bal2",
+                  "confidence": "high", "reason": "nested"}
+        text = f'Working: {json.dumps(draft)}\nFinal: {{"wrapper": {json.dumps(nested)}'
+        return text, draft
+
+    def test_truncated_outer_object_does_not_expose_nested_candidate(self):
+        text, draft = self._reasoning_with_truncated_outer_object()
+        with self.subTest(api="final"):
+            final, error = self.advisor.extract_final_json_object(text)
+            self.assertIsNone(final)
+            self.assertTrue(error)
+        with self.subTest(api="iterator"):
+            self.assertEqual(list(self.advisor.iter_json_objects(text)), [draft])
+
+    def test_truncated_outer_object_retries_then_rejects_advice(self):
+        text, _ = self._reasoning_with_truncated_outer_object()
+        upstream = self._provider_payload(text, finish_reason="length")
+        captured = []
+        with mock.patch.object(self.advisor.urllib.request, "urlopen",
+                               side_effect=self._stub_transport([upstream], captured)), \
+                mock.patch.object(self.advisor.time, "sleep"):
+            response = self.client.post("/api/advisor", json=self.valid_body(), headers=self.auth)
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.get_json()["errorKind"], "invalid_answer")
+        self.assertNotIn("adviceId", response.get_json())
+        self.assertEqual(len(captured), 2)
+        record, = self.read_log()
+        self.assertEqual(record["outcome"], "error")
+        self.assertEqual(record["errorKind"], "invalid_answer")
+        self.assertIsNone(record["llmPreset"])
+
+    def test_balanced_parent_yields_only_top_level_candidate(self):
+        parent = {"wrapper": {"mode": "switch", "preset": "Pep_BoxControl_bal2",
+                              "reason": "nested"}}
+        text = f"Final: {json.dumps(parent)}"
+        self.assertEqual(list(self.advisor.iter_json_objects(text)), [parent])
+        self.assertEqual(self.advisor.extract_final_json_object(text), (parent, None))
+
+    def test_stray_prose_brace_does_not_hide_final_candidate(self):
+        answer = {"mode": "switch", "preset": "Pep_BoxControl_bal2", "reason": "final"}
+        text = f"Prose mentions a stray {{ brace.\nFinal: {json.dumps(answer)}"
+        self.assertEqual(list(self.advisor.iter_json_objects(text)), [answer])
+        self.assertEqual(self.advisor.extract_final_json_object(text), (answer, None))
+
+    def test_early_parse_error_in_unmatched_outer_object_does_not_promote_nested_answer(self):
+        text = ('Final: {"wrapper": oops '
+                '{"mode":"switch","preset":"Pep_BoxControl_bal2","confidence":"high","reason":"nested"}')
+        with self.subTest(api="final"):
+            final, error = self.advisor.extract_final_json_object(text)
+            self.assertIsNone(final)
+            self.assertTrue(error)
+        with self.subTest(api="iterator"):
+            self.assertEqual(list(self.advisor.iter_json_objects(text)), [])
+        with self.subTest(api="http"):
+            captured = []
+            with mock.patch.object(self.advisor.urllib.request, "urlopen",
+                                   side_effect=self._stub_transport([self._provider_payload(text)], captured)), \
+                    mock.patch.object(self.advisor.time, "sleep"):
+                response = self.client.post("/api/advisor", json=self.valid_body(), headers=self.auth)
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(response.get_json()["errorKind"], "invalid_answer")
+            self.assertNotIn("adviceId", response.get_json())
+            self.assertEqual(len(captured), 2)
+
     def test_serialized_max_tokens_1200_without_dialog(self):
         # #471: a request without a dialog serializes the base budget.
         answer = json.dumps(
@@ -2067,6 +2176,34 @@ class AdvisorApplyTestCase(unittest.TestCase):
         # apply.at must be a valid ISO-8601 timestamp.
         datetime.datetime.fromisoformat(log[0]["apply"]["at"])
 
+    def test_apply_distinguishes_confirmed_failed_and_unrecorded_in_both_modes(self):
+        records = []
+        for mode in ("switch", "adjust"):
+            for state in ("confirmed", "failed", "unrecorded"):
+                records.append({
+                    "id": f"{mode}-{state}", "mode": mode, "outcome": "ok",
+                    "llmPreset": "Pep_BoxControl_bal2" if mode == "switch" else None,
+                    "changes": [{"control": "build_temp", "value": "3"}] if mode == "adjust" else None,
+                })
+        self.seed_log(records)
+        for record in records:
+            if record["id"].endswith("-unrecorded"):
+                continue
+            response = self.client.post("/api/advisor_apply", json={
+                "adviceId": record["id"], "ok": record["id"].endswith("-confirmed"),
+            }, headers=self.auth)
+            self.assertEqual(response.status_code, 200)
+        saved = self.read_log()
+        self.assertEqual([r["id"] for r in saved], [r["id"] for r in records])
+        for before, after in zip(records, saved):
+            with self.subTest(advice_id=after["id"]):
+                facts = dict(after)
+                if after["id"].endswith("-unrecorded"):
+                    self.assertNotIn("apply", facts)
+                else:
+                    self.assertIs(facts.pop("apply")["ok"], after["id"].endswith("-confirmed"))
+                self.assertEqual(facts, before, "apply reporting does not rewrite the advice or invent a preset")
+
     def test_apply_unknown_id_is_404(self):
         self.seed_log([{"id": "abc123", "outcome": "ok"}])
         response = self.client.post(
@@ -3076,6 +3213,8 @@ class AdvisorModesTestCase(unittest.TestCase):
                                    "value для corner"),
             "non_string_value": ([{"control": "def_line", "value": 2}],
                                  "value для def_line"),
+            "oversized_value": ([{"control": "def_line", "value": "1" * 5000}],
+                                "value для def_line"),
             "duplicate_control": ([{"control": "def_line", "value": "2"},
                                    {"control": "def_line", "value": "3"}],
                                   "повторяется"),
@@ -3243,13 +3382,7 @@ class AdvisorModesTestCase(unittest.TestCase):
 
 
 class AdvisorCanonReferenceTestCase(unittest.TestCase):
-    """#477: the canon manual is its own structured channel.
-
-    Validated fail-closed (400), bounded, rendered as a distinct prompt section
-    that never touches «Подсказки тренеров», and enforced server-side as
-    defense-in-depth (adjust must match the selected row; a switch is refused
-    when the canon is unresolved). Client validation stays authoritative.
-    """
+    """#477/#510: bounded, distinct prompt context, not an action constraint."""
 
     @classmethod
     def setUpClass(cls):
@@ -3480,7 +3613,8 @@ class AdvisorCanonReferenceTestCase(unittest.TestCase):
         self.assertIn("приоритет 011", user)
         self.assertIn("Легенда канона:", user)
         self.assertIn("Доказательства сопоставления: flank:right; need_goal", user)
-        self.assertIn("для сопоставленной ситуации строка канона авторитетна", user)
+        self.assertIn("Канон — справочный контекст, а не запрет", user)
+        self.assertNotIn("ТОЛЬКО к значениям", user)
         # Distinct channel: after the coach-hints line and before the catalog,
         # never folded into the «Подсказки тренеров:» line itself.
         hints_index = user.index("Подсказки тренеров:")
@@ -3505,27 +3639,19 @@ class AdvisorCanonReferenceTestCase(unittest.TestCase):
 
     # -- answer validation ---------------------------------------------------
 
-    def test_adjust_contradicting_the_matched_row_is_rejected(self):
-        canon = self.wire_context(
-            dict(self.valid_body(), canonReference=self.matched_reference())
-        )["canonReference"]
-        catalog_ids = {"Emery_BalancedBase_v11", "Pep_BoxControl_bal2"}
-        with self.assertRaises(ValueError):
-            self.advisor.validate_answer({
-                "mode": "adjust",
-                "changes": [{"control": "build_type", "value": "1"}],
-                "confidence": "high",
-                "reason": "пробуем иначе",
-            }, catalog_ids, canon=canon)
-        # Moving the same control TO the row's value is accepted.
-        validated = self.advisor.validate_answer({
-            "mode": "adjust",
-            "changes": [{"control": "build_type", "value": "3"}],
-            "confidence": "high",
-            "reason": "к строке канона",
-        }, catalog_ids, canon=canon)
-        self.assertEqual(validated["changes"],
-                         [{"control": "build_type", "value": "3"}])
+    def assert_endpoint_accepts(self, body, answer):
+        answer = dict(answer, confidence="high", reason="по ситуации")
+        with mock.patch.object(self.advisor, "call_openrouter",
+                               return_value=(json.dumps(answer), 5)) as provider, \
+                mock.patch.object(self.advisor.time, "sleep"):
+            response = self.client.post("/api/advisor", json=body, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(provider.call_count, 1)
+        payload = response.get_json()
+        self.assertTrue(payload["available"])
+        for key, value in answer.items():
+            self.assertEqual(payload[key], value)
+        return payload
 
     def addition_reference(self):
         return {
@@ -3565,71 +3691,31 @@ class AdvisorCanonReferenceTestCase(unittest.TestCase):
             "entryConditions": ["press_fatigue", "no_urgent_chase"],
         }])
 
-    def test_addition_allows_switch_to_eligible_role_and_adjust(self):
-        canon = self.wire_context(
-            dict(self.valid_body(), canonReference=self.addition_reference())
-        )["canonReference"]
-        catalog_ids = {
-            "Emery_BalancedBase_v11",
-            "Pep_BoxControl_bal2",
-            "Guardiola_PressCooldown_v11",
-        }
-        # A switch to the addition's eligible role preset is actionable.
-        validated = self.advisor.validate_answer({
-            "mode": "switch",
-            "preset": "Guardiola_PressCooldown_v11",
-            "confidence": "high",
-            "reason": "реализует дополнение канона",
-        }, catalog_ids, canon=canon)
-        self.assertEqual(validated["mode"], "switch")
-        self.assertEqual(validated["preset"], "Guardiola_PressCooldown_v11")
-        # Any other preset is refused: only the eligible role realizes it.
-        with self.assertRaises(ValueError):
-            self.advisor.validate_answer({
-                "mode": "switch",
-                "preset": "Emery_BalancedBase_v11",
-                "confidence": "high",
-                "reason": "по догадке",
-            }, catalog_ids, canon=canon)
-        # An addition carries no manual vector, so a well-formed adjust passes.
-        adjusted = self.advisor.validate_answer({
-            "mode": "adjust",
-            "changes": [{"control": "press_intense", "value": "1"}],
-            "confidence": "medium",
-            "reason": "в духе дополнения",
-        }, catalog_ids, canon=canon)
-        self.assertEqual(adjusted["changes"],
-                         [{"control": "press_intense", "value": "1"}])
+    def test_addition_allows_catalog_switches_and_adjust(self):
+        body = dict(self.valid_body(), canonReference=self.addition_reference())
+        body["presetCatalog"].append({"id": "Guardiola_PressCooldown_v11", "label": "Cooldown"})
+        for preset in ("Guardiola_PressCooldown_v11", "Pep_BoxControl_bal2"):
+            with self.subTest(preset=preset):
+                self.assert_endpoint_accepts(body, {"mode": "switch", "preset": preset})
+        self.assert_endpoint_accepts(body, {
+            "mode": "adjust", "changes": [{"control": "press_intense", "value": "1"}],
+        })
 
-    def test_switch_is_refused_when_canon_is_unresolved(self):
-        canon = self.wire_context(dict(
-            self.valid_body(),
-            canonReference={"status": "ambiguous", "missingInputs": ["intended_approach"]},
-        ))["canonReference"]
-        catalog_ids = {"Emery_BalancedBase_v11", "Pep_BoxControl_bal2"}
-        with self.assertRaises(ValueError):
-            self.advisor.validate_answer({
-                "mode": "switch",
-                "preset": "Pep_BoxControl_bal2",
-                "confidence": "high",
-                "reason": "по догадке",
-            }, catalog_ids, canon=canon)
+    def test_switch_is_accepted_when_canon_is_unresolved(self):
+        for status in ("ambiguous", "missing_inputs", "no_match"):
+            with self.subTest(status=status):
+                body = dict(self.valid_body(), canonReference={"status": status})
+                self.assert_endpoint_accepts(body, {"mode": "switch", "preset": "Pep_BoxControl_bal2"})
 
-    def test_endpoint_rejects_contradictory_adjust_after_retry(self):
-        body = self.valid_body()
-        body["canonReference"] = self.matched_reference()
-        contradictory = json.dumps({
-            "mode": "adjust",
-            "changes": [{"control": "style", "value": "1"}],
-            "confidence": "high",
-            "reason": "против строки",
-        }, ensure_ascii=False)
-        with mock.patch.object(
-                self.advisor, "call_openrouter",
-                return_value=(contradictory, 5)):
-            response = self.client.post("/api/advisor", json=body, headers=self.auth)
-        self.assertEqual(response.status_code, 502)
-        self.assertEqual(response.get_json()["errorKind"], "invalid_answer")
+    def test_matched_canon_accepts_aligned_and_contradictory_adjustments(self):
+        body = dict(self.valid_body(), canonReference=self.matched_reference())
+        for control, value in (("build_type", "3"), ("build_type", "1"), ("style", "1")):
+            with self.subTest(control=control, value=value):
+                payload = self.assert_endpoint_accepts(body, {
+                    "mode": "adjust", "changes": [{"control": control, "value": value}],
+                })
+                self.assertIsNone(payload["preset"])
+                self.assertIsNone(payload["presetLabel"])
 
 
 if __name__ == "__main__":
