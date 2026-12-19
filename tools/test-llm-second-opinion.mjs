@@ -55,9 +55,9 @@ function makeDocument({ withPanel = true } = {}) {
     };
 }
 
-function loadModule({ withPanel = true } = {}) {
+function loadModule({ withPanel = true, registry } = {}) {
     const document = makeDocument({ withPanel });
-    const context = { console, document };
+    const context = { console, document, SLFActivePresetRegistry: registry };
     context.window = context;
     context.globalThis = context;
     vm.createContext(context);
@@ -84,7 +84,7 @@ const PROTECTED_SWITCH_REASON = 'Локальная оценка ситуаци�
 const PROTECTED_PARTIAL_SWITCH_REASON = 'Локальная оценка: подходит пресет Emery Balanced Base.';
 const PROTECTED_ADJUST_REASON = 'Локальная оценка ситуации «active_control»: точечная подстройка corner: 2.';
 const MALFORMED_CHANGE_REASON = 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.';
-const MALFORMED_PRESET_REASON = 'Локальная оценка: Не применено — выбранный пресет не реализует строку 8 канона точно.';
+const MALFORMED_PRESET_REASON = 'Локальная оценка: Не применено — выбранный пресет недоступен в текущем каталоге.';
 const CURRENT_PRESET_NO_OP_REASON = 'Локальная оценка ситуации «Взлом автобуса»: модель согласна с текущим пресетом — менять нечего.';
 const ROLE_PARAPHRASE = 'Пусть фланговый защитник давит первым, а второй фланговый исполнитель отвечает за стандартные положения.';
 
@@ -290,7 +290,8 @@ function makeSnapshot() {
 
 // --- 3. escaping -------------------------------------------------------------
 {
-    const { LLM } = loadModule();
+    const { LLM, context } = loadModule();
+    context.SLFActivePresetRegistry = { active: ['x', 'a"b<c>&d'] };
     const html = LLM.renderAnswer({
         available: true,
         presetLabel: '<script>alert(1)</script>',
@@ -596,7 +597,7 @@ function projectFixture(answer, options = {}) {
     return { LLM, payload, projected, raw: answer };
 }
 
-// #493: exercise insertion with an already full legacy evidence budget.
+// #510: factual evidence keeps its full bounded budget without switch instructions.
 {
     const decision = makeRow8CanonDecision();
     const legacyEvidence = Array.from({ length: 21 }, (_, i) => `Основание ${i}`);
@@ -606,21 +607,15 @@ function projectFixture(answer, options = {}) {
         snapshot: makeSnapshot(), ruleDecision: { ...decision, finalTactic: { canon } }, registry
     });
 
-    for (const [reference, note] of [
-        [canon, 'Точного switch для строки 8 нет — переключение запрещено, предлагай adjust.'],
-        [makeRow1Canon(canon), 'Точный switch для строки 1: Emery_BalancedBase_v11.']
-    ]) {
-        test(`#493 row ${reference.id}: exact-switch note leads bounded payload evidence`, () => {
+    for (const reference of [canon, makeRow1Canon(canon)]) {
+        test(`#510 row ${reference.id}: payload preserves bounded factual evidence`, () => {
             const { LLM } = loadModule();
             const { evidence } = build(LLM, reference, REAL_REGISTRY).canonReference;
-            assert.equal(evidence[0], note);
-            assert.ok(evidence[0].length <= 120);
-            assert.ok(evidence.length <= 20);
-            assert.deepEqual(Array.from(evidence.slice(1)), legacyEvidence.slice(0, 19));
+            assert.deepEqual(Array.from(evidence), legacyEvidence.slice(0, 20));
         });
     }
 
-    test('#493 evidence advertises matching exact contracts, not control or priority drift', () => {
+    test('#510 preset control and priority differences do not alter reference evidence', () => {
         const { LLM } = loadModule();
         const exact = { canon: { row: 8, variant: 'default', exact: true } };
         const matching = { ...canon.vector, priority: [] };
@@ -634,7 +629,7 @@ function projectFixture(answer, options = {}) {
             }
         };
         const { evidence } = build(LLM, canon, registry).canonReference;
-        assert.equal(evidence[0], 'Точный switch для строки 8: Match.');
+        assert.deepEqual(Array.from(evidence), legacyEvidence.slice(0, 20));
     });
 
     test('#493 legacy canon evidence remains byte-identical without eligibility context', () => {
@@ -716,17 +711,18 @@ function projectFixture(answer, options = {}) {
 
     const canonDecision = makeRow8CanonDecision();
     const differentPreset = 'Guardiola_PositionalSiege_v11';
-    const rejectionText = /Не применено|канона/;
+    const rejectionText = /Не применено|Совет не применён/;
+    const unavailablePreset = 'retired-preset';
     const emery = rawSwitch.preset;
     for (const [name, applied, recommended, preset, reason] of [
-        ['applied preset despite different recommendation', emery, differentPreset, emery, CURRENT_PRESET_NO_OP_REASON],
-        ['applied preset without recommendation', emery, null, emery, CURRENT_PRESET_NO_OP_REASON],
-        ['different non-exact preset', emery, emery, differentPreset, MALFORMED_PRESET_REASON],
-        ['recommendation is not the applied preset', emery, differentPreset, differentPreset, MALFORMED_PRESET_REASON],
-        ['missing applied preset cannot fall back to recommendation', null, differentPreset, differentPreset, MALFORMED_PRESET_REASON]
+        ['applied preset despite different recommendation', unavailablePreset, differentPreset, unavailablePreset, CURRENT_PRESET_NO_OP_REASON],
+        ['applied preset without recommendation', unavailablePreset, null, unavailablePreset, CURRENT_PRESET_NO_OP_REASON],
+        ['unknown preset', emery, emery, unavailablePreset, MALFORMED_PRESET_REASON],
+        ['recommendation is not the applied preset', emery, unavailablePreset, unavailablePreset, MALFORMED_PRESET_REASON],
+        ['missing applied preset cannot fall back to recommendation', null, unavailablePreset, unavailablePreset, MALFORMED_PRESET_REASON]
     ]) {
         test(`#493 row 8 projection: ${name}`, () => {
-            const presetLabel = preset === emery ? rawSwitch.presetLabel : 'Guardiola Positional Siege';
+            const presetLabel = 'Retired preset label';
             const ruleDecision = {
                 ...canonDecision,
                 action: { ...canonDecision.action, preset: recommended },
@@ -740,17 +736,17 @@ function projectFixture(answer, options = {}) {
             assert.equal(payload.ruleDecision.preset, recommended);
             assert.equal(projected.reason, reason);
             assert.equal(projected.reasonLocal, true);
-            assert.equal(projected.mode, 'info', 'canon-blocked switch is non-actionable');
-            assert.ok(!Object.prototype.hasOwnProperty.call(projected, 'preset'), 'canon-blocked preset is stripped');
-            assert.ok(!Object.hasOwn(projected, 'presetLabel'), 'canon-blocked preset label is stripped');
+            assert.equal(projected.mode, 'info', 'unavailable switch is non-actionable');
+            assert.ok(!Object.hasOwn(projected, 'preset'), 'unavailable preset is stripped');
+            assert.ok(!Object.hasOwn(projected, 'presetLabel'), 'unavailable preset label is stripped');
             assert.ok(!projected.reason.includes(presetLabel), 'rejected preset label is not echoed');
             const html = LLM.renderAnswer(projected, { payload });
             assert.ok(html.includes(reason), 'fixed local message is rendered');
             assert.doesNotMatch(html, reason === CURRENT_PRESET_NO_OP_REASON ? rejectionText : /менять нечего/,
                 'the opposite outcome never renders');
-            assert.ok(!html.includes(presetLabel) && !html.includes(preset), 'canon-blocked preset never reaches the panel');
+            assert.ok(!html.includes(presetLabel) && !html.includes(preset), 'unavailable preset never reaches the panel');
             assert.ok(!html.includes('slf-llm-apply-btn') && !html.includes('slf-llm-apply-adjust'),
-                'canon-blocked switch exposes no apply control');
+                'unavailable switch exposes no apply control');
         });
     }
 
@@ -759,10 +755,10 @@ function projectFixture(answer, options = {}) {
     const schema = row8.schema;
     const addition = { schema, status: 'addition', eligibleRole, situationText: 'Прессинг-усталость' };
     for (const canon of [addition, ...['ambiguous', 'missing_inputs', 'no_match'].map(status => ({ schema, status }))]) {
-        test(`#493 ${canon.status}: ineligible proposed preset already applied is a no-op`, () => {
-            const ruleDecision = { ...canonDecision, finalTactic: { canon } };
-            const { LLM, projected, payload } = projectFixture(rawSwitch, { ruleDecision });
-            assert.equal(payload.currentPreset, rawSwitch.preset);
+        test(`#510 ${canon.status}: unavailable preset already applied is a no-op`, () => {
+            const ruleDecision = { ...canonDecision, telemetry: { currentPreset: unavailablePreset }, finalTactic: { canon } };
+            const { LLM, projected, payload } = projectFixture({ ...rawSwitch, preset: unavailablePreset }, { ruleDecision });
+            assert.equal(payload.currentPreset, unavailablePreset);
             assert.equal(payload.canonReference.status, canon.status);
             const situation = canon.situationText || 'active_control';
             const reason = `Локальная оценка ситуации «${situation}»: модель согласна с текущим пресетом — менять нечего.`;
@@ -777,7 +773,9 @@ function projectFixture(answer, options = {}) {
 
     for (const [name, canon, preset, presetLabel] of [
         ['eligible addition', addition, eligibleRole, 'Guardiola Press Cooldown'],
-        ['exact row 1', makeRow1Canon(row8), emery, rawSwitch.presetLabel]
+        ['exact row 1', makeRow1Canon(row8), emery, rawSwitch.presetLabel],
+        ['non-exact row 8', row8, differentPreset, 'Guardiola Positional Siege'],
+        ['outside addition role', addition, emery, rawSwitch.presetLabel]
     ]) {
         test(`#493 ${name}: valid proposed preset already applied stays actionable`, () => {
             const ruleDecision = {
@@ -822,10 +820,10 @@ function projectFixture(answer, options = {}) {
 // the server reports it, and keep the legacy `<model> · <latency>` rendering
 // exactly as-is when it does not (older server / upstream payload without it).
 {
-    const { LLM } = loadModule();
+    const { LLM } = loadModule({ registry: REAL_REGISTRY });
     const base = {
         available: true,
-        preset: 'x',
+        preset: 'Emery_BalancedBase_v11',
         presetLabel: 'L',
         confidence: 'high',
         reason: 'r',
@@ -1061,6 +1059,14 @@ function makeAdjustButton(changes, adviceId = '') {
         },
         disabled: false,
         textContent: 'Применить изменения'
+    };
+}
+
+function makeSwitchButton(preset, adviceId) {
+    return {
+        dataset: { slfLlmApplyPreset: preset, slfLlmApplyAdviceId: adviceId },
+        disabled: false,
+        textContent: 'Применить пресет'
     };
 }
 
@@ -1302,16 +1308,20 @@ function lastNodeHtml(run, id) {
             apply: false
         },
         {
-            name: 'canon-blocked current preset is a no-op',
+            name: 'unavailable current preset is a no-op',
             advisorAnswer: {
                 available: true, adviceId: 'adv-canon-ui', mode: 'switch',
-                preset: 'Emery_BalancedBase_v11', presetLabel: 'Emery Balanced Base',
+                preset: 'retired-preset', presetLabel: 'Retired preset label',
                 confidence: 'medium', reason: ROLE_PARAPHRASE, model: 'm', latencyMs: 100
             },
-            ruleDecision: { ...makeRow8CanonDecision(), action: { preset: 'Guardiola_PositionalSiege_v11' } },
-            appliedPreset: 'Emery_BalancedBase_v11',
+            ruleDecision: {
+                ...makeRow8CanonDecision(),
+                action: { preset: 'Guardiola_PositionalSiege_v11' },
+                telemetry: { currentPreset: 'retired-preset' }
+            },
+            appliedPreset: 'retired-preset',
             reason: CURRENT_PRESET_NO_OP_REASON,
-            absent: ['Emery Balanced Base', 'Emery_BalancedBase_v11', 'Не применено', 'канона'],
+            absent: ['Retired preset label', 'retired-preset', 'Не применено', 'канона'],
             apply: false
         },
         {
@@ -1668,11 +1678,11 @@ function lastNodeHtml(run, id) {
 
 // --- 12. #461: renderAnswer partial marker -----------------------------------
 {
-    const { LLM } = loadModule();
+    const { LLM } = loadModule({ registry: REAL_REGISTRY });
     const answer = {
         available: true,
         adviceId: 'adv-1',
-        preset: 'x',
+        preset: 'Emery_BalancedBase_v11',
         presetLabel: 'L',
         confidence: 'high',
         reason: 'r',
@@ -1804,20 +1814,20 @@ function lastNodeHtml(run, id) {
 }
 
 // --- 15. #465: renderAnswer adjust vs switch/legacy --------------------------
-{
-    const { LLM } = loadModule();
+test('#465/#510: rendered modes, escaping, structural refusal and legacy parity', () => {
+    const { LLM } = loadModule({ registry: REAL_REGISTRY });
     const baseAnswer = {
         available: true, adviceId: 'adv-9', confidence: 'low',
         reason: 'сдвинь прессинг', model: 'm', latencyMs: 1200
     };
     const adjustAnswer = {
         ...baseAnswer, mode: 'adjust', preset: null, presetLabel: null,
-        changes: [{ control: 'press_intense', value: '5' }, { control: 'style', value: '4<&"' }]
+        changes: [{ control: 'press_intense', value: '5' }, { control: 'style', value: '4' }]
     };
     const adjustHtml = LLM.renderAnswer(adjustAnswer);
     assert.ok(adjustHtml.includes('Точечная подстройка'), `adjust heading rendered: ${adjustHtml}`);
     assert.ok(adjustHtml.includes('press_intense: 5'), 'first change rendered');
-    assert.ok(adjustHtml.includes('style: 4&lt;&amp;&quot;'), 'change value escaped');
+    assert.ok(adjustHtml.includes('style: 4'), 'second valid change rendered');
     assert.ok(adjustHtml.includes('id="slf-llm-apply-adjust"'), 'adjust apply button rendered');
     assert.ok(adjustHtml.includes('data-slf-llm-apply-advice-id="adv-9"'), 'advice id carried');
     assert.ok(!adjustHtml.includes('slf-llm-apply-btn'), 'no preset apply button for adjust');
@@ -1836,6 +1846,11 @@ function lastNodeHtml(run, id) {
         ...adjustAnswer, changes: [{ control: 'shot', value: '3' }], reason: '<b>odd</b>'
     });
     assert.ok(hostileAdjust.includes('&lt;b&gt;odd&lt;/b&gt;'), 'adjust reason escaped');
+    const malformedAdjust = LLM.renderAnswer({
+        ...adjustAnswer, changes: [{ control: 'style', value: '4<&"' }]
+    });
+    assert.match(malformedAdjust, /Совет не применён/);
+    assert.doesNotMatch(malformedAdjust, /4<&"|slf-llm-apply-adjust/);
 
     // mode absent but changes present: still the adjust rendering.
     const changesOnly = LLM.renderAnswer({
@@ -1858,7 +1873,7 @@ function lastNodeHtml(run, id) {
     const { mode: _mode, ...legacyAnswer } = switchAnswer;
     assert.equal(LLM.renderAnswer(legacyAnswer), switchHtml,
         'legacy no-mode answer renders byte-identically to an explicit switch');
-}
+});
 
 // --- 16. #465: the UI request sends the current slider vector ----------------
 {
@@ -1972,6 +1987,98 @@ function lastNodeHtml(run, id) {
     await flushAsync();
     assert.ok(noBridge.logs.some(line => line.includes('мост управления тактикой недоступен')),
         `unavailable bridge reported honestly: ${JSON.stringify(noBridge.logs)}`);
+}
+
+await test('#510: forged click data is rejected before the UI bridge or reporting', async () => {
+    const run = makeUiContext();
+    const calls = [];
+    run.context.getCurrentTactic = () => ({ def_line: '2', priority: [] });
+    run.context.STATE.tacticControlBridge = { applyTacticObject: async (...args) => calls.push(args) };
+    run.context.applyPresetAsync = async preset => calls.push(preset);
+    await run.llmButton.onclick(); // Establish the request catalog before tampering with button data.
+    const valid = { control: 'def_line', value: '3' };
+    for (const [selector, button] of [
+        ['#slf-llm-apply-btn', makeSwitchButton('unknown-preset', 'forged')],
+        ...[
+            [valid, { control: 'unknown-control', value: '1' }],
+            [valid, { ...valid, value: '1' }],
+            [{ ...valid, value: '4' }],
+            [{ ...valid, value: '1'.repeat(5000) }],
+            [valid, ...['press_line', 'def_width', 'style'].map(control => ({ control, value: '1' }))]
+        ].map(changes => ['#slf-llm-apply-adjust', makeAdjustButton(changes, 'forged')])
+    ]) {
+        const priorLogs = run.logs.length;
+        dispatchDelegatedClick(run, selector, button);
+        await flushAsync();
+        assert.deepEqual(calls, [], `${selector} did not attempt a write`);
+        assert.equal(button.disabled, false);
+        assert.match(run.logs.slice(priorLogs).join('\n'), /структурную проверку — ничего не применено/);
+        assert.equal(run.advisorCalls.filter(call => call.collection === 'advisor_apply').length, 0);
+    }
+});
+
+for (const mode of ['switch', 'adjust']) for (const outcome of ['confirmed', 'rolled back', 'report lost']) {
+    await test(`#510 ${mode}: ${outcome}`, async () => {
+        const switchMode = mode === 'switch';
+        const rolledBack = outcome === 'rolled back';
+        const preset = 'Emery_BalancedBase_v11';
+        const changes = [{ control: 'build_temp', value: '3' }]; // Row 8 suggests 1.
+        const adviceId = `adv-${mode}`;
+        const run = makeUiContext({
+            ruleDecision: makeRow8CanonDecision(),
+            advisorAnswer: {
+                available: true, mode, adviceId, confidence: 'high', reason: 'по ситуации',
+                ...(switchMode ? { preset, presetLabel: 'Emery Balanced Base' } : { changes })
+            }
+        });
+        const vector = { build_temp: '3', priority: ['left'] };
+        const writes = [];
+        const recorded = [];
+        const presetEvents = [];
+        Object.assign(run.context, {
+            debugWarn() {},
+            EventTracker: { savePresetEvent: id => presetEvents.push(id) },
+            PresetStorage: { getAllPresets: () => ({ [preset]: vector }), getAllLabels: () => ({ [preset]: preset }) },
+            getCurrentTactic: () => ({ build_temp: '2', priority: ['left'] })
+        });
+        if (switchMode) vm.runInContext(read('src/modules/tactics-presets/tactic-control-engine.js'), run.context);
+        run.context.STATE.tacticControlBridge = {
+            applyTacticObject: async (tactic, options) => {
+                writes.push({ tactic, options });
+                return rolledBack
+                    ? { ok: false, failures: [], mismatches: ['build_temp'], reason: 'post_apply_rolled_back', rolledBack: true }
+                    : { ok: true, failures: [], mismatches: [], tactic };
+            }
+        };
+        const request = run.context.Api.postJson;
+        run.context.Api.postJson = async (collection, payload) => {
+            const result = await request(collection, payload);
+            if (collection === 'advisor_apply') {
+                if (outcome === 'report lost') throw new Error('test delivery failure');
+                recorded.push(payload);
+            }
+            return result;
+        };
+        await run.llmButton.onclick();
+        const selector = switchMode ? '#slf-llm-apply-btn' : '#slf-llm-apply-adjust';
+        assert.ok(lastNodeHtml(run, 'slf-llm-second-opinion-answer').includes(`id="${selector.slice(1)}"`),
+            'valid advice that differs from row 8 renders an apply control');
+        assert.deepEqual(writes, [], 'render never applies');
+        const button = switchMode ? makeSwitchButton(preset, adviceId) : makeAdjustButton(changes, adviceId);
+        dispatchDelegatedClick(run, selector, button);
+        await flushAsync();
+        assert.equal(writes.length, 1);
+        assert.equal(JSON.stringify(writes[0].tactic), JSON.stringify(vector));
+        assert.equal(writes[0].options.strict, true);
+        assert.equal(button.disabled, !rolledBack);
+        assert.equal(button.textContent.includes('подтверждено в интерфейсе'), !rolledBack);
+        if (rolledBack) assert.match(run.logs.join('\n'), /post_apply_rolled_back/);
+        const events = run.advisorCalls.filter(call => call.collection === 'advisor_apply');
+        assert.equal(JSON.stringify(events.map(call => call.payload)), JSON.stringify([{ adviceId, ok: !rolledBack }]));
+        assert.equal(recorded.length, outcome === 'report lost' ? 0 : 1);
+        assert.equal(run.logs.some(line => line.includes('Событие применения не доставлено на сервер')), outcome === 'report lost');
+        assert.deepEqual(presetEvents, switchMode && !rolledBack ? [preset] : [], 'adjust does not invent a preset event');
+    });
 }
 
 console.log('test-llm-second-opinion: inline assertions passed');

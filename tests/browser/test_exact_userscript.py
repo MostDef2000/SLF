@@ -146,13 +146,15 @@ def fixture_server():
 
 
 def browser_init_script(api_mode: str, advisor_preset: str = "Emery_BalancedBase_v11") -> str:
-    # Return an available switch to a real registry preset, so the exact
-    # bundle decides whether the proposed switch is actionable.
+    # Return a switch recommendation; the bundle decides whether it is actionable.
     advisor_answer = json.dumps({
         "available": True,
         "adviceId": "e2e-advice-123",
         "preset": advisor_preset,
-        "presetLabel": "Emery Balanced Base" if advisor_preset == "Emery_BalancedBase_v11" else "Guardiola Positional Siege",
+        "presetLabel": {
+            "Emery_BalancedBase_v11": "Emery Balanced Base",
+            "Guardiola_PositionalSiege_v11": "Guardiola Positional Siege",
+        }.get(advisor_preset, "Retired fixture preset"),
         "confidence": "high",
         "reason": "Тестовый совет",
         "model": "test-model",
@@ -305,7 +307,7 @@ def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: st
         page.goto(base_url + path, wait_until="domcontentloaded")
         if name == "owned-live":
             page.evaluate("document.querySelector('.score_board').innerHTML = '<div class=\"indarkbig\"><span>1</span><span>0</span></div>'")
-        row8_advisor_case = name in ("owned-live", "fm2026-compact-recommendation", "fm2026-compact-different-preset-rejected")
+        row8_advisor_case = name == "owned-live" or name.startswith("fm2026-compact-")
         if row8_advisor_case:
             seed_applied_emery_preset(page)
         if name == "finished-ambiguous":
@@ -321,11 +323,14 @@ def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: st
             # the real registry signature so it detects the already-set DOM
             # controls without stubbing the decision or rewriting the payload.
             page.evaluate(
-                """id => {
-                    window.SLFCurrentActionHintEngine.TACTIC_SIGNATURES[id] =
-                        window.SLFActivePresetRegistry.presets[id];
+                """([emery, current]) => {
+                    const engine = window.SLFCurrentActionHintEngine;
+                    engine.TACTIC_SIGNATURES[current] = window.SLFActivePresetRegistry.presets[emery];
+                    // The retired fixture id is detectable, not selectable in
+                    // the advisor's active registry or request catalog.
+                    if (current !== emery) engine.ACTIVE_PRESETS = [current, ...engine.ACTIVE_PRESETS];
                 }""",
-                RELEASE_PRESET_ID,
+                [RELEASE_PRESET_ID, RETIRED_PRESET_ID if name == "fm2026-compact-unavailable-current-no-op" else RELEASE_PRESET_ID],
             )
         assertions(page)
         assert_clean_runtime(page, page_errors)
@@ -409,6 +414,7 @@ PRIORITY_READBACK_JS = """() => Array.from(
 # owned-live apply case uses.
 PRIORITY_PRESET_ID = "Conte_WideChannels_v11"
 RELEASE_PRESET_ID = "Emery_BalancedBase_v11"  # priority [] — release every lane
+RETIRED_PRESET_ID = "fixture-retired-preset"
 
 LAB_READY_TEXT = "Применить эксперимент"
 LAB_LOADING_TEXT = "Тактика загружается…"
@@ -445,13 +451,21 @@ def seed_applied_emery_preset(page: Page):
         }""")
 
 
-def assert_row8_advisor_applied_emery(page: Page):
+def assert_row8_advisor_context(page: Page, current_preset: str = RELEASE_PRESET_ID):
     advisor_requests = [row for row in request_rows(page) if row["url"].endswith("/api/advisor")]
     assert len(advisor_requests) == 1, advisor_requests
     advisor_payload = json.loads(advisor_requests[0]["data"])
     assert advisor_payload["canonReference"]["matchedId"] == 8, advisor_payload
-    assert advisor_payload["currentPreset"] == RELEASE_PRESET_ID, advisor_payload
+    assert advisor_payload["currentPreset"] == current_preset, advisor_payload
     return advisor_payload
+
+
+def assert_advisor_switch_button(page: Page, preset: str):
+    button = page.locator("#slf-llm-second-opinion-answer #slf-llm-apply-btn")
+    assert button.count() == 1
+    assert button.is_enabled()
+    assert button.get_attribute("data-slf-llm-apply-preset") == preset
+    assert button.get_attribute("data-slf-llm-apply-advice-id") == "e2e-advice-123"
 
 
 def apply_fm2026_preset(page: Page, preset_id: str):
@@ -533,7 +547,9 @@ def assert_fm2026_priority_release(page: Page):
     assert page.evaluate(PRIORITY_READBACK_JS) == []
 
 
-def assert_fm2026_compact_recommendation(page: Page, *, expect_no_op: bool = True):
+def assert_fm2026_compact_recommendation(
+    page: Page, *, preset: str = RELEASE_PRESET_ID, current_preset: str = RELEASE_PRESET_ID
+):
     # Ф2a (#441) — REPLACED contract. The original case asserted the compact
     # recommendation block (#slf-parser-recommendation [data-slf-rec-section=
     # "combined"]) rendered by the manual-hint click. That block is no longer
@@ -541,7 +557,7 @@ def assert_fm2026_compact_recommendation(page: Page, *, expect_no_op: bool = Tru
     # path renders the answer container instead (it never writes the combined
     # rec block). The closest still-true contract assertion: the LLM button —
     # the new primary entry — runs the fresh pipeline and renders the answer.
-    # Row 8 must expose no apply button for either ineligible proposal.
+    # #510: row 8 is advisory context, not a catalog switch restriction.
     # #479 R1/NFR: the dedicated parse status must stay readable in the dark
     # design — a long confirmation message must not be clipped or squeezed by
     # the flex panel.
@@ -567,29 +583,31 @@ def assert_fm2026_compact_recommendation(page: Page, *, expect_no_op: bool = Tru
     page.wait_for_timeout(400)
     structure = page.evaluate("""() => {
       const el = document.getElementById('slf-llm-second-opinion-answer');
-      const apply = document.getElementById('slf-llm-apply-btn');
       return {
         answer: !!el,
         answerText: el ? el.textContent : null,
-        applyBtn: !!apply,
-        applyPreset: apply ? apply.dataset.slfLlmApplyPreset : null,
-        applyAdvice: apply ? apply.dataset.slfLlmApplyAdviceId : null,
       };
     }""")
     assert structure["answer"], "LLM answer container missing"
-    advisor_payload = assert_row8_advisor_applied_emery(page)
+    advisor_payload = assert_row8_advisor_context(page, current_preset)
     assert advisor_payload["ruleDecision"]["preset"] == RELEASE_PRESET_ID, advisor_payload
     answer_text = structure["answerText"] or ""
-    if expect_no_op:
-        assert CURRENT_PRESET_NO_OP in answer_text, structure
-        assert "Не применено" not in answer_text and "канона" not in answer_text, structure
+    catalog_ids = {item["id"] for item in advisor_payload["presetCatalog"]}
+    assert "канона" not in answer_text, structure
+    if preset == RETIRED_PRESET_ID:
+        assert preset not in catalog_ids, advisor_payload
+        assert "Retired fixture preset" not in answer_text, structure
+        assert page.locator("#slf-llm-apply-btn").count() == 0
+        if preset == current_preset:
+            assert CURRENT_PRESET_NO_OP in answer_text, structure
+            assert "Не применено" not in answer_text, structure
+        else:
+            assert "Не применено — выбранный пресет недоступен в текущем каталоге." in answer_text, structure
+            assert CURRENT_PRESET_NO_OP not in answer_text, structure
     else:
-        # #477: a different preset that cannot realize the matched row is
-        # still rejected with the same canon-specific explanation.
-        assert "Не применено" in answer_text, structure
-        assert "канона" in answer_text, structure
-        assert CURRENT_PRESET_NO_OP not in answer_text, structure
-    assert not structure["applyBtn"], f"non-canon switch must not be actionable: {structure}"
+        assert preset in catalog_ids, advisor_payload
+        assert "Не применено" not in answer_text and CURRENT_PRESET_NO_OP not in answer_text, structure
+        assert_advisor_switch_button(page, preset)
     assert page.locator("#slf-llm-apply-adjust").count() == 0
 
 
@@ -731,14 +749,13 @@ def assert_owned_live(page: Page):
     assert record["tacticalLab"]["assignment"]["experimentId"] == experiment_id
     assert record["tacticalLab"]["populationVersion"] == "slf_tactical_lab_561_p04"
 
-    # #493: the advisor proposed the current preset for matched row 8. This
-    # is a no-op, not an actionable switch or a canon refusal.
-    assert_row8_advisor_applied_emery(page)
+    # #510: an available preset remains actionable even if it is already applied.
+    assert_row8_advisor_context(page)
     assert page.locator("#slf-llm-second-opinion-answer").count() == 1
     answer_text = page.locator("#slf-llm-second-opinion-answer").text_content() or ""
-    assert CURRENT_PRESET_NO_OP in answer_text, answer_text
+    assert CURRENT_PRESET_NO_OP not in answer_text, answer_text
     assert "Не применено" not in answer_text and "канона" not in answer_text, answer_text
-    assert page.locator("#slf-llm-apply-btn").count() == 0
+    assert_advisor_switch_button(page, RELEASE_PRESET_ID)
     assert page.locator("#slf-llm-apply-adjust").count() == 0
 
     page.evaluate("""
@@ -2140,8 +2157,13 @@ def main():
         ("fm2026-lab-ready", "/game.php?id=e2e-fm2026-a&fixture=fm2026", "success", assert_fm2026_lab_ready),
         ("fm2026-priority-release", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success", assert_fm2026_priority_release),
         ("fm2026-compact-recommendation", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success", assert_fm2026_compact_recommendation),
-        ("fm2026-compact-different-preset-rejected", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success",
-         lambda page: assert_fm2026_compact_recommendation(page, expect_no_op=False), "Guardiola_PositionalSiege_v11"),
+        ("fm2026-compact-different-preset-actionable", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success",
+         lambda page: assert_fm2026_compact_recommendation(page, preset="Guardiola_PositionalSiege_v11"), "Guardiola_PositionalSiege_v11"),
+        ("fm2026-compact-unavailable-preset-rejected", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success",
+         lambda page: assert_fm2026_compact_recommendation(page, preset=RETIRED_PRESET_ID), RETIRED_PRESET_ID),
+        ("fm2026-compact-unavailable-current-no-op", "/game.php?id=e2e-fm2026-prio&fixture=fm2026", "success",
+         lambda page: assert_fm2026_compact_recommendation(
+             page, preset=RETIRED_PRESET_ID, current_preset=RETIRED_PRESET_ID), RETIRED_PRESET_ID),
         ("hybrid-priority-preflight-rejects-button-lane", "/game.php?id=e2e-hybrid-prio&fixture=fm2026", "success", assert_hybrid_priority_preflight_rejects_button_lane),
         ("hybrid-priority-checkbox-authoritative-apply", "/game.php?id=e2e-hybrid-prio&fixture=fm2026", "success", assert_hybrid_priority_checkbox_authoritative_apply),
         ("hybrid-lab-priority-free-genome-ready", "/game.php?id=e2e-hybrid-lab&fixture=fm2026", "success", assert_hybrid_lab_ready_priority_free_genome),
