@@ -44,41 +44,60 @@ Safe to run anytime, as any user; performs no writes, service changes,
 export or backup:
 
 ```bash
-python3 /opt/SLF/vps/ops/purge_unknown_tactics.py
+python3 /opt/SLF/vps/ops/purge_unknown_tactics.py --preview-out /root/slf-unknown-purge-preview.json
 ```
 
 Prints per-collection `{before, removed, kept, removedBreakdown}` JSON plus
 the first 20 sample identifiers of would-be-deleted records. Add
-`--list-ids` to print all identifiers.
+`--list-ids` to print all identifiers. The output also carries the frozen
+`manifest` and its `manifestDigest`; `--preview-out` additionally writes that
+manifest to a file for the guarded apply (keep it outside the data directory).
 
 ## Apply
 
+Apply is bound to a frozen preview: it needs the manifest file and the exact
+digest printed by the preview that produced it.
+
 ```bash
-python3 /opt/SLF/vps/ops/purge_unknown_tactics.py --apply
+python3 /opt/SLF/vps/ops/purge_unknown_tactics.py \
+  --apply \
+  --preview-manifest /root/slf-unknown-purge-preview.json \
+  --confirm-manifest-digest MANIFEST_DIGEST_FROM_PREVIEW
 ```
 
-Apply mode must run as root and requires all four collection files to be
-present (fails closed otherwise). Sequence:
+Apply mode must run as root, requires `--confirm-manifest-digest`, and
+requires all four collection files to be present (fails closed otherwise).
+Sequence (quiesce → verify → backup → rewrite → restart):
 
-1. prints the preview JSON;
-2. creates a backup directory (default `/var/backups/slf-unknown-purge/<UTC
+1. prints the current preview JSON;
+2. determines the service state and STOPS `slf-server.service` if it is
+   active — an undeterminable state aborts before anything is written;
+3. re-scans the live collections and runs the guard preflight against the
+   frozen manifest: source SHA-256 per collection, removal identities,
+   survivor payloads and the confirmation digest must all match, otherwise it
+   aborts with nothing deleted;
+4. creates a backup directory (default `/var/backups/slf-unknown-purge/<UTC
    timestamp>`, override with `--backup-dir`), copies all four JSON files,
    writes `SHA256SUMS` and verifies every copy against its source — any
    mismatch aborts the apply;
-3. stops `slf-server.service` if it is active;
-4. re-scans and rewrites ONLY the two purge collections, each collection
-   atomically on its own (same-directory temp file, preserved mode,
-   `os.replace`, directory fsync) — this is per-collection atomicity, not a
-   cross-collection transaction; a collection with zero removals is left
-   byte-identical;
-5. restarts and verifies the API service, but only if it was active before
+5. re-runs the same preflight immediately before mutation;
+6. rewrites ONLY the two purge collections, each collection atomically on its
+   own (same-directory temp file, preserved mode, `os.replace`, directory
+   fsync) — this is per-collection atomicity, not a cross-collection
+   transaction; a collection with zero removals is left byte-identical;
+7. verifies the survivor payload digests, the untouched collection digests
+   and that zero unknown-identity records remain;
+8. restarts and verifies the API service, but only if it was active before
    the apply — an initially-stopped service is left stopped;
-6. verifies that zero unknown-identity records remain and that both
-   untouched collections still match their pre-apply SHA-256;
-7. runs the daily exporter/RAG wrapper (`run_daily_export.sh`);
-8. verifies again and prints the result JSON
-   (`ok`, `backupDir`, `backupCreated: true`, collection stats,
-   `postVerification`, `untouchedCollections` with `sha256Verified: true`).
+9. runs the daily exporter/RAG wrapper (`run_daily_export.sh`);
+10. verifies again and prints the result JSON
+    (`ok`, `backupDir`, `backupCreated: true`, `manifestDigest`, collection
+    stats, `postVerification`, `untouchedCollections` with
+    `sha256Verified: true`).
+
+Without `--preview-manifest` the apply falls back to the manifest of the
+preview printed in the same invocation; the digest is still mandatory. Use the
+frozen file so the operator confirms exactly the preview that was reviewed.
 
 The backup directory must not already exist: the tool refuses to run rather
 than overwrite an existing directory.

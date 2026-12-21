@@ -205,12 +205,21 @@ const tacticControlEngine=['tactic-control-engine.js','tactic-control-bridge.js'
 const tacticalLabRuntime=tacticControlEngine;
 const strategyDataUi=source('src/modules/strategy-data-recommendations/strategy-data-task-a-ui-extension.js');
 assert.equal(tacticalLabContract.schema,'slf_tactical_lab_contract_v1');
-assert.equal(tacticalLabContract.population.populationVersion,'slf_tactical_lab_561_p04');
-assert.equal(tacticalLabContract.population.supersedesPopulationVersion,'slf_tactical_lab_561_p03');
+assert.equal(tacticalLabContract.population.populationVersion,'slf_tactical_lab_561_p05');
+assert.equal(tacticalLabContract.population.supersedesPopulationVersion,'slf_tactical_lab_561_p04');
 assert.equal(tacticalLabContract.population.genomeScope,'tactical_controls_only');
-assert.equal(tacticalLabContract.population.size,6);
-assert.deepEqual(tacticalLabContract.population.groups,{hypothesis_factor:6});
+assert.equal(tacticalLabContract.population.size,2);
+assert.deepEqual(tacticalLabContract.population.groups,{season_arm:2});
 assert.deepEqual(tacticalLabContract.population.selectionWeightsPct,{
+  'EXP-561-P05-0001':50,
+  'EXP-561-P05-0002':50
+});
+assert.equal(Object.values(tacticalLabContract.population.selectionWeightsPct).reduce((sum,value)=>sum+value,0),100);
+// P04 is frozen legacy: its six arms, weights and genomes must stay resolvable.
+const legacyP04=tacticalLabContract.population.legacyPopulations['slf_tactical_lab_561_p04'];
+assert.equal(legacyP04.size,6);
+assert.deepEqual(legacyP04.experimentIds,['EXP-561-P04-0001','EXP-561-P04-0002','EXP-561-P04-0003','EXP-561-P04-0004','EXP-561-P04-0005','EXP-561-P04-0006']);
+assert.deepEqual(legacyP04.selectionWeightsPct,{
   'EXP-561-P04-0001':35,
   'EXP-561-P04-0002':35,
   'EXP-561-P04-0003':10,
@@ -218,7 +227,7 @@ assert.deepEqual(tacticalLabContract.population.selectionWeightsPct,{
   'EXP-561-P04-0005':5,
   'EXP-561-P04-0006':5
 });
-assert.equal(Object.values(tacticalLabContract.population.selectionWeightsPct).reduce((sum,value)=>sum+value,0),100);
+assert.equal(Object.values(legacyP04.selectionWeightsPct).reduce((sum,value)=>sum+value,0),100);
 assert.deepEqual(tacticalLabContract.population.nativeControlDomains,{
   def_line:['1','2','3'], press_line:['1','2','3'], def_width:['1','2','3'], press_intense:['1','2','3','4','5'],
   build_type:['1','2','3'], build_temp:['1','2','3'], build_long:['1','2','3'], build_fast:['1','2','3'],
@@ -229,7 +238,7 @@ assert.equal(tacticalLabContract.assignment.activationMinuteRestricted,false);
 assert.equal(tacticalLabContract.assignment.onePerMatch,true);
 assert.equal(tacticalLabContract.assignment.rerollAllowed,false);
 assert.equal(tacticalLabContract.assignment.oneSuccessfulActivationPerMatch,true);
-assert.deepEqual(tacticalLabContract.assignment.preservedAssignmentPopulationVersions,['slf_tactical_lab_561_p02','slf_tactical_lab_561_p03']);
+assert.deepEqual(tacticalLabContract.assignment.preservedAssignmentPopulationVersions,['slf_tactical_lab_561_p02','slf_tactical_lab_561_p03','slf_tactical_lab_561_p04']);
 assert.equal(tacticalLabContract.productionBoundary.productionRegistryOwnsExperiments,false);
 assert.equal(tacticalLabContract.productionBoundary.productionRecommenderMayReturnExperiment,false);
 assert.equal(tacticalLabContract.application.requiresExplicitUserClick,true);
@@ -256,11 +265,14 @@ assert.ok(tacticalLabContract.telemetry.exitContext.includes('elapsedWallClockMs
 assert.equal(tacticalLabContract.ui.surface,'inside_parser_recommendation');
 assert.equal(tacticalLabContract.ui.separateLineupCard,false);
 assert.equal(tacticalLabContract.deferredIssue,252);
-assert.match(tacticalLabRuntime,/POPULATION_SIZE\s*=\s*6/);
+assert.match(tacticalLabRuntime,/POPULATION_SIZE\s*=\s*2/);
 assert.match(tacticalLabRuntime,/LEGACY_P02_VERSION\s*=\s*'slf_tactical_lab_561_p02'/);
 assert.match(tacticalLabRuntime,/slf_tactical_lab_561_p03/);
+assert.match(tacticalLabRuntime,/LEGACY_P04_VERSION\s*=\s*'slf_tactical_lab_561_p04'/);
+assert.match(tacticalLabRuntime,/POPULATION_VERSION\s*=\s*'slf_tactical_lab_561_p05'/);
 assert.match(tacticalLabRuntime,/buildP02Population/,'P02 generator must remain available to reproduce exact validation parents and finish existing P02 assignments');
-assert.match(tacticalLabRuntime,/preserveLegacyAssignment/,'existing P02/P03 assignments must not be silently rerolled into P04 (#405 transition: preserve covers P02+P03)');
+assert.match(tacticalLabRuntime,/buildP04Population/,'frozen P04 generator must remain available to resolve in-flight P04 assignments');
+assert.match(tacticalLabRuntime,/preserveLegacyAssignment/,'existing P02/P03/P04 assignments must not be silently rerolled into P05 (#405/#512 transition: preserve covers P02+P03+P04)');
 for(const id of ['EXP-561-P02-0012','EXP-561-P02-0018','EXP-561-P02-0040','EXP-561-P02-0058','EXP-561-P02-0011','EXP-561-P02-0055']) assert.match(tacticalLabRuntime,new RegExp(id));
 assert.match(tacticalLabRuntime,/selectionWeightPct/,'P03 assignment weights must be explicit in runtime population metadata');
 for(const origin of ['production_mutation','orthogonal','deterministic_random','extreme']) assert.match(tacticalLabRuntime,new RegExp(`'${origin}'`));

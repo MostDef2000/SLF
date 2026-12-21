@@ -36,6 +36,9 @@ const SOURCES = {
 const P02_VERSION = 'slf_tactical_lab_561_p02';
 const P03_VERSION = 'slf_tactical_lab_561_p03';
 const P04_VERSION = 'slf_tactical_lab_561_p04';
+// Issue #512: P04 is frozen legacy; P05 is the current season population.
+const P05_VERSION = 'slf_tactical_lab_561_p05';
+const P05_WEIGHTS = [50, 50];
 // P03_SELECTION parents/weights (must stay pinned for legacy resolution).
 const P03_PARENTS = ['EXP-561-P02-0012', 'EXP-561-P02-0018', 'EXP-561-P02-0040', 'EXP-561-P02-0058', 'EXP-561-P02-0011', 'EXP-561-P02-0055'];
 const P03_WEIGHTS = [35, 35, 10, 10, 5, 5];
@@ -80,14 +83,14 @@ function hash32(text) {
   return value >>> 0;
 }
 
-function expectedP04ExperimentId(gameId) {
-  const bucket = hash32(`${P04_VERSION}|${gameId}`) % 100;
+function expectedP05ExperimentId(gameId) {
+  const bucket = hash32(`${P05_VERSION}|${gameId}`) % 100;
   let cumulative = 0;
-  for (let index = 0; index < P04_WEIGHTS.length; index += 1) {
-    cumulative += P04_WEIGHTS[index];
-    if (bucket < cumulative) return `EXP-561-P04-${String(index + 1).padStart(4, '0')}`;
+  for (let index = 0; index < P05_WEIGHTS.length; index += 1) {
+    cumulative += P05_WEIGHTS[index];
+    if (bucket < cumulative) return `EXP-561-P05-${String(index + 1).padStart(4, '0')}`;
   }
-  return `EXP-561-P04-${String(P04_WEIGHTS.length).padStart(4, '0')}`;
+  return `EXP-561-P05-${String(P05_WEIGHTS.length).padStart(4, '0')}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -231,9 +234,11 @@ function useGame(gameId) {
 // T1: population identity — P04, 6 experiments, ids, generation, weights.
 // ---------------------------------------------------------------------------
 {
-  const population = runtime.getPopulation();
-  assert.equal(runtime.populationVersion, P04_VERSION, 'runtime exposes the P04 population version');
-  assert.equal(runtime.populationSize, 6, 'population size stays 6');
+  // Issue #512: P04 is legacy now. The frozen builder is resolved explicitly
+  // by version, while the runtime's current population is P05.
+  assert.equal(runtime.populationVersion, P05_VERSION, 'runtime current population is P05');
+  const population = runtime.getPopulation(P04_VERSION);
+  assert.ok(population, 'frozen P04 legacy population still resolves');
   assert.equal(population.length, 6, 'P04 population has 6 experiments');
   assert.deepEqual(
     population.map(item => item.experimentId),
@@ -255,7 +260,8 @@ function useGame(gameId) {
 // T2: one-factor-at-a-time genomes; controls are exact base repeats.
 // ---------------------------------------------------------------------------
 {
-  const population = runtime.getPopulation();
+  const population = runtime.getPopulation(P04_VERSION);
+  assert.ok(population, 'frozen P04 legacy population resolves for genome assertions');
   const diffKeys = (controls, base) => Object.keys(base)
     .filter(key => JSON.stringify(controls[key]) !== JSON.stringify(base[key]));
   population.forEach((item, index) => {
@@ -358,10 +364,12 @@ function useGame(gameId) {
 }
 
 // ---------------------------------------------------------------------------
-// T5: fresh game draws a deterministic P04 assignment.
+// T5: fresh game draws a deterministic current-population (P05) assignment.
+// The full P05 matrix lives in tests/test-tactical-lab-p05-transition.mjs;
+// here it only proves that a fresh match no longer draws P04.
 // ---------------------------------------------------------------------------
 {
-  const gameId = 'game-fresh-p04';
+  const gameId = 'game-fresh-p05';
   useGame(gameId);
   labContext.location.pathname = '/game.php';
   try {
@@ -372,15 +380,15 @@ function useGame(gameId) {
   }
   const assignment = runtime.getAssignment(gameId);
   assert.ok(assignment, 'fresh game received an assignment');
-  assert.equal(assignment.populationVersion, P04_VERSION, 'fresh-game assignment is P04');
-  const expectedId = expectedP04ExperimentId(gameId);
-  assert.equal(assignment.experimentId, expectedId, `selection hash + P04 weights predict ${expectedId}`);
+  assert.equal(assignment.populationVersion, P05_VERSION, 'fresh-game assignment is P05, not legacy P04');
+  const expectedId = expectedP05ExperimentId(gameId);
+  assert.equal(assignment.experimentId, expectedId, `selection hash + P05 weights predict ${expectedId}`);
   const population = runtime.getPopulation();
   const selected = population.find(item => item.experimentId === assignment.experimentId);
-  assert.ok(selected, 'assigned experiment exists in the P04 population');
+  assert.ok(selected, 'assigned experiment exists in the P05 population');
   assert.equal(assignment.selectionWeightPct, selected.selectionWeightPct, 'assignment carries the experiment weight');
-  assert.equal(readLabState(gameId).populationVersion, P04_VERSION, 'persisted state populationVersion is P04');
-  console.log('[p04-transition] T5 fresh game P04 assignment: ok');
+  assert.equal(readLabState(gameId).populationVersion, P05_VERSION, 'persisted state populationVersion is P05');
+  console.log('[p04-transition] T5 fresh game P05 assignment: ok');
 }
 
 // ---------------------------------------------------------------------------

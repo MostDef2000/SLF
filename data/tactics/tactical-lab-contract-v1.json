@@ -21,24 +21,60 @@
     "separateLineupCard": false
   },
   "population": {
-    "populationVersion": "slf_tactical_lab_561_p04",
-    "supersedesPopulationVersion": "slf_tactical_lab_561_p03",
-    "supersessionReason": "P03 validation repeats established the attribution baseline; P04 moves to one-factor-at-a-time hypothesis genomes on the production base vector (issue #405), with P02+P03 in-flight assignments preserved.",
+    "populationVersion": "slf_tactical_lab_561_p05",
+    "supersedesPopulationVersion": "slf_tactical_lab_561_p04",
+    "supersessionReason": "P05 season-ready two-arm experiment (issue #512); P04 frozen as legacy with P02–P04 in-flight assignments preserved.",
     "genomeVersion": "slf_tactical_genome_v1",
     "genomeScope": "tactical_controls_only",
-    "size": 6,
+    "size": 2,
     "deterministic": true,
     "immutableIds": true,
     "groups": {
-      "hypothesis_factor": 6
+      "season_arm": 2
     },
     "selectionWeightsPct": {
-      "EXP-561-P04-0001": 35,
-      "EXP-561-P04-0002": 35,
-      "EXP-561-P04-0003": 10,
-      "EXP-561-P04-0004": 10,
-      "EXP-561-P04-0005": 5,
-      "EXP-561-P04-0006": 5
+      "EXP-561-P05-0001": 50,
+      "EXP-561-P05-0002": 50
+    },
+    "legacyPopulations": {
+      "slf_tactical_lab_561_p02": {
+        "generation": 1,
+        "size": 64,
+        "resolvable": true,
+        "preservedInFlightAssignments": true,
+        "experimentIdRange": "EXP-561-P02-0001..EXP-561-P02-0064"
+      },
+      "slf_tactical_lab_561_p03": {
+        "generation": 2,
+        "size": 6,
+        "resolvable": true,
+        "preservedInFlightAssignments": true,
+        "experimentIds": ["EXP-561-P03-0001", "EXP-561-P03-0002", "EXP-561-P03-0003", "EXP-561-P03-0004", "EXP-561-P03-0005", "EXP-561-P03-0006"],
+        "selectionWeightsPct": {
+          "EXP-561-P03-0001": 35,
+          "EXP-561-P03-0002": 35,
+          "EXP-561-P03-0003": 10,
+          "EXP-561-P03-0004": 10,
+          "EXP-561-P03-0005": 5,
+          "EXP-561-P03-0006": 5
+        }
+      },
+      "slf_tactical_lab_561_p04": {
+        "generation": 3,
+        "size": 6,
+        "resolvable": true,
+        "frozen": true,
+        "preservedInFlightAssignments": true,
+        "experimentIds": ["EXP-561-P04-0001", "EXP-561-P04-0002", "EXP-561-P04-0003", "EXP-561-P04-0004", "EXP-561-P04-0005", "EXP-561-P04-0006"],
+        "selectionWeightsPct": {
+          "EXP-561-P04-0001": 35,
+          "EXP-561-P04-0002": 35,
+          "EXP-561-P04-0003": 10,
+          "EXP-561-P04-0004": 10,
+          "EXP-561-P04-0005": 5,
+          "EXP-561-P04-0006": 5
+        }
+      }
     },
     "nativeControlDomains": {
       "def_line": ["1", "2", "3"],
@@ -68,7 +104,8 @@
     "populationSupersessionMayReplaceOlderAssignment": true,
     "preservedAssignmentPopulationVersions": [
       "slf_tactical_lab_561_p02",
-      "slf_tactical_lab_561_p03"
+      "slf_tactical_lab_561_p03",
+      "slf_tactical_lab_561_p04"
     ]
   },
   "application": {

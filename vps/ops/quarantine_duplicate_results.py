@@ -11,8 +11,11 @@ This tool moves selected rows into a quarantine file instead of deleting
 them.  It is dry-run by default and prints a plan (schema
 ``slf_quarantine_plan_v1``) that lists every rule with the FULL matched row
 dicts (every field, including ``parsedAt``/``resultKey``) so the owner can
-eyeball exactly what would be removed.  ``--apply`` then performs, in order:
-a byte-identical ``<results>.bak-<epoch-ms>`` backup, a
+eyeball exactly what would be removed.  ``--apply`` then quiesces the API
+service (failing closed when its state cannot be determined), revalidates the
+frozen preview source bytes, and performs, in order: a byte-identical
+``<results>.bak-<epoch-ms>`` backup (its integrity verified before the
+rewrite), a
 ``<stem>.quarantine-<epoch-ms>.json`` file holding the removed rows, and an
 atomic rewrite of the results file without them.  All three artifacts are
 chowned back to the original results file's uid/gid (issue #321: a prod
@@ -62,19 +65,26 @@ rule) the run is an idempotent no-op (``nothing to do``, exit 0).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
-from collections import namedtuple
+from collections import Counter, namedtuple
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cleanup_guard  # noqa: E402
 
 TOOL_VERSION = "slf_quarantine_v1"
 PLAN_SCHEMA = "slf_quarantine_plan_v1"
 
 DEFAULT_RESULTS_PATH = "/opt/slf/slf-server/data/match_results_v2.json"
+DEFAULT_SERVICE = "slf-server.service"
 
 ALL_INVALID_SPEC = "?"
 # Exact scores are specified as strict decimals: no signs, no underscores.
@@ -106,21 +116,32 @@ def normalize_game_id(value):
     return str(value)
 
 
-def load_collection(path):
-    """Load the results JSON-array file, failing closed on any error."""
+def read_collection(path):
+    """Load the results JSON-array file ONCE; return (rows, exact source bytes).
+
+    The plan and its source digest are both derived from these exact bytes, so
+    a write between two reads can never desynchronize the frozen preview
+    manifest from the data it describes (TOCTOU, issue #512 review).
+    """
     try:
-        with open(path, "r", encoding="utf-8") as file_handle:
-            payload = json.load(file_handle)
+        raw = Path(path).read_bytes()
     except FileNotFoundError as error:
         raise RuntimeError(f"Missing results file: {path}") from error
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"Invalid JSON in {path}: {error}") from error
+    try:
+        payload = json.loads(raw.decode("utf-8"))
     except UnicodeDecodeError as error:
         raise RuntimeError(f"Cannot decode {path}: {error}") from error
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"Invalid JSON in {path}: {error}") from error
 
     if not isinstance(payload, list):
         raise RuntimeError(f"Results must be a JSON list: {path}")
-    return payload
+    return payload, raw
+
+
+def load_collection(path):
+    """Load the results JSON-array file, failing closed on any error."""
+    return read_collection(path)[0]
 
 
 def validate_rows(results):
@@ -307,6 +328,46 @@ def build_plan(results, rules, mode):
     return plan, ordered_indices
 
 
+def service_is_active(service=DEFAULT_SERVICE):
+    """Whether the API service is running.
+
+    "Cannot determine" is NOT "not active": a missing systemctl, or a unit
+    state that is neither active nor inactive/failed, raises so the caller
+    fails closed instead of proceeding with unverified quiescence (a skipped
+    stop would also skip the restart).
+    """
+    if shutil.which("systemctl") is None:
+        raise RuntimeError(
+            "Cannot determine service state: systemctl is unavailable; "
+            "refusing to proceed without verified quiescence"
+        )
+    completed = subprocess.run(
+        ["systemctl", "is-active", service],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    state = (completed.stdout or "").strip()
+    if state in {"active", "activating", "reloading"}:
+        return True
+    if state in {"inactive", "failed"}:
+        return False
+    raise RuntimeError(
+        f"Cannot determine service state for {service}: "
+        f"systemctl is-active reported {state or completed.returncode!r}"
+    )
+
+
+def revalidate_source(results_path, expected_sha256):
+    """Fail closed unless the live file still holds the frozen preview bytes."""
+    actual = cleanup_guard.sha256_file(Path(results_path))
+    if actual != expected_sha256:
+        raise RuntimeError(
+            "Source bytes changed since preview; nothing quarantined, run a fresh preview"
+        )
+    return actual
+
+
 def preserve_ownership(path, owner_uid, owner_gid):
     """Best-effort chown of an apply artifact to the original file's owner.
 
@@ -425,7 +486,82 @@ def build_parser():
         action="store_true",
         help="Back up, write the quarantine file and rewrite the results file (off by default)",
     )
+    parser.add_argument(
+        "--preview-out",
+        default=None,
+        help="Write the frozen preview manifest JSON to this path",
+    )
+    parser.add_argument(
+        "--preview-manifest",
+        default=None,
+        help="Apply only against this frozen preview manifest",
+    )
+    parser.add_argument(
+        "--confirm-manifest-digest",
+        default=None,
+        help="Confirmation digest of the frozen preview manifest",
+    )
     return parser
+
+
+def build_manifest(results_path, results, matched_indices, plan, source_bytes):
+    """Freeze the preview; every value derives from the one source read."""
+    matched_set = set(matched_indices)
+    remaining_rows = [row for index, row in enumerate(results) if index not in matched_set]
+    return cleanup_guard.build_preview_manifest(
+        tool="quarantine_duplicate_results",
+        source_collections={"match_results_v2": Path(results_path)},
+        removals={
+            "match_results_v2": [
+                f"{index}|{results[index].get('resultKey')}" for index in matched_indices
+            ]
+        },
+        survivors={"match_results_v2": remaining_rows},
+        criteria={
+            "match_results_v2": {
+                "totalRecords": len(results),
+                "quarantinedRows": len(matched_indices),
+                "survivorRows": len(remaining_rows),
+            }
+        },
+        overlaps=plan.get("overlap"),
+        backup=plan.get("backup"),
+        source_bytes={"match_results_v2": source_bytes},
+    )
+
+
+def build_preview(results_path, rules, mode):
+    """Read ONCE and derive the plan, its digests and the frozen manifest."""
+    results, source_bytes = read_collection(results_path)
+    validate_rows(results)
+    plan, matched_indices = build_plan(results, rules, mode)
+    matched_set_preview = set(matched_indices)
+    plan["sourceSha256"] = hashlib.sha256(source_bytes).hexdigest()
+    plan["survivorDigestSha256"] = cleanup_guard.survivor_digest(
+        [row for index, row in enumerate(results) if index not in matched_set_preview]
+    )
+    plan["removalIdentitySha256"] = cleanup_guard.identity_digest(
+        f"{index}|{results[index].get('resultKey')}" for index in matched_indices
+    )
+    matched_counter = Counter(
+        index
+        for report in plan["rules"]
+        for index in report.get("quarantinedIndices", report.get("matchedIndices", []))
+    )
+    plan["overlap"] = {
+        "rowsMatchedByMultipleRules": sum(1 for count in matched_counter.values() if count > 1),
+        "quarantinedRowCount": len(matched_indices),
+    }
+    plan["backup"] = {
+        "createdBeforeRewrite": True,
+        "integrity": "sha256 verified against the source file",
+        "recovery": "restore the backup file over match_results_v2.json",
+        "irreversible": False,
+    }
+    manifest = build_manifest(results_path, results, matched_indices, plan, source_bytes)
+    plan["manifest"] = manifest
+    plan["manifestDigest"] = cleanup_guard.manifest_digest(manifest)
+    return plan, matched_indices
 
 
 def main(argv=None):
@@ -433,13 +569,13 @@ def main(argv=None):
     mode = "apply" if args.apply else "dry_run"
 
     # Fail closed on missing/unparseable/non-list files and incomplete rows
-    # before any side effect.
-    results = load_collection(args.results)
-    validate_rows(results)
-
-    plan, matched_indices = build_plan(results, args.quarantine, mode)
+    # before any side effect. The source bytes are read ONCE: the plan, its
+    # digests and the frozen preview manifest all derive from this payload.
+    plan, matched_indices = build_preview(args.results, args.quarantine, mode)
     unmatched_count = len(plan["unmatchedRules"])
     plan_json = json.dumps(plan, ensure_ascii=False, indent=2)
+    if args.preview_out:
+        cleanup_guard.write_manifest(args.preview_out, plan["manifest"])
 
     if unmatched_count == len(args.quarantine):
         # Every rule (possibly none were given) matched zero rows: idempotent
@@ -475,6 +611,14 @@ def main(argv=None):
         print(plan_json)
         return 0
 
+    if not args.confirm_manifest_digest:
+        raise RuntimeError("Apply requires --confirm-manifest-digest of a fresh preview")
+    frozen_manifest = (
+        cleanup_guard.load_manifest(Path(args.preview_manifest))
+        if args.preview_manifest is not None
+        else plan["manifest"]
+    )
+
     epoch_ms = int(time.time() * 1000)
     backup_path = f"{args.results}.bak-{epoch_ms}"
     results_name = os.path.basename(args.results)
@@ -491,8 +635,11 @@ def main(argv=None):
     owner_uid = results_stat.st_uid
     owner_gid = results_stat.st_gid
     matched_set = set(matched_indices)
-    removed_rows = [results[index] for index in matched_indices]
-    remaining_rows = [row for index, row in enumerate(results) if index not in matched_set]
+    # The plan above was built from the same snapshot as the manifest; the
+    # preflight below revalidates that snapshot against the live source.
+    live_results, _ = read_collection(args.results)
+    removed_rows = [live_results[index] for index in matched_indices]
+    remaining_rows = [row for index, row in enumerate(live_results) if index not in matched_set]
 
     # Fail closed on a stale or planted temp target before any side effect,
     # same discipline as the backup/quarantine refusals inside the sequence
@@ -502,26 +649,67 @@ def main(argv=None):
             f"Temporary target already exists, refusing to proceed: {temp_path}"
         )
 
-    # Order matters: backup first, then the quarantine file, then the rewrite.
-    # If a step fails the later steps are not performed.
+    # Writers are quiesced FIRST: a write between the frozen preview and the
+    # final revalidation must be caught against the frozen source, never after
+    # a rewrite. service_is_active fails closed when the state is unknown.
+    was_active = service_is_active()
+    if was_active:
+        subprocess.run(["systemctl", "stop", DEFAULT_SERVICE], check=True)
+
+    # Order matters: quiesce, revalidate the frozen source, verify the frozen
+    # manifest, verify the backup, then the quarantine file and the rewrite. If
+    # a step fails the later steps are not performed.
     completed = []
     try:
-        create_backup(args.results, backup_path, owner_uid=owner_uid, owner_gid=owner_gid)
-        completed.append(f"backup {backup_path}")
-        write_quarantine_file(
-            quarantine_path, removed_rows, file_mode, owner_uid=owner_uid, owner_gid=owner_gid
+        try:
+            revalidate_source(args.results, plan["sourceSha256"])
+            cleanup_guard.preflight(
+                frozen_manifest,
+                removals={"match_results_v2": [
+                    f"{index}|{live_results[index].get('resultKey')}" for index in matched_indices
+                ]},
+                survivors={"match_results_v2": remaining_rows},
+                confirmation=args.confirm_manifest_digest,
+                source_collections={"match_results_v2": Path(args.results)},
+            )
+            create_backup(args.results, backup_path, owner_uid=owner_uid, owner_gid=owner_gid)
+            completed.append(f"backup {backup_path}")
+            # Backup integrity is verified immediately, before the rewrite.
+            if cleanup_guard.sha256_file(Path(backup_path)) != plan["sourceSha256"]:
+                raise RuntimeError("Backup integrity check FAILED: backup differs from the preview source")
+            write_quarantine_file(
+                quarantine_path, removed_rows, file_mode, owner_uid=owner_uid, owner_gid=owner_gid
+            )
+            completed.append(f"quarantine {quarantine_path}")
+            write_atomically(
+                args.results, remaining_rows, temp_path, owner_uid=owner_uid, owner_gid=owner_gid
+            )
+            completed.append(f"rewrote {args.results}")
+        except Exception:
+            if completed:
+                print("Quarantine aborted after completing:", file=sys.stderr)
+                for step in completed:
+                    print(f"  {step}", file=sys.stderr)
+            raise
+        # Post-apply verification: survivors, zero remaining matches, backup.
+        written = load_collection(args.results)
+        if cleanup_guard.survivor_digest(written) != plan["survivorDigestSha256"]:
+            raise RuntimeError("Post-quarantine survivor integrity check FAILED")
+        cleanup_guard.verify_post_apply(
+            frozen_manifest,
+            survivors={"match_results_v2": written},
+            untouched={},
         )
-        completed.append(f"quarantine {quarantine_path}")
-        write_atomically(
-            args.results, remaining_rows, temp_path, owner_uid=owner_uid, owner_gid=owner_gid
-        )
-        completed.append(f"rewrote {args.results}")
-    except Exception:
-        if completed:
-            print("Quarantine aborted after completing:", file=sys.stderr)
-            for step in completed:
-                print(f"  {step}", file=sys.stderr)
-        raise
+        _, remaining_indices = build_plan(written, args.quarantine, "post_apply")
+        if remaining_indices:
+            raise RuntimeError(f"Post-quarantine verification failed: {len(remaining_indices)} matching rows remain")
+        if cleanup_guard.sha256_file(Path(backup_path)) != plan["sourceSha256"]:
+            raise RuntimeError("Backup integrity check FAILED: backup differs from the preview source")
+    finally:
+        if was_active:
+            subprocess.run(["systemctl", "start", DEFAULT_SERVICE], check=False)
+    if was_active and not service_is_active():
+        raise RuntimeError("Service did not recover after quarantine")
 
     plan["backupFile"] = backup_path
     plan["quarantineFile"] = quarantine_path

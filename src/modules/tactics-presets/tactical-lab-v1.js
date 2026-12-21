@@ -4,14 +4,17 @@
     // Tactical Lab v1 is installed after the synchronous bundle has defined
     // match parsing, telemetry and the production recommendation stack.
     (function scheduleTacticalLabV1() {
+        const LEGACY_P01_VERSION = 'slf_tactical_lab_561_p01';
         const LEGACY_P02_VERSION = 'slf_tactical_lab_561_p02';
         const LEGACY_P02_CODE = 'P02';
         const LEGACY_P03_VERSION = 'slf_tactical_lab_561_p03';
         const LEGACY_P03_CODE = 'P03';
-        const POPULATION_VERSION = 'slf_tactical_lab_561_p04';
-        const POPULATION_CODE = 'P04';
+        const LEGACY_P04_VERSION = 'slf_tactical_lab_561_p04';
+        const LEGACY_P04_CODE = 'P04';
+        const POPULATION_VERSION = 'slf_tactical_lab_561_p05';
+        const POPULATION_CODE = 'P05';
         const GENOME_VERSION = 'slf_tactical_genome_v1';
-        const POPULATION_SIZE = 6;
+        const POPULATION_SIZE = 2;
         const P03_SELECTION = [
             {parentExperimentId:'EXP-561-P02-0012',weight:35},
             {parentExperimentId:'EXP-561-P02-0018',weight:35},
@@ -46,6 +49,14 @@
             {code:'center_pass_risk',weight:10,vary:{pass_risk:'3'}},
             {code:'control_base_a',weight:5,vary:null},
             {code:'control_base_b',weight:5,vary:null}
+        ];
+        // P05 season population (issue #512): two equally weighted arms over the
+        // frozen P04 base vector. The baseline arm is the exact P04_BASE repeat;
+        // the challenger varies press_line only, so the season comparison stays
+        // one-factor-at-a-time against an unchanged historical baseline.
+        const P05_SELECTION = [
+            {code:'frozen_baseline',weight:50,vary:null},
+            {code:'press_line_challenger',weight:50,vary:{press_line:'3'}}
         ];
         const PANEL_ID = 'slf-tactical-lab-panel';
         const BUTTON_ID = 'slf-tactical-lab-apply';
@@ -84,6 +95,12 @@
         let population = null;
         let legacyP02Population = null;
         let legacyP03Population = null;
+        let legacyP04Population = null;
+        // Every population version this build can still resolve. P01 is identity-
+        // only: its stored assignment is preserved verbatim but no controls are
+        // invented for it (no P01 builder exists). Anything outside this set is an
+        // unknown historical version and fails closed.
+        const KNOWN_POPULATION_VERSIONS = new Set([LEGACY_P01_VERSION, LEGACY_P02_VERSION, LEGACY_P03_VERSION, LEGACY_P04_VERSION]);
         let cachedState = null;
         let cachedGameId = '';
         let flushPromise = null;
@@ -243,12 +260,28 @@
             });
         }
 
-        function buildPopulation() {
+        // P04 is FROZEN legacy (issue #512): historical identity, generation,
+        // weights and genomes are passed explicitly, exactly as shipped, so a
+        // future selection change can never rewrite in-flight P04 assignments.
+        function buildP04Population() {
             return P04_SELECTION.map((selection, index) => {
                 const controls = clone(P04_BASE);
                 if (selection.vary) Object.assign(controls, selection.vary);
                 return makeExperiment(index, `hypothesis_factor:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    populationCode:LEGACY_P04_CODE,
+                    populationVersion:LEGACY_P04_VERSION,
                     generation:3,
+                    selectionWeightPct:selection.weight
+                });
+            });
+        }
+
+        function buildPopulation() {
+            return P05_SELECTION.map((selection, index) => {
+                const controls = clone(P04_BASE);
+                if (selection.vary) Object.assign(controls, selection.vary);
+                return makeExperiment(index, `season_arm:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    generation:4,
                     selectionWeightPct:selection.weight
                 });
             });
@@ -343,15 +376,24 @@
             }
             return items[items.length - 1];
         }
+        function assignmentPopulationVersion(state) {
+            return String(state?.assignment?.populationVersion || state?.populationVersion || '');
+        }
         function preserveLegacyAssignment(state) {
-            const version = String(state?.assignment?.populationVersion || state?.populationVersion || '');
-            return !!state?.assignment && (version === LEGACY_P02_VERSION || version === LEGACY_P03_VERSION);
+            return !!state?.assignment && KNOWN_POPULATION_VERSIONS.has(assignmentPopulationVersion(state));
+        }
+        function isUnknownHistoricalAssignment(state) {
+            const version = assignmentPopulationVersion(state);
+            return !!state?.assignment && !!version && version !== POPULATION_VERSION && !KNOWN_POPULATION_VERSIONS.has(version);
         }
         function ensureAssignment(snapshot) {
             const gameId = getGameId(snapshot);
             const state = loadState(gameId);
             if (!state) return null;
-            const assignmentVersion = String(state.assignment?.populationVersion || state.populationVersion || '');
+            // Unknown historical population: fail closed. Never reset the
+            // assignment, activation or completed record and never reassign.
+            if (isUnknownHistoricalAssignment(state)) return state;
+            const assignmentVersion = assignmentPopulationVersion(state);
             if (!state.assignment || (assignmentVersion !== POPULATION_VERSION && !preserveLegacyAssignment(state))) {
                 const selected = selectExperiment(gameId);
                 state.populationVersion = POPULATION_VERSION;
@@ -372,13 +414,19 @@
             return state;
         }
         function experimentFor(state) {
-            const assignmentVersion = String(state?.assignment?.populationVersion || state?.populationVersion || '');
+            const assignmentVersion = assignmentPopulationVersion(state);
             const items = assignmentVersion === LEGACY_P02_VERSION
                 ? (legacyP02Population || (legacyP02Population = buildP02Population()))
                 : assignmentVersion === LEGACY_P03_VERSION
                     ? (legacyP03Population || (legacyP03Population = buildP03Population()))
-                    : (population || (population = buildPopulation()));
-            return items.find(item => item.experimentId === state?.assignment?.experimentId) || null;
+                    : assignmentVersion === LEGACY_P04_VERSION
+                        ? (legacyP04Population || (legacyP04Population = buildP04Population()))
+                        : (assignmentVersion === POPULATION_VERSION || !assignmentVersion)
+                            ? (population || (population = buildPopulation()))
+                            // P01 (identity-only) and unknown versions have no
+                            // resolver: never invent controls for them.
+                            : null;
+            return items ? items.find(item => item.experimentId === state?.assignment?.experimentId) || null : null;
         }
         function isOwnedLive(snapshot) {
             // Foreign-normalized snapshots alias myTeam to the analyzed side
@@ -448,7 +496,12 @@
                 confidence:clone(decision?.confidence || compact.confidence || null),
                 runnerUp:runnerUp?{preset:runnerUp.preset||null,score:Number(runnerUp.score||0)}:null,
                 margin:Number(decision?.margin ?? compact.margin ?? 0),
-                riskAppetite:compact.riskAppetite || null
+                riskAppetite:compact.riskAppetite || null,
+                // data-linkage v1 (additive): the selected preset's score and the
+                // veto information the production advisor already computed. Raw
+                // values only; nothing is re-scored here.
+                score:Number(compact.action?.score || 0),
+                vetoedPresets:clone(decision?.vetoedPresets || compact.vetoedPresets || {})
             };
             // data-linkage v1: decision linkage metadata (additive). Only
             // decisions captured through captureActivationProductionDecision
@@ -461,7 +514,22 @@
                 recommendation.decisionSource = decision.decisionSource === 'persisted' ? 'persisted' : 'live';
                 recommendation.decisionAgeMinutes = decidedAt != null ? Math.round((Date.now() - decidedAt) / 60000) : null;
             }
+            // data-linkage v1 (additive): decision-time score state forwarded
+            // verbatim from the durable record. It is never substituted with the
+            // activation-time score, and absence stays explicit null.
+            if (decision.decidedScoreState !== undefined) {
+                recommendation.decidedScoreState = decision.decidedScoreState != null ? clone(decision.decidedScoreState) : null;
+            }
             return recommendation;
+        }
+        // data-linkage v1: a decision is usable only when its compacted action
+        // carries a non-empty preset. An empty action object is truthy, so
+        // `!decision.action` alone would let it become a recommendation with
+        // presetId null and no absence reason.
+        function usableRuleDecision(decision) {
+            const compact = EventTracker.compactRuleDecision?.(decision) || null;
+            const preset = compact?.action?.preset;
+            return preset != null && String(preset).trim() !== '' ? compact : null;
         }
         // data-linkage v1 (telemetry only): the durable last-production-decision
         // record persisted by EventTracker.recordLastRuleDecision in the manual
@@ -469,21 +537,46 @@
         // exact snapshot nor the live advisor yields a decision (e.g. activation
         // after a page reload, where STATE.lastRuleDecision is gone).
         function persistedLastRuleDecisionRecord(gameId) {
-            if (gameId == null || gameId === '') return null;
+            const diagnostic = {record:null,reason:null};
+            if (gameId == null || gameId === '') {
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
+            }
             try {
-                if (typeof SnapshotEngine?.loadManualState !== 'function') return null;
+                if (typeof SnapshotEngine?.loadManualState !== 'function') {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
                 const record = SnapshotEngine.loadManualState(gameId)?.lastRuleDecisionRecord || null;
-                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) return null;
-                if (String(record.gameId || '') !== String(gameId)) return null;
-                return record?.decision?.action ? record : null;
+                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
+                if (String(record.gameId || '') !== String(gameId)) {
+                    diagnostic.reason = 'game_identity_rejected';
+                    return diagnostic;
+                }
+                if (!usableRuleDecision(record?.decision)) {
+                    diagnostic.reason = 'decision_missing_action';
+                    return diagnostic;
+                }
+                diagnostic.record = record;
+                return diagnostic;
             } catch (_) {
-                return null;
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
             }
         }
+        // Returns {decision, absence, persistedAbsence}. Absence is explicit and
+        // reason-coded: the recommendation itself stays null (never fabricated),
+        // and the activation entry context records why. persistedAbsence covers
+        // the durable-record fallback chain independently, so an unavailable
+        // record is distinguishable from a rejected game identity.
         function captureActivationProductionDecision(snapshot) {
             const advisor = document.defaultView?.SLFCurrentActionHintEngine || null;
+            const advisorAvailable = !!(advisor && typeof advisor.run === 'function');
             let decision = null;
-            if (!snapshot || !advisor || typeof advisor.run !== 'function') {
+            if (!advisorAvailable) {
                 decision = snapshot?.ruleDecision || null;
             } else {
                 try {
@@ -495,21 +588,37 @@
                 }
             }
             if (decision) {
+                if (!usableRuleDecision(decision)) return {decision:null,absence:'decision_missing_action',persistedAbsence:null};
                 // Live decision: linkage metadata travels on a clone so the
                 // engine's decision object and the snapshot are never mutated.
-                return Object.assign(clone(decision) || {}, {
-                    decisionSource:'live',
-                    decidedAt:Number(decision.generatedAt) || null,
-                    decidedMinute:minuteOrNull(decision.moment?.minute)
-                });
+                return {
+                    decision:Object.assign(clone(decision) || {}, {
+                        decisionSource:'live',
+                        decidedAt:Number(decision.generatedAt) || null,
+                        decidedMinute:minuteOrNull(decision.moment?.minute)
+                    }),
+                    absence:null,
+                    persistedAbsence:null
+                };
             }
-            const record = persistedLastRuleDecisionRecord(getGameId(snapshot));
-            if (!record) return null;
-            return Object.assign(clone(record.decision) || {}, {
+            const persisted = persistedLastRuleDecisionRecord(getGameId(snapshot));
+            if (!persisted.record) {
+                return {
+                    decision:null,
+                    absence:advisorAvailable ? 'no_valid_decision' : 'advisor_unavailable',
+                    persistedAbsence:persisted.reason || 'record_unavailable'
+                };
+            }
+            const record = persisted.record;
+            const forwarded = Object.assign(clone(record.decision) || {}, {
                 decisionSource:'persisted',
                 decidedAt:Number(record.decidedAt) || null,
                 decidedMinute:record.decidedMinute != null ? minuteOrNull(record.decidedMinute) : null
             });
+            // Decision-time score state forwarded verbatim from the durable record
+            // (never the activation-time score). Absence stays explicit null.
+            forwarded.decidedScoreState = record.decidedScoreState != null ? clone(record.decidedScoreState) : null;
+            return {decision:forwarded,absence:null,persistedAbsence:null};
         }
         function buildContext(snapshot, decision = STATE.lastRuleDecision || null) {
             const my = teamStats(snapshot, true) || {};
@@ -673,8 +782,14 @@
             if (!experiment || !bridge) return {ok:false,reason:'Механизм применения тактики ещё не готов.'};
             if (!controlsAvailable(experiment.controls)) return {ok:false,reason:'Точные native controls эксперимента ещё недоступны на странице.'};
 
-            const entryDecision = captureActivationProductionDecision(snapshot);
-            const entryContext = buildContext(snapshot, entryDecision);
+            const capturedDecision = captureActivationProductionDecision(snapshot);
+            const entryContext = buildContext(snapshot, capturedDecision.decision);
+            if (!entryContext.productionRecommendation) {
+                // Explicit absence stays explicit (null recommendation); the
+                // reasons distinguish the live chain from the persisted chain.
+                entryContext.productionRecommendationAbsence = capturedDecision.absence || null;
+                entryContext.persistedDecisionAbsence = capturedDecision.persistedAbsence || null;
+            }
             const baselineMetrics = metrics(snapshot);
             const beforeTactic = getCurrentTactic();
             const applied = await bridge.applyTacticObject(experiment.controls,{source:`tactical_lab:${experiment.experimentId}`,strict:true});
@@ -765,6 +880,9 @@
         function markIndeterminate(reason, failure = null) {
             const state = loadState(String(MatchStateParser.getGameId() || ''));
             if (!state?.activation || state.activation.status !== 'active') return null;
+            // Unknown historical population: fail closed, the stored state
+            // stays byte-identical (never mutate an unresolvable assignment).
+            if (isUnknownHistoricalAssignment(state)) return null;
             state.activation.status = 'indeterminate';
             state.activation.indeterminateReason = reason || 'apply_unverified';
             state.activation.indeterminateAtTs = Date.now();
@@ -779,6 +897,12 @@
             if (!state?.assignment) return {active:false,completed:null};
             if (state.outbox?.length) void flushOutbox(state);
             if (state?.activation?.status === 'indeterminate') {
+                // Unknown historical population: fail closed, never persist a
+                // mutation to an unresolvable assignment.
+                if (isUnknownHistoricalAssignment(state)) {
+                    renderUI();
+                    return {active:false,indeterminate:true,completed:clone(state.completed || null)};
+                }
                 // An unconfirmed apply stays indeterminate: record the observed
                 // fingerprint honestly instead of fabricating a tactic_changed
                 // completion the exit telemetry could not confirm.
@@ -951,7 +1075,14 @@
                 schema:'slf_tactical_lab_runtime_v1',
                 populationVersion:POPULATION_VERSION,
                 populationSize:POPULATION_SIZE,
-                getPopulation(){return clone(population);},
+                getPopulation(populationVersion){
+                    const version = populationVersion == null ? '' : String(populationVersion);
+                    if (!version || version === POPULATION_VERSION) return clone(population || (population = buildPopulation()));
+                    if (version === LEGACY_P04_VERSION) return clone(legacyP04Population || (legacyP04Population = buildP04Population()));
+                    if (version === LEGACY_P03_VERSION) return clone(legacyP03Population || (legacyP03Population = buildP03Population()));
+                    if (version === LEGACY_P02_VERSION) return clone(legacyP02Population || (legacyP02Population = buildP02Population()));
+                    return null;
+                },
                 getAssignment(gameId){return clone(loadState(String(gameId||MatchStateParser.getGameId()||''))?.assignment||null);},
                 assignForGame(gameId){const experiment=selectExperiment(String(gameId||''));return {experimentId:experiment.experimentId,genomeFingerprint:experiment.genomeFingerprint,parentExperimentId:experiment.parentExperimentId,selectionWeightPct:experiment.selectionWeightPct};},
                 activate,closeActive,checkpoint,isActive,markIndeterminate,mountUI,

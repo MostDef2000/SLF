@@ -171,6 +171,9 @@ jobs:
           node tools/test-tactic-telemetry-envelope.mjs
           node tools/test-tactical-record-keys.mjs
           node tools/test-tactical-situation-diversity.mjs
+          node tests/test-tactical-lab-p04-transition.mjs
+          node tests/test-tactical-lab-p05-transition.mjs
+          node tools/test-tactical-decision-linkage.mjs
           node tools/test-tactical-knowledge-pack.mjs
           node tools/test-tactic-analytics-pipeline.mjs
           node tools/test-tactic-match-outcomes.mjs
@@ -199,8 +202,10 @@ jobs:
           python -m unittest vps/ops/test_slf_tactics_audit_252.py -v
           python -m unittest vps/ops/test_slf_tactics_audit_252_digest.py -v
           python -m unittest vps/ops/test_verify_api_deployment.py -v
+          python3 -m unittest vps/ops/tests/test_cleanup_guards.py -v
           python -m unittest vps/ops/tests/test_deploy_files_completeness.py -v
           python -m unittest vps/ops/tests/test_deploy_transport_contract.py -v
+          python3 vps/exporter-rag/test_slf_tactical_lab_v1.py
       - name: VPS deploy transport drill (self-verifying fixture)
         # End-to-end launcher drill: builds a throwaway git repo with stub
         # engines and a sudo shim, then exercises refusal paths, byte-exact
