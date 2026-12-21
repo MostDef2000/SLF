@@ -29,15 +29,15 @@ Issue: #512. Base: `a3625a65457acc930d0f00a48bf59cced053a626`.
 
 ## Definition of Done
 
-- [ ] P05 is the current population: 2 arms, 50/50, generation 4, ids `EXP-561-P05-0001..0002`, baseline = exact P04 base, challenger = `press_line` 3 only.
-- [ ] P02/P03/P04 in-flight assignments keep identity, controls, activation and completion; P04 is frozen exactly as shipped.
-- [ ] Unknown historical population versions are never reset or reassigned; P01 stays identity-only.
-- [ ] `productionRecommendation` is never fabricated: absence is reason-coded (`advisor_unavailable`, `no_valid_decision`, `decision_missing_action`) and the persisted fallback reason is separate (`record_unavailable`, `game_identity_rejected`).
-- [ ] `decidedScoreState` is forwarded only from the durable record and never from the activation-time score state.
-- [ ] The exporter reports four independent metrics per scope and per arm, with no composite, and the gate is the exact integer `10n >= 7d`; 135/192 passes, 134/192 fails, 241/344 passes, 240/343 fails.
-- [ ] Growing-denominator output is labeled as an arithmetic assumption and does not rewrite historical evidence.
-- [ ] Cleanup apply verifies the frozen manifest immediately before mutation and requires the operator digest; source drift (including same-count identity replacement), stale preview and survivor mismatch all abort without a successful apply.
-- [ ] Writers are quiesced before the final verification and the backup; the backup precedes the rewrite.
-- [ ] No automatic promotion exists, and 30 effective samples is documented as a collection threshold, not proof of superiority.
-- [ ] `data/tactics/tactical-lab-contract-v1.json` is valid JSON and keeps every other field (native domains included).
+- [x] P05 is the current population: 2 arms, 50/50, generation 4, ids `EXP-561-P05-0001..0002`, baseline = exact P04 base, challenger = `press_line` 3 only.
+- [x] P02/P03/P04 in-flight assignments keep identity, controls, activation and completion; P04 is frozen exactly as shipped.
+- [x] Unknown historical population versions are never reset or reassigned; P01 stays identity-only.
+- [x] `productionRecommendation` is never fabricated: absence is reason-coded (`advisor_unavailable`, `no_valid_decision`, `decision_missing_action`) and the persisted fallback reason is separate (`record_unavailable`, `game_identity_rejected`).
+- [x] `decidedScoreState` is forwarded only from the durable record and never from the activation-time score state.
+- [x] The exporter reports four independent metrics per scope and per arm, with no composite, and the gate is the exact integer `10n >= 7d`; 135/192 passes, 134/192 fails, 241/344 passes, 240/343 fails.
+- [x] Growing-denominator output is labeled as an arithmetic assumption and does not rewrite historical evidence.
+- [x] Cleanup apply verifies the frozen manifest immediately before mutation and requires the operator digest; source drift (including same-count identity replacement), stale preview and survivor mismatch all abort without a successful apply.
+- [x] Writers are quiesced before the final verification and the backup; the backup precedes the rewrite.
+- [x] No automatic promotion exists, and 30 effective samples is documented as a collection threshold, not proof of superiority.
+- [x] `data/tactics/tactical-lab-contract-v1.json` is valid JSON and keeps every other field (native domains included).
 - [ ] No production data was mutated, nothing was committed, pushed or deployed.
