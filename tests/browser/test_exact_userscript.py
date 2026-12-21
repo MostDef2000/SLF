@@ -20,6 +20,8 @@ CURRENT_PRESET_NO_OP = (
     "Локальная оценка ситуации «Взлом автобуса»: "
     "модель согласна с текущим пресетом — менять нечего."
 )
+P05_POPULATION_VERSION = "slf_tactical_lab_561_p05"
+P04_POPULATION_VERSION = "slf_tactical_lab_561_p04"
 FIXTURES = ROOT / "tests" / "browser" / "fixtures"
 ARTIFACTS = ROOT / "tests" / "browser" / "artifacts"
 
@@ -294,6 +296,63 @@ def inject_exact_artifact(page: Page):
     assert_runtime_version(page)
 
 
+def seed_lab_assignment(page: Page, seed: dict):
+    """Pin a stored tactical-lab assignment before the artifact mounts.
+
+    The lab preserves any stored assignment on a KNOWN population version
+    (current or legacy) byte-identically, so this is exactly what an in-flight
+    assignment looks like after a reload. Seeding the arm keeps a case that
+    needs a specific arm deterministic instead of depending on the hash draw.
+    """
+    page.evaluate(
+        """seed => {
+          const key = `slf_manual_match_state_v2:${seed.gameId}`;
+          const envelope = {
+            schema: 'slf_manual_match_state_v2',
+            gameId: seed.gameId,
+            ts: Date.now(),
+            tacticalLab: {
+              schema: 'slf_tactical_lab_state_v1',
+              gameId: seed.gameId,
+              populationVersion: seed.populationVersion,
+              assignment: {
+                assignmentId: `tactical_lab_assignment|${seed.gameId}|${seed.experimentId}`,
+                experimentId: seed.experimentId,
+                populationVersion: seed.populationVersion,
+                genomeFingerprint: null,
+                parentExperimentId: null,
+                selectionWeightPct: null,
+                assignedAt: Date.now()
+              },
+              activation: null,
+              completed: null,
+              outbox: [],
+              lastError: null
+            }
+          };
+          localStorage.setItem(key, JSON.stringify(envelope));
+        }""",
+        seed,
+    )
+
+
+# Cases that pin a specific arm. P05 arms are 50/50 over hash32(
+# 'slf_tactical_lab_561_p05|<gameId>') % 100; a legacy case seeds P04 so the
+# historical resolver is exercised exactly as an in-flight assignment.
+LAB_ASSIGNMENT_SEEDS = {
+    "fm2026-lab-ready": {
+        "gameId": "e2e-fm2026-a",
+        "populationVersion": P05_POPULATION_VERSION,
+        "experimentId": "EXP-561-P05-0002",  # press_line_challenger
+    },
+    "hybrid-lab-priority-free-genome-ready": {
+        "gameId": "e2e-hybrid-lab",
+        "populationVersion": P04_POPULATION_VERSION,
+        "experimentId": "EXP-561-P04-0005",  # control_base_a, exact P04 base vector
+    },
+}
+
+
 def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: str, assertions, advisor_preset: str = "Emery_BalancedBase_v11"):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     context = browser.new_context(locale="ru-RU")
@@ -317,6 +376,9 @@ def run_case(browser: Browser, base_url: str, name: str, path: str, api_mode: st
                 extra.textContent = '4-4';
                 document.querySelector('.match_content').appendChild(extra);
             }""")
+        seed = LAB_ASSIGNMENT_SEEDS.get(name)
+        if seed:
+            seed_lab_assignment(page, seed)
         inject_exact_artifact(page)
         if row8_advisor_case:
             # The rule engine's signature table has legacy IDs only. Supply
@@ -496,15 +558,15 @@ def assert_fm2026_priority_readback(page: Page):
 
 
 def assert_fm2026_lab_ready(page: Page):
-    # Game id measured against the deterministic P04 assignment: hash32(
-    # 'slf_tactical_lab_561_p04|e2e-fm2026-a') % 100 = 78 → EXP-561-P04-0003,
-    # the weight-10 aerial_cross arm. Every P04 genome carries controls.priority
-    # [] — the apply button no longer freezes via priority lanes at all; once
-    # the 14 non-priority radio lanes resolve, controlsAvailable() is satisfied
-    # and the button goes ready. Pin the exact id so assignment drift stays RED.
+    # LAB_ASSIGNMENT_SEEDS pins the P05 press_line_challenger arm for this game
+    # (a stored assignment on the current population version is preserved
+    # verbatim), so the panel must mount exactly EXP-561-P05-0002. Both P05
+    # arms carry controls.priority [] (the frozen P04 base vector, one arm with
+    # press_line "3"), so the apply button is gated only by the 14 non-priority
+    # radio lanes. Pin the exact id so assignment drift stays RED.
     page.wait_for_selector("#slf-tactical-lab-panel", timeout=10000)
     experiment_id = page.locator("#slf-tactical-lab-panel").get_attribute("data-experiment-id")
-    assert experiment_id == "EXP-561-P04-0003", experiment_id
+    assert experiment_id == "EXP-561-P05-0002", experiment_id
     add_tactic_radio_grid(page)
     try:
         page.wait_for_function(
@@ -523,7 +585,7 @@ def assert_fm2026_lab_ready(page: Page):
         raise AssertionError(
             "Tactical Lab apply button never reached ready: "
             f"expected {LAB_READY_TEXT!r} enabled within 10 s, observed {state!r} — "
-            "P04 genomes carry priority [], so readiness is gated only by the 14 "
+            "P05 genomes carry priority [], so readiness is gated only by the 14 "
             "non-priority radio lanes (controlsAvailable must resolve them once "
             "add_tactic_radio_grid has run)."
         )
@@ -629,8 +691,10 @@ def assert_owned_live(page: Page):
     assert page.locator("#slf-tactical-lab-panel").count() == 1
     assert page.locator("#slf-parser-recommendation > #slf-tactical-lab-panel").count() == 1
     experiment_id = page.locator("#slf-tactical-lab-panel").get_attribute("data-experiment-id")
-    assert experiment_id and experiment_id.startswith("EXP-561-P04-"), experiment_id
-    assert page.locator("#slf-tactical-lab-panel").get_attribute("data-population-version") == "slf_tactical_lab_561_p04"
+    # hash32('slf_tactical_lab_561_p05|e2e-owned') % 100 = 51 → the 50/50 walk
+    # lands on the second arm; exact ids keep assignment drift RED.
+    assert experiment_id == "EXP-561-P05-0002", experiment_id
+    assert page.locator("#slf-tactical-lab-panel").get_attribute("data-population-version") == P05_POPULATION_VERSION
     assert "blind challenger" in page.locator("#slf-tactical-lab-status").text_content()
     assert "расстановка игроков не меняется" in page.locator("#slf-tactical-lab-detail").text_content()
 
@@ -747,7 +811,7 @@ def assert_owned_live(page: Page):
     assert record["telemetryContext"]["scoreState"] == "winning"
     assert record["source"]["scriptVersion"] == EXPECTED_VERSION
     assert record["tacticalLab"]["assignment"]["experimentId"] == experiment_id
-    assert record["tacticalLab"]["populationVersion"] == "slf_tactical_lab_561_p04"
+    assert record["tacticalLab"]["populationVersion"] == P05_POPULATION_VERSION
 
     # #510: an available preset remains actionable even if it is already applied.
     assert_row8_advisor_context(page)
@@ -808,9 +872,9 @@ def assert_owned_live(page: Page):
     lab_state = page.evaluate(
         "JSON.parse(localStorage.getItem('slf_manual_match_state_v2:e2e-owned') || '{}').tacticalLab"
     )
-    assert lab_state["populationVersion"] == "slf_tactical_lab_561_p04"
+    assert lab_state["populationVersion"] == P05_POPULATION_VERSION
     assert lab_state["assignment"]["experimentId"] == experiment_id
-    assert lab_state["assignment"]["populationVersion"] == "slf_tactical_lab_561_p04"
+    assert lab_state["assignment"]["populationVersion"] == P05_POPULATION_VERSION
     assert lab_state["activation"]["status"] == "active"
     assert lab_state["activation"]["startedAtMinute"] is not None
     assert lab_state["activation"]["entryContext"]["productionRecommendation"] is not None
@@ -828,7 +892,7 @@ def assert_owned_live(page: Page):
     assert lab_snapshot_records, lab_snapshot_records
     assert len({item["snapshotKey"] for item in lab_snapshot_records}) == 1, lab_snapshot_records
     assert all(item["tacticalLabEvent"]["experimentId"] == experiment_id for item in lab_snapshot_records)
-    assert all(item["tacticalLabEvent"]["populationVersion"] == "slf_tactical_lab_561_p04" for item in lab_snapshot_records)
+    assert all(item["tacticalLabEvent"]["populationVersion"] == P05_POPULATION_VERSION for item in lab_snapshot_records)
     assert all(item["tacticalLabEvent"]["extra"]["applicationScope"] == "tactical_controls_only" for item in lab_snapshot_records)
     assert "tactical_lab_activation" in lab_snapshot_records[0]["snapshotKey"]
 
@@ -1222,17 +1286,19 @@ def assert_hybrid_priority_checkbox_authoritative_apply(page: Page):
 
 
 def assert_hybrid_lab_ready_priority_free_genome(page: Page):
-    # P04 genomes all carry controls.priority [] (one-factor arms over
-    # P04_BASE), so the issue #377 family gate in controlsAvailable() — which
-    # only covers the priority lanes the genome actually drives — has nothing
-    # to reject on this page: a legacy checkbox must NOT block lab readiness
-    # any more. (Under P03 the assigned genome carried ["left","right"] and
-    # the button stayed disabled here.) e2e-hybrid-lab deterministically maps
-    # to EXP-561-P04-0005; pin it so a drift back to a priority-carrying
-    # genome cannot silently invert this case.
+    # Legacy-resolution case: LAB_ASSIGNMENT_SEEDS pins an in-flight P04
+    # assignment (EXP-561-P04-0005, control_base_a = exact P04 base vector).
+    # Its genome carries controls.priority [], so the issue #377 family gate in
+    # controlsAvailable() — which only covers the priority lanes the genome
+    # actually drives — has nothing to reject on this page: a legacy checkbox
+    # must NOT block lab readiness. (Under P03 the assigned genome carried
+    # ["left","right"] and the button stayed disabled here.) Pin the exact id
+    # so a drift back to a priority-carrying genome cannot silently invert this
+    # case.
     page.wait_for_selector("#slf-tactical-lab-panel", timeout=10000)
     experiment_id = page.locator("#slf-tactical-lab-panel").get_attribute("data-experiment-id")
     assert experiment_id == "EXP-561-P04-0005", experiment_id
+    assert page.locator("#slf-tactical-lab-panel").get_attribute("data-population-version") == P04_POPULATION_VERSION
     add_hybrid_priority_checkbox(page, "priority_c")
     add_tactic_radio_grid(page)
     try:

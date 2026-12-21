@@ -18,7 +18,12 @@ from slf_common_utils import read_json, write_json  # noqa: E402
 
 SUMMARY_SCHEMA = "slf_tactical_lab_summary_v2"
 QUALITY_SCHEMA = "slf_tactical_lab_quality_v2"
+SUFFICIENCY_SCHEMA = "slf_tactical_lab_sufficiency_v1"
 POPULATION_FALLBACK = "slf_tactical_lab_561_p01"
+# The current season population (issue #512). P04 and older versions stay
+# resolvable legacy populations; only P05 is prospective.
+PROSPECTIVE_POPULATION = "slf_tactical_lab_561_p05"
+SUFFICIENCY_GATE_PCT = 70
 MINUTE_BUCKETS = ((0, 14, "0-14"), (15, 29, "15-29"), (30, 44, "30-44"), (45, 59, "45-59"), (60, 74, "60-74"), (75, 200, "75+"))
 
 
@@ -181,14 +186,18 @@ def decision_linkage_recommendation(entry: Any) -> Optional[Dict[str, Any]]:
     return recommendation
 
 
-def decision_cell_key(entry: Any, result: str) -> Tuple[str, str, str, str, str]:
-    """Aggregatable decision x context x outcome cell key.
+def decision_cell_key(
+    entry: Any, result: str, population: str = "", experiment: str = ""
+) -> Tuple[str, str, str, str, str, str, str]:
+    """Aggregatable decision x context x outcome x arm cell key.
 
     Follows the match_outcomes summary conventions: outcome is win/draw/loss,
     missing context values fall back to the deterministic "unknown" sentinel
     (same convention as counter_dict/minute_bucket). A linked result whose
     entry context carries no decision recommendation keys under
     "no_decision" so cells stay summable per (decision, context, outcome).
+    Arm identity (population version + experiment id) is part of the key so
+    two arms sharing a decision preset are never merged.
     """
     recommendation = entry.get("productionRecommendation") if isinstance(entry, dict) else None
     preset = str(recommendation.get("presetId") or "").strip() if isinstance(recommendation, dict) else ""
@@ -201,7 +210,274 @@ def decision_cell_key(entry: Any, result: str) -> Tuple[str, str, str, str, str]
         home_away or "unknown",
         score_state or "unknown",
         result,
+        population or "unknown",
+        experiment or "unknown",
     )
+
+
+def coverage_gate(numerator: int, denominator: int) -> Dict[str, Any]:
+    """Exact integer 70% gate: 10*numerator >= 7*denominator.
+
+    Integer arithmetic only: a rounded percentage can never flip the verdict
+    (135/192 = 70.31% passes, 134/192 = 69.79% fails). A zero denominator is
+    not applicable and never passes.
+    """
+    numerator = int(numerator)
+    denominator = int(denominator)
+    return {
+        "numerator": numerator,
+        "denominator": denominator,
+        "ratio": ratio(numerator, denominator),
+        "thresholdPct": SUFFICIENCY_GATE_PCT,
+        "formula": "10*numerator >= 7*denominator",
+        "applicable": denominator > 0,
+        "passes": denominator > 0 and 10 * numerator >= 7 * denominator,
+        "additionalToPass": max(0, math.ceil(7 * denominator / 10) - numerator) if denominator > 0 else 0,
+    }
+
+
+def growing_denominator_gate(numerator: int, denominator: int) -> Dict[str, Any]:
+    """Arithmetic projection when every future activation is fully linked.
+
+    The denominator grows together with the numerator, so the required extra
+    count solves 10*(n+x) >= 7*(d+x), i.e. 3x >= 7d - 10n. This is an
+    arithmetic assumption only: it promises no time-based convergence and
+    predicts no future activations.
+    """
+    numerator = int(numerator)
+    denominator = int(denominator)
+    required = 0
+    if not (denominator > 0 and 10 * numerator >= 7 * denominator):
+        required = max(0, math.ceil((7 * denominator - 10 * numerator) / 3))
+    projected = coverage_gate(numerator + required, denominator + required)
+    return {
+        "assumption": "every future activation is fully linked",
+        "additionalLinkedActivations": required,
+        "projectedNumerator": numerator + required,
+        "projectedDenominator": denominator + required,
+        "projectedRatio": projected["ratio"],
+        "projectedPasses": projected["passes"],
+    }
+
+
+def arm_key(row: Dict[str, Any]) -> str:
+    return f"{row.get('populationVersion') or POPULATION_FALLBACK}|{row.get('experimentId') or 'unknown'}"
+
+
+def arm_counts(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Per-arm assignment/activation/completion/linkage/resolution counts."""
+    groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        groups[arm_key(row)].append(row)
+    arms: List[Dict[str, Any]] = []
+    for key in sorted(groups):
+        group = groups[key]
+        population, experiment = key.split("|", 1)
+        entries = [row["entry"] for row in group if row["activated"] and isinstance(row.get("entry"), dict)]
+        arms.append({
+            "populationVersion": population,
+            "experimentId": experiment,
+            "assignments": len(group),
+            "activations": sum(1 for row in group if row["activated"]),
+            "completedPhases": sum(1 for row in group if row["completed"]),
+            "linkedResults": sum(1 for row in group if row["activated"] and row["resultLinked"]),
+            "resolvedResults": sum(1 for row in group if row["activated"] and row["result"] in OUTCOME_POINTS),
+            "completedWithResolvedOutcome": sum(1 for row in group if row["completed"] and row["result"] in OUTCOME_POINTS),
+            "decisionLinkedEntries": sum(1 for entry in entries if decision_linkage_recommendation(entry) is not None),
+        })
+    return arms
+
+
+def sufficiency_scope(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """One population scope: raw counts, exclusions, per-arm counts, 4 metrics.
+
+    The four metrics are independent (no composite): finished-result linkage
+    among activations, completed activations with resolved outcomes,
+    production-decision availability/completeness, and final-preset
+    attribution among eligible results. They stay on the raw denominators
+    because they are data-quality measures of exactly the rows they count.
+
+    Reason-coded exclusions feed the analysis-eligible block: arm counts and
+    the decision/outcome metrics are recomputed over activations with NO
+    exclusion reason, so an excluded activation moves the analysis-eligible
+    denominators while the raw block keeps the unfiltered counts next to
+    them. The one exception is ``resolvedOutcomeShare``: its denominator is
+    every activation with a linked finished result (resolution-independent),
+    so an unresolved outcome lowers the share instead of shrinking both
+    numerator and denominator together.
+    """
+    activations = [row for row in rows if row["activated"]]
+    completed = [row for row in rows if row["completed"]]
+    linked = [row for row in activations if row["resultLinked"]]
+    resolved = [row for row in linked if row["result"] in OUTCOME_POINTS]
+    completed_resolved = [row for row in completed if row["result"] in OUTCOME_POINTS]
+    entries = [row["entry"] for row in activations if isinstance(row.get("entry"), dict)]
+    decision_available = sum(1 for entry in entries if completeness(entry, ("productionRecommendation.presetId",)))
+    decision_linked = sum(1 for entry in entries if decision_linkage_recommendation(entry) is not None)
+    decision_complete = sum(
+        1 for entry in entries
+        if completeness(entry, (
+            "productionRecommendation.presetId",
+            "productionRecommendation.decidedAt",
+            "productionRecommendation.decisionSource",
+        ))
+    )
+    eligible_results = [row for row in linked if isinstance(row.get("resultAttribution"), dict)]
+    attributed = [row for row in eligible_results if completeness(row["resultAttribution"], ("lastAppliedPreset",))]
+
+    # Reason-coded analytical exclusions: excluded from analysis denominators,
+    # never deleted and never called corrupt.
+    exclusion_counts: Counter[str] = Counter()
+    primary_counts: Counter[str] = Counter()
+    excluded = 0
+    activation_reasons: List[List[str]] = []
+    for row in activations:
+        reasons: List[str] = []
+        if not isinstance(row.get("entry"), dict):
+            reasons.append("missingEntryContext")
+        elif not completeness(row["entry"], ("productionRecommendation.presetId",)):
+            reasons.append("missingDecisionRecommendation")
+        if not row["completed"]:
+            reasons.append("missingCompletedPhase")
+        if not row["resultLinked"]:
+            reasons.append("missingFinishedResult")
+        elif row["result"] not in OUTCOME_POINTS:
+            reasons.append("unresolvedResultOutcome")
+        activation_reasons.append(reasons)
+        if reasons:
+            excluded += 1
+            primary_counts[reasons[0]] += 1
+            for reason in reasons:
+                exclusion_counts[reason] += 1
+    # Analysis-eligible = every activation with no exclusion reason. This set
+    # is the denominator of the analysis-eligible arm counts and of the
+    # decision/outcome metrics below; the raw metrics keep the unfiltered
+    # denominators.
+    analysis_eligible = [
+        row for row, reasons in zip(activations, activation_reasons) if not reasons
+    ]
+    # Outcome-resolution share uses a denominator defined independently of
+    # outcome resolution: every activation that reached a finished result
+    # (linked), including rows whose outcome is still unresolved. A resolved
+    # outcome can therefore be a strict subset and the share can be < 1.0;
+    # deriving it from analysis_eligible would make it tautologically 1.0,
+    # because unresolved outcomes are already excluded there.
+    outcome_eligible = [row for row in activations if row["resultLinked"]]
+    eligible_resolved = [row for row in analysis_eligible if row["result"] in OUTCOME_POINTS]
+    eligible_outcomes = Counter(row["result"] for row in eligible_resolved)
+    eligible_wins = eligible_outcomes.get("win", 0)
+    eligible_draws = eligible_outcomes.get("draw", 0)
+    arms = arm_counts(rows)
+    metrics = {
+        "finishedResultLinkageAmongActivations": coverage_gate(len(linked), len(activations)),
+        "completedActivationsWithResolvedOutcomes": coverage_gate(len(completed_resolved), len(completed)),
+        "productionDecisionAvailability": {
+            **coverage_gate(decision_complete, len(entries)),
+            "recommendationAvailable": decision_available,
+            "decisionLinked": decision_linked,
+            "samples": len(entries),
+        },
+        "finalPresetAttributionAmongEligibleResults": coverage_gate(len(attributed), len(eligible_results)),
+    }
+    return {
+        "raw": {
+            "assignments": len(rows),
+            "activations": len(activations),
+            "completedPhases": len(completed),
+            "linkedFinishedResults": len(linked),
+            "resolvedFinishedResults": len(resolved),
+            "entryContexts": len(entries),
+            "eligibleResults": len(eligible_results),
+            "attributedResults": len(attributed),
+        },
+        "analysisEligible": {
+            "activations": len(analysis_eligible),
+            "excludedActivations": excluded,
+        },
+        "analysisEligibleArms": arm_counts(analysis_eligible),
+        "analysisEligibleMetrics": {
+            "denominator": "analysis_eligible_activations",
+            "resolvedOutcomeShareDenominator": "activations_with_linked_finished_result",
+            "resolvedOutcomeShare": coverage_gate(len(resolved), len(outcome_eligible)),
+            "winRate": ratio(eligible_wins, len(eligible_resolved)),
+            "pointsPerMatch": rounded((3 * eligible_wins + eligible_draws) / len(eligible_resolved), 3)
+            if eligible_resolved
+            else None,
+            "outcomeCounts": dict(sorted(eligible_outcomes.items())),
+        },
+        "exclusions": {
+            "byReason": dict(sorted(exclusion_counts.items())),
+            "primaryReason": dict(sorted(primary_counts.items())),
+            "zeroActivationArms": sum(1 for arm in arms if arm["activations"] == 0),
+            "singleActivationArms": sum(1 for arm in arms if arm["activations"] == 1),
+            "policy": "analytical_exclusion_only_never_deletion",
+        },
+        "arms": arms,
+        "metrics": metrics,
+        "gate": {
+            "thresholdPct": SUFFICIENCY_GATE_PCT,
+            "integerComparison": "10*numerator >= 7*denominator",
+            "fixedDenominator": coverage_gate(len(linked), len(activations)),
+            "growingDenominator": growing_denominator_gate(len(linked), len(activations)),
+        },
+    }
+
+
+def build_sufficiency(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Population-specific sufficiency: prospective P05 and cumulative independently."""
+    p05_rows = [row for row in rows if row.get("populationVersion") == PROSPECTIVE_POPULATION]
+    legacy = Counter(
+        str(row.get("populationVersion") or POPULATION_FALLBACK)
+        for row in rows
+        if row.get("populationVersion") != PROSPECTIVE_POPULATION
+    )
+    return {
+        "schema": SUFFICIENCY_SCHEMA,
+        "prospectivePopulationVersion": PROSPECTIVE_POPULATION,
+        "legacyPopulationVersions": dict(sorted(legacy.items())),
+        "prospectiveP05": sufficiency_scope(p05_rows),
+        "cumulative": sufficiency_scope(rows),
+        "notes": [
+            "The four metrics are reported independently; there is no composite score.",
+            "The 70% gate is an exact integer comparison, never a rounded percentage.",
+            "Zero/one-activation arms and missing-decision records are analytical exclusions, never deletion candidates.",
+            "No time-based convergence is promised; required counts are arithmetic only.",
+        ],
+    }
+
+
+def decision_availability(entry_contexts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Explicit decision-availability diagnostics for entry contexts (counts only)."""
+    counts: Counter[str] = Counter()
+    for row in entry_contexts:
+        recommendation = row.get("productionRecommendation")
+        if not isinstance(recommendation, dict):
+            counts["noRecommendationObject"] += 1
+            continue
+        if not completeness(recommendation, ("presetId",)):
+            counts["recommendationWithoutPreset"] += 1
+            continue
+        counts["recommendationWithPreset"] += 1
+        if not any(field in recommendation for field in DECISION_LINKAGE_FIELDS):
+            counts["presetWithoutLinkageMetadata"] += 1
+            continue
+        counts["decisionLinked"] += 1
+        for field in DECISION_LINKAGE_FIELDS:
+            if recommendation.get(field) in (None, ""):
+                counts[f"missing_{field}"] += 1
+    absence = Counter(str(row.get("productionRecommendationAbsence")) for row in entry_contexts if row.get("productionRecommendationAbsence"))
+    persisted_absence = Counter(str(row.get("persistedDecisionAbsence")) for row in entry_contexts if row.get("persistedDecisionAbsence"))
+    return {
+        "samples": len(entry_contexts),
+        "recommendationWithPreset": counts.get("recommendationWithPreset", 0),
+        "presetWithoutLinkageMetadata": counts.get("presetWithoutLinkageMetadata", 0),
+        "decisionLinked": counts.get("decisionLinked", 0),
+        "noRecommendationObject": counts.get("noRecommendationObject", 0),
+        "recommendationWithoutPreset": counts.get("recommendationWithoutPreset", 0),
+        "missingLinkageFields": {field: counts.get(f"missing_{field}", 0) for field in DECISION_LINKAGE_FIELDS},
+        "absenceReasons": dict(sorted(absence.items())),
+        "persistedDecisionAbsenceReasons": dict(sorted(persisted_absence.items())),
+    }
 
 
 def completeness(context: Any, fields: Sequence[str]) -> bool:
@@ -300,8 +576,8 @@ def build_outputs(snapshots: Sequence[Dict[str, Any]], results: Sequence[Dict[st
 
     buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     population_counts: Counter[str] = Counter()
-    cell_n: Counter[Tuple[str, str, str, str, str]] = Counter()
-    cell_points: Counter[Tuple[str, str, str, str, str]] = Counter()
+    cell_n: Counter[Tuple[str, str, str, str, str, str, str]] = Counter()
+    cell_points: Counter[Tuple[str, str, str, str, str, str, str]] = Counter()
     for assignment_id, row in assignments.items():
         experiment_id = str(row.get("experimentId") or "unknown")
         population = str(row.get("populationVersion") or POPULATION_FALLBACK)
@@ -349,7 +625,7 @@ def build_outputs(snapshots: Sequence[Dict[str, Any]], results: Sequence[Dict[st
         # analysis pipeline sums n and points per cell; unresolved results
         # stay in the existing unresolved counters instead.
         if result in OUTCOME_POINTS:
-            cell_key = decision_cell_key(entry, result)
+            cell_key = decision_cell_key(entry, result, population, experiment_id)
             cell_n[cell_key] += 1
             cell_points[cell_key] += OUTCOME_POINTS[result]
         buckets[experiment_id].append({
@@ -364,6 +640,15 @@ def build_outputs(snapshots: Sequence[Dict[str, Any]], results: Sequence[Dict[st
             "resultLinked": result_record is not None,
             "resultReason": result_reason,
             "populationVersion": population,
+            "experimentId": experiment_id,
+            # Final-preset attribution travels on the finished result row. Kept
+            # per row so sufficiency can separate eligible from attributed
+            # results without touching the historical row itself.
+            "resultAttribution": {
+                "lastAppliedPreset": result_record.get("lastAppliedPreset") if result_record else None,
+                "lastAppliedPresetSource": result_record.get("lastAppliedPresetSource") if result_record else None,
+                "generatorVersion": result_record.get("generatorVersion") if result_record else None,
+            } if result_record else None,
         })
 
     per_experiment: List[Dict[str, Any]] = []
@@ -534,6 +819,8 @@ def build_outputs(snapshots: Sequence[Dict[str, Any]], results: Sequence[Dict[st
             "homeAway": key[2],
             "scoreState": key[3],
             "outcome": key[4],
+            "populationVersion": key[5],
+            "experimentId": key[6],
             "n": cell_n[key],
             "points": cell_points[key],
         }
@@ -596,6 +883,8 @@ def build_outputs(snapshots: Sequence[Dict[str, Any]], results: Sequence[Dict[st
             "noRuleDecisionRecorded": advisor_no_decision,
             "recommendationPresetMissing": advisor_preset_missing,
         },
+        "decisionAvailability": decision_availability(entry_contexts),
+        "sufficiency": build_sufficiency([row for rows in buckets.values() for row in rows]),
         "decisionLinkage": decision_linkage,
         "readiness": {
             "hasAssignments": assignment_count > 0,

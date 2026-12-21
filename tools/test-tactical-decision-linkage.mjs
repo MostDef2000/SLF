@@ -420,9 +420,11 @@ function createTelemetryHarness({ gameId }) {
   assert.equal(absentContext.productionRecommendation, null, 'absence keeps productionRecommendation null (never a dict of nulls)');
   assert.deepEqual(
     Object.keys(absentContext).sort(),
-    ['bucket', 'homeAway', 'minute', 'previous', 'productionRecommendation', 'score', 'scoreDiff', 'scoreState', 'state', 'strengthBucket', 'strengthGap'],
-    'entry-context key set is unchanged when no decision is available'
+    ['bucket', 'homeAway', 'minute', 'persistedDecisionAbsence', 'previous', 'productionRecommendation', 'productionRecommendationAbsence', 'score', 'scoreDiff', 'scoreState', 'state', 'strengthBucket', 'strengthGap'],
+    'entry-context key set: legacy keys plus the two explicit absence reasons'
   );
+  assert.equal(absentContext.productionRecommendationAbsence, 'advisor_unavailable', 'no advisor is distinguished from no decision');
+  assert.equal(absentContext.persistedDecisionAbsence, 'record_unavailable', 'the missing durable record is reported separately');
 
   // (b) persisted fallback: activation after a reload — no advisor, no
   // snapshot.ruleDecision, only the recorder's persisted decision.
@@ -449,9 +451,57 @@ function createTelemetryHarness({ gameId }) {
   );
   assert.deepEqual(
     Object.keys(persistedRecommendation).sort(),
-    ['confidence', 'decidedAt', 'decidedMinute', 'decisionAgeMinutes', 'decisionSource', 'margin', 'presetId', 'riskAppetite', 'runnerUp', 'situationKey'],
+    ['confidence', 'decidedAt', 'decidedMinute', 'decidedScoreState', 'decisionAgeMinutes', 'decisionSource', 'margin', 'presetId', 'riskAppetite', 'runnerUp', 'score', 'situationKey', 'vetoedPresets'],
     'linkage fields are additive on the legacy productionRecommendation shape'
   );
+  assert.deepEqual(persistedRecommendation.decidedScoreState, { state: 'draw' }, 'decision-time score state is forwarded verbatim from the durable record');
+  assert.equal(persistedRecommendation.score, 61, 'selected preset score is propagated');
+  assert.deepEqual(persistedRecommendation.vetoedPresets, {}, 'veto information is propagated (empty when no vetoes)');
+
+  // (b2) persisted record with a rejected game identity is reported as such,
+  // never attributed to this match.
+  labGameId = 'game-mismatch';
+  labTemplate = { ...labTemplate, gameId: 'game-mismatch' };
+  engine.persistManualState({
+    gameId: 'game-mismatch',
+    lastRuleDecisionRecord: {
+      schema: eventTracker.lastRuleDecisionRecordSchema,
+      gameId: 'game-other',
+      decidedAt: 1700000000000,
+      decidedMinute: 5,
+      decidedScoreState: { state: 'winning' },
+      decision: { action: { preset: 'Foreign_Preset_v11', score: 10 } }
+    }
+  });
+  const mismatch = await runtime.activate();
+  assert.equal(mismatch.ok, true, `mismatch scenario activated: ${mismatch.reason || ''}`);
+  const mismatchContext = engine.loadManualState('game-mismatch')?.tacticalLab?.activation?.entryContext;
+  assert.equal(mismatchContext.productionRecommendation, null, 'a foreign-game record never becomes a recommendation');
+  assert.equal(mismatchContext.productionRecommendationAbsence, 'advisor_unavailable');
+  assert.equal(mismatchContext.persistedDecisionAbsence, 'game_identity_rejected', 'rejected game identity is distinguishable from an unavailable record');
+
+  // (b3) persisted record with an empty action: the action object is truthy but
+  // carries no usable preset, so it is reported as missing action instead of a
+  // recommendation with presetId null and no absence reason.
+  labGameId = 'game-persisted-partial';
+  labTemplate = { ...labTemplate, gameId: 'game-persisted-partial' };
+  engine.persistManualState({
+    gameId: 'game-persisted-partial',
+    lastRuleDecisionRecord: {
+      schema: eventTracker.lastRuleDecisionRecordSchema,
+      gameId: 'game-persisted-partial',
+      decidedAt: 1700000000000,
+      decidedMinute: 5,
+      decidedScoreState: { state: 'draw' },
+      decision: { action: {} }
+    }
+  });
+  const persistedPartial = await runtime.activate();
+  assert.equal(persistedPartial.ok, true, `persisted-partial scenario activated: ${persistedPartial.reason || ''}`);
+  const persistedPartialContext = engine.loadManualState('game-persisted-partial')?.tacticalLab?.activation?.entryContext;
+  assert.equal(persistedPartialContext.productionRecommendation, null, 'an empty action never becomes a recommendation');
+  assert.equal(persistedPartialContext.productionRecommendationAbsence, 'advisor_unavailable');
+  assert.equal(persistedPartialContext.persistedDecisionAbsence, 'decision_missing_action', 'the durable record exists but has no usable action');
 
   // (c) live path: the advisor scores the exact activation snapshot.
   labGameId = 'game-live';
@@ -474,6 +524,54 @@ function createTelemetryHarness({ gameId }) {
   assert.equal(liveRecommendation.decidedAt, liveGeneratedAt);
   assert.equal(liveRecommendation.decidedMinute, 30);
   assert.equal(liveRecommendation.decisionAgeMinutes, Math.round((Date.now() - liveGeneratedAt) / 60000));
+  assert.equal(liveRecommendation.score, 61, 'live recommendation carries the selected score');
+  assert.deepEqual(liveRecommendation.vetoedPresets, {}, 'live recommendation carries veto info');
+  assert.equal(Object.hasOwn(liveRecommendation, 'decidedScoreState'), false, 'no decision-time score state is invented for live decisions');
+
+  // (d) advisor available but returns no decision and nothing is persisted:
+  // "no valid decision" is distinct from "advisor unavailable".
+  labGameId = 'game-no-decision';
+  labTemplate = { ...labTemplate, gameId: 'game-no-decision' };
+  labContext.document.defaultView.SLFCurrentActionHintEngine = { run() { return null; } };
+  const noDecision = await runtime.activate();
+  assert.equal(noDecision.ok, true, `no-decision scenario activated: ${noDecision.reason || ''}`);
+  const noDecisionContext = engine.loadManualState('game-no-decision')?.tacticalLab?.activation?.entryContext;
+  assert.equal(noDecisionContext.productionRecommendation, null);
+  assert.equal(noDecisionContext.productionRecommendationAbsence, 'no_valid_decision');
+  assert.equal(noDecisionContext.persistedDecisionAbsence, 'record_unavailable');
+
+  // (e) a decision object without an action is reported as missing action,
+  // never compacted into a fake recommendation.
+  delete labContext.document.defaultView.SLFCurrentActionHintEngine;
+  labGameId = 'game-missing-action';
+  labTemplate = {
+    ...labTemplate,
+    gameId: 'game-missing-action',
+    ruleDecision: { generatedAt: Date.now(), moment: { gameId: 'game-missing-action', minute: 10 } }
+  };
+  const missingAction = await runtime.activate();
+  assert.equal(missingAction.ok, true, `missing-action scenario activated: ${missingAction.reason || ''}`);
+  const missingActionContext = engine.loadManualState('game-missing-action')?.tacticalLab?.activation?.entryContext;
+  assert.equal(missingActionContext.productionRecommendation, null);
+  assert.equal(missingActionContext.productionRecommendationAbsence, 'decision_missing_action');
+  assert.equal(missingActionContext.persistedDecisionAbsence, null, 'no persisted fallback was attempted after a live decision object was seen');
+  delete labTemplate.ruleDecision;
+
+  // (f) an empty action object is truthy but not a usable action: it is reported
+  // as missing action, never compacted into a recommendation with presetId null.
+  labGameId = 'game-partial-action';
+  labTemplate = {
+    ...labTemplate,
+    gameId: 'game-partial-action',
+    ruleDecision: { generatedAt: Date.now(), moment: { gameId: 'game-partial-action', minute: 10 }, action: {} }
+  };
+  const partialAction = await runtime.activate();
+  assert.equal(partialAction.ok, true, `partial-action scenario activated: ${partialAction.reason || ''}`);
+  const partialActionContext = engine.loadManualState('game-partial-action')?.tacticalLab?.activation?.entryContext;
+  assert.equal(partialActionContext.productionRecommendation, null, 'an empty action is not a recommendation');
+  assert.equal(partialActionContext.productionRecommendationAbsence, 'decision_missing_action');
+  assert.equal(partialActionContext.persistedDecisionAbsence, null, 'no persisted fallback was attempted after a live decision object was seen');
+  delete labTemplate.ruleDecision;
 }
 
 console.log('[tactical-decision-linkage-test] passed');

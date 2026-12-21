@@ -157,6 +157,8 @@ assert summary["decisionOutcomeCells"] == [{
     "homeAway": "home",
     "scoreState": "winning",
     "outcome": "win",
+    "populationVersion": "slf_tactical_lab_561_p01",
+    "experimentId": "EXP-561-P01-0042",
     "n": 1,
     "points": 3,
 }]
@@ -448,6 +450,8 @@ assert linkage_summary["decisionOutcomeCells"] == [
         "homeAway": "away",
         "scoreState": "level",
         "outcome": "win",
+        "populationVersion": "slf_tactical_lab_561_p03",
+        "experimentId": "EXP-561-P03-0008",
         "n": 1,
         "points": 3,
     },
@@ -457,6 +461,8 @@ assert linkage_summary["decisionOutcomeCells"] == [
         "homeAway": "home",
         "scoreState": "winning",
         "outcome": "loss",
+        "populationVersion": "slf_tactical_lab_561_p03",
+        "experimentId": "EXP-561-P03-0009b",
         "n": 1,
         "points": 0,
     },
@@ -466,6 +472,8 @@ assert linkage_summary["decisionOutcomeCells"] == [
         "homeAway": "away",
         "scoreState": "losing",
         "outcome": "draw",
+        "populationVersion": "slf_tactical_lab_561_p03",
+        "experimentId": "EXP-561-P03-0009",
         "n": 1,
         "points": 1,
     },
@@ -537,6 +545,190 @@ serialized = json.dumps({"summary": summary, "quality": quality}, ensure_ascii=F
 for secret in ("game-secret-1", assignment, "result-secret", "event-activation"):
     assert secret not in serialized, secret
 assert summary["privacy"]["containsRawGameId"] is False
+
+# --- issue #512: exact integer gate, sufficiency, exclusions, arm identity.
+# The 70% gate is 10*n >= 7*d on integers: 135/192 passes (70.31%) while
+# 134/192 fails (69.79%). With the 89/192 baseline the fixed denominator needs
+# 46 more links; under the growing denominator (every future activation
+# linked) 151 more still fail and 152 pass: 240/343 = 69.97% vs 241/344 = 70.06%.
+baseline_gate = lab.coverage_gate(89, 192)
+assert baseline_gate["passes"] is False
+assert baseline_gate["additionalToPass"] == 46
+assert lab.coverage_gate(135, 192)["passes"] is True
+assert lab.coverage_gate(134, 192)["passes"] is False
+assert lab.coverage_gate(89 + 151, 192 + 151)["passes"] is False
+assert lab.coverage_gate(89 + 152, 192 + 152)["passes"] is True
+assert lab.coverage_gate(241, 344)["passes"] is True
+growing = lab.growing_denominator_gate(89, 192)
+assert growing["additionalLinkedActivations"] == 152
+assert growing["projectedPasses"] is True
+# Historical evidence is unchanged by a projection.
+assert lab.coverage_gate(89, 192) == baseline_gate
+# A zero denominator is not applicable and never passes (0/0 and n/0).
+zero_gate = lab.coverage_gate(0, 0)
+assert zero_gate["applicable"] is False
+assert zero_gate["passes"] is False
+assert lab.coverage_gate(5, 0)["passes"] is False
+assert lab.growing_denominator_gate(0, 0)["projectedPasses"] is False
+
+P05_VERSION = "slf_tactical_lab_561_p05"
+
+
+def p05_state(assignment_id, experiment_id, activation=None, completed=None):
+    return {
+        "schema": "slf_tactical_lab_match_v1",
+        "populationVersion": P05_VERSION,
+        "assignment": {
+            "assignmentId": assignment_id,
+            "experimentId": experiment_id,
+            "populationVersion": P05_VERSION,
+            "genomeFingerprint": "tlab1-p05",
+        },
+        "activation": activation,
+        "completed": completed,
+    }
+
+
+def p05_completed(experiment_id, entry_context):
+    return {
+        "experimentId": experiment_id,
+        "fromMinute": 10,
+        "toMinute": 25,
+        "durationMinutes": 15,
+        "elapsedWallClockMs": 50000,
+        "exitReason": "tactic_changed",
+        "entryContext": entry_context,
+        "exitContext": exit_context,
+        "delta": {"myXG": 0.2},
+    }
+
+
+p05_a1 = "tactical_lab_assignment|game-p05-1|EXP-561-P05-0001"
+p05_a2 = "tactical_lab_assignment|game-p05-2|EXP-561-P05-0001"
+p05_a3 = "tactical_lab_assignment|game-p05-3|EXP-561-P05-0002"
+p05_a4 = "tactical_lab_assignment|game-p05-4|EXP-561-P05-0002"
+p05_snapshots = [
+    snapshot("p05-s0", "game-p05-1", "EXP-561-P05-0001", p05_a1),
+    snapshot("p05-s1", "game-p05-1", "EXP-561-P05-0001", p05_a1, "activation", linked_entry, {},
+             p05_state(p05_a1, "EXP-561-P05-0001",
+                       activation={"entryContext": linked_entry},
+                       completed=p05_completed("EXP-561-P05-0001", linked_entry))),
+    snapshot("p05-s2", "game-p05-2", "EXP-561-P05-0001", p05_a2, "activation", empty_entry, {},
+             p05_state(p05_a2, "EXP-561-P05-0001",
+                       activation={"entryContext": empty_entry},
+                       completed=p05_completed("EXP-561-P05-0001", empty_entry))),
+    snapshot("p05-s3", "game-p05-3", "EXP-561-P05-0002", p05_a3, "activation", persisted_entry, {},
+             p05_state(p05_a3, "EXP-561-P05-0002", activation={"entryContext": persisted_entry})),
+    snapshot("p05-s4", "game-p05-4", "EXP-561-P05-0002", p05_a4, state=p05_state(p05_a4, "EXP-561-P05-0002")),
+]
+p05_results = [
+    {"resultKey": "p05-r1", "gameId": "game-p05-1", "status": "finished", "teams": [1, 2], "myTeam": 1,
+     "score": {"home": 2, "away": 0}, "lastAppliedPreset": "Pep_ControlledPush_att3",
+     "tacticalLab": p05_state(p05_a1, "EXP-561-P05-0001")},
+    {"resultKey": "p05-r2", "gameId": "game-p05-2", "status": "finished", "teams": [1, 2], "myTeam": 1,
+     "score": {"home": 1, "away": 1}, "tacticalLab": p05_state(p05_a2, "EXP-561-P05-0001")},
+    {"resultKey": "p05-r3", "gameId": "game-p05-3", "status": "finished", "teams": [1, 2], "myTeam": 1,
+     "score": None, "tacticalLab": p05_state(p05_a3, "EXP-561-P05-0002")},
+]
+p05_summary, p05_quality = lab.build_outputs(p05_snapshots, p05_results)
+sufficiency = p05_quality["sufficiency"]
+assert sufficiency["schema"] == "slf_tactical_lab_sufficiency_v1"
+assert sufficiency["prospectivePopulationVersion"] == P05_VERSION
+p05_scope = sufficiency["prospectiveP05"]
+assert p05_scope["raw"] == {
+    "assignments": 4,
+    "activations": 3,
+    "completedPhases": 2,
+    "linkedFinishedResults": 3,
+    "resolvedFinishedResults": 2,
+    "entryContexts": 3,
+    "eligibleResults": 3,
+    "attributedResults": 1,
+}
+assert p05_scope["analysisEligible"] == {"activations": 1, "excludedActivations": 2}
+assert p05_scope["exclusions"]["byReason"] == {
+    "missingCompletedPhase": 1,
+    "missingDecisionRecommendation": 1,
+    "unresolvedResultOutcome": 1,
+}
+assert p05_scope["exclusions"]["policy"] == "analytical_exclusion_only_never_deletion"
+assert p05_scope["exclusions"]["zeroActivationArms"] == 0
+assert p05_scope["exclusions"]["singleActivationArms"] == 1  # EXP-561-P05-0002 has one activation: analytical exclusion, not corruption
+assert p05_scope["metrics"]["finishedResultLinkageAmongActivations"]["passes"] is True
+assert p05_scope["metrics"]["completedActivationsWithResolvedOutcomes"]["numerator"] == 2
+assert p05_scope["metrics"]["completedActivationsWithResolvedOutcomes"]["denominator"] == 2
+assert p05_scope["metrics"]["productionDecisionAvailability"]["numerator"] == 2
+assert p05_scope["metrics"]["productionDecisionAvailability"]["denominator"] == 3
+assert p05_scope["metrics"]["productionDecisionAvailability"]["passes"] is False
+assert p05_scope["metrics"]["finalPresetAttributionAmongEligibleResults"]["numerator"] == 1
+assert p05_scope["metrics"]["finalPresetAttributionAmongEligibleResults"]["denominator"] == 3
+assert p05_scope["gate"]["fixedDenominator"] == lab.coverage_gate(3, 3)
+assert p05_scope["gate"]["growingDenominator"]["additionalLinkedActivations"] == 0
+arms_by_id = {arm["experimentId"]: arm for arm in p05_scope["arms"]}
+assert arms_by_id["EXP-561-P05-0001"]["assignments"] == 2
+assert arms_by_id["EXP-561-P05-0001"]["activations"] == 2
+assert arms_by_id["EXP-561-P05-0001"]["completedPhases"] == 2
+assert arms_by_id["EXP-561-P05-0001"]["linkedResults"] == 2
+assert arms_by_id["EXP-561-P05-0001"]["resolvedResults"] == 2
+assert arms_by_id["EXP-561-P05-0002"]["assignments"] == 2
+assert arms_by_id["EXP-561-P05-0002"]["activations"] == 1
+assert arms_by_id["EXP-561-P05-0002"]["completedPhases"] == 0
+assert arms_by_id["EXP-561-P05-0002"]["linkedResults"] == 1
+assert arms_by_id["EXP-561-P05-0002"]["resolvedResults"] == 0
+assert sufficiency["cumulative"]["raw"]["assignments"] == 4
+assert sufficiency["legacyPopulationVersions"] == {}
+# --- F6: exclusions feed the analysis-eligible denominators; raw stays raw.
+# One extra activation with an incomplete entry context is excluded: the raw
+# counts and the raw metric denominators grow, the analysis-eligible ones do not.
+extra_assignment = "tactical_lab_assignment|game-p05-5|EXP-561-P05-0001"
+extra_snapshots = p05_snapshots + [
+    snapshot("p05-s5", "game-p05-5", "EXP-561-P05-0001", extra_assignment, "activation", empty_entry, {},
+             p05_state(extra_assignment, "EXP-561-P05-0001", activation={"entryContext": empty_entry})),
+]
+_, extra_quality = lab.build_outputs(extra_snapshots, p05_results)
+extra_scope = extra_quality["sufficiency"]["prospectiveP05"]
+assert extra_scope["raw"]["activations"] == p05_scope["raw"]["activations"] + 1
+assert extra_scope["analysisEligible"]["activations"] == p05_scope["analysisEligible"]["activations"]
+assert extra_scope["analysisEligible"]["excludedActivations"] == p05_scope["analysisEligible"]["excludedActivations"] + 1
+assert extra_scope["analysisEligibleMetrics"]["resolvedOutcomeShare"]["denominator"] == \
+       p05_scope["analysisEligibleMetrics"]["resolvedOutcomeShare"]["denominator"]
+assert extra_scope["metrics"]["finishedResultLinkageAmongActivations"]["denominator"] == \
+       p05_scope["metrics"]["finishedResultLinkageAmongActivations"]["denominator"] + 1
+assert p05_scope["analysisEligibleMetrics"]["denominator"] == "analysis_eligible_activations"
+assert p05_scope["analysisEligibleMetrics"]["resolvedOutcomeShareDenominator"] == "activations_with_linked_finished_result"
+# Resolution-independent denominator: 3 linked results, only 2 resolved
+# outcomes (the third row is linked with an unparseable score), so the share
+# is a real 2/3, not the tautological 1/1 of an analysis-eligible denominator.
+share = p05_scope["analysisEligibleMetrics"]["resolvedOutcomeShare"]
+assert share == lab.coverage_gate(2, 3), share
+assert share["denominator"] > share["numerator"], share
+assert share["passes"] is False, share
+assert p05_scope["analysisEligibleMetrics"]["outcomeCounts"] == {"win": 1}
+assert [arm["experimentId"] for arm in p05_scope["analysisEligibleArms"]] == ["EXP-561-P05-0001"]
+assert p05_scope["analysisEligibleArms"][0]["activations"] == 1
+# A reason-coded exclusion is an analytical exclusion only: the raw row stays.
+assert p05_scope["raw"]["activations"] == 3
+# Decision availability diagnostics.
+assert p05_quality["decisionAvailability"]["decisionLinked"] == 2
+assert p05_quality["decisionAvailability"]["noRecommendationObject"] == 1
+assert quality["decisionAvailability"]["presetWithoutLinkageMetadata"] == 1
+assert quality["decisionAvailability"]["decisionLinked"] == 0
+assert linkage_quality["decisionAvailability"]["decisionLinked"] == 2
+assert linkage_quality["decisionAvailability"]["presetWithoutLinkageMetadata"] == 1
+# Explicit absence reasons forwarded from the client stay separate.
+diag_assignment = "tactical_lab_assignment|game-diag|EXP-561-P05-0009"
+diag_entry = {
+    "minute": 5,
+    "productionRecommendation": None,
+    "productionRecommendationAbsence": "advisor_unavailable",
+    "persistedDecisionAbsence": "game_identity_rejected",
+}
+_, diag_quality = lab.build_outputs([
+    snapshot("diag-s0", "game-diag", "EXP-561-P05-0009", diag_assignment, "activation", diag_entry, {},
+             p05_state(diag_assignment, "EXP-561-P05-0009"))
+], [])
+assert diag_quality["decisionAvailability"]["absenceReasons"] == {"advisor_unavailable": 1}
+assert diag_quality["decisionAvailability"]["persistedDecisionAbsenceReasons"] == {"game_identity_rejected": 1}
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
