@@ -3,6 +3,8 @@ import json
 import os
 import pathlib
 import tempfile
+import threading
+import time
 import unittest
 
 
@@ -26,8 +28,38 @@ class FinishedScoreContractTestCase(unittest.TestCase):
         cls.temp_dir.cleanup()
 
     def setUp(self):
+        # A previous test's background refresh must finish before its files
+        # are removed, otherwise it can recreate advisor_log_v1 mid-test.
+        self.drain_refresh()
         for path in pathlib.Path(self.temp_dir.name).glob("*.json"):
             path.unlink()
+
+    def tearDown(self):
+        self.drain_refresh()
+
+    def wait_until(self, predicate, timeout=10, message="condition"):
+        deadline = time.monotonic() + timeout
+        while True:
+            if predicate():
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"timed out waiting for {message}")
+            threading.Event().wait(0.01)
+
+    def drain_refresh(self, timeout=10):
+        """Wait until the background results-refresh scheduler is idle."""
+        lock = getattr(self.server, "_RESULTS_REFRESH_LOCK", None)
+        if lock is None:
+            return
+
+        def idle():
+            with lock:
+                return (
+                    not getattr(self.server, "_RESULTS_REFRESH_ACTIVE", False)
+                    and getattr(self.server, "_RESULTS_REFRESH_PENDING", None) is None
+                )
+
+        self.wait_until(idle, timeout=timeout, message="background results refresh to drain")
 
     def read_collection(self, name):
         with open(os.path.join(self.temp_dir.name, f"{name}.json"), "r", encoding="utf-8") as file_handle:
@@ -181,11 +213,16 @@ class FinishedScoreContractTestCase(unittest.TestCase):
         response = self.post_append("match_results_v2", record)
         self.assertEqual(response.status_code, 422)
         self.assertFalse(os.path.exists(self.collection_path("match_results_v2")))
+        self.drain_refresh()
         self.assertNotIn("evaluation", self.read_collection("advisor_log_v1")[0])
 
         valid = self.finished_result(
             "match_result|game-finished|finished_match|2:1|1-2", {"home": 2, "away": 1})
         self.assertEqual(self.post_append("match_results_v2", valid).status_code, 200)
+        self.wait_until(
+            lambda: "evaluation" in self.read_collection("advisor_log_v1")[0],
+            message="background evaluation materialization",
+        )
         self.assertEqual(
             self.read_collection("advisor_log_v1")[0]["evaluation"]["finalScore"],
             {"home": 2, "away": 1},
