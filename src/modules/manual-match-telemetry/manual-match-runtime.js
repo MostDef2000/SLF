@@ -590,6 +590,16 @@
         return payload;
     }
 
+    const RESULT_RETRY_DELAY_MS = 1000;
+
+    function isRetryableTransportError(error) {
+        return !!error && (error.kind === 'network' || error.kind === 'timeout');
+    }
+
+    function waitResultRetryDelay() {
+        return new Promise(resolve => setTimeout(resolve, RESULT_RETRY_DELAY_MS));
+    }
+
     Api.postAppend = function postAppendWithTelemetryOutbox(collection, payload, label) {
         const tracked = [
             CONFIG.COLLECTIONS.MATCH_SNAPSHOTS,
@@ -601,6 +611,37 @@
         const transportPayload = compactTransportRecord(collection, payload);
         const gameId = String(transportPayload?.gameId || transportPayload?.telemetryContext?.gameId || resolveGameId());
         const key = outboxKey(collection, transportPayload);
+        if (collection === CONFIG.COLLECTIONS.MATCH_RESULTS) {
+            // Bounded transport retry for finished match results: one fixed
+            // 1000ms backoff and exactly one retry on network/timeout errors.
+            // The prepared payload is detached ONCE so both attempts and any
+            // terminal outbox entry carry byte-identical data even if the
+            // source snapshot keeps mutating. Detach failure surfaces as a
+            // rejection (never a null/{} submission).
+            let detachedPayload;
+            try {
+                detachedPayload = JSON.parse(JSON.stringify(transportPayload));
+            } catch (error) {
+                return Promise.reject(error);
+            }
+            const attempt = () => postAppendBeforeV2(collection, detachedPayload, label);
+            // Accepted trade-off: the outbox is written only after retry
+            // exhaustion (terminal-only queueing). A page close during the
+            // backoff window can therefore lose the result; the alternative
+            // (queueing on the first failure) would persist a result that a
+            // successful retry then has to undo.
+            const sendWithRetry = attempt().catch(error => {
+                if (!isRetryableTransportError(error)) throw error;
+                return waitResultRetryDelay().then(attempt);
+            });
+            return sendWithRetry.then(result => {
+                if (gameId) removeOutboxItem(gameId, collection, key);
+                return result;
+            }).catch(error => {
+                queueOutbox(collection, detachedPayload, label, error);
+                throw error;
+            });
+        }
         return postAppendBeforeV2(collection, transportPayload, label).then(result => {
             if (gameId) removeOutboxItem(gameId, collection, key);
             return result;
