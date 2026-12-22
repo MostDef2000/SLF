@@ -211,21 +211,93 @@ def read_results_index():
     return index
 
 
-def refresh_results_evaluations(rows):
-    """Refresh the winners cache from already-loaded rows and materialize.
+# Asynchronous evaluation refresh (design A): the append path only records
+# the newest snapshot; one daemon worker materializes it outside the
+# collection lock, so a slow advisor-log pass never delays an append.  The
+# scheduler keeps at most one active worker and one replaceable pending
+# snapshot, so a burst of appends coalesces into a single pass over the
+# latest rows.  Best-effort and in-process: a restart may discard a pending
+# snapshot, and the next append re-schedules it.
+_RESULTS_REFRESH_LOCK = threading.Lock()
+_RESULTS_REFRESH_PENDING = None
+_RESULTS_REFRESH_ACTIVE = False
+_RESULTS_REFRESH_GENERATION = 0
+# Serializes background materialize passes with the post-consultation repair
+# in api_advisor.  The append path never acquires it.  Lock order stays
+# acyclic: collection -> scheduler(short) on append; eval-pass ->
+# scheduler(short)/collection/log in the worker and the repair; the
+# collection lock is never held while waiting for the eval pass.
+_RESULTS_EVAL_PASS_LOCK = threading.Lock()
 
-    Called from the append path while the collection RLock is held, so no
-    second file read is needed.  materialize_evaluations takes the advisor log
-    lock inside (collection lock -> log lock; never the reverse).  Evaluation
-    repair is best-effort: it must not change the append outcome.
+
+def _register_results_refresh(signature, rows):
+    """Record the newest results snapshot; True when a worker must be started.
+
+    Called from the append path while the results collection lock is held, so
+    (signature, rows) identify exactly the file just persisted.  The pending
+    slot is replaceable: a newer snapshot supersedes an older one.  Rows are
+    transferred by reference (the caller never mutates them afterwards) --
+    no deepcopy of a multi-megabyte list.
     """
+    global _RESULTS_REFRESH_PENDING, _RESULTS_REFRESH_ACTIVE, _RESULTS_REFRESH_GENERATION
+    with _RESULTS_REFRESH_LOCK:
+        _RESULTS_REFRESH_GENERATION += 1
+        _RESULTS_REFRESH_PENDING = (signature, rows, _RESULTS_REFRESH_GENERATION)
+        if _RESULTS_REFRESH_ACTIVE:
+            return False
+        _RESULTS_REFRESH_ACTIVE = True
+        return True
+
+
+def _start_results_refresh_worker():
+    """Start the single daemon worker; called with no collection lock held."""
+    global _RESULTS_REFRESH_PENDING, _RESULTS_REFRESH_ACTIVE
     try:
-        signature = results_file_signature()
-        index = build_results_index(rows)
-        _RESULTS_INDEX_CACHE["state"] = (signature, index)
-        advisor.materialize_evaluations(DATA_DIR, index)
-    except Exception as error:  # evaluation repair never fails an append
-        app.logger.warning("advisor evaluation refresh failed: %s", error)
+        thread = threading.Thread(target=_results_refresh_worker, daemon=True)
+        thread.start()
+    except Exception as error:  # a failed start never fails the append
+        with _RESULTS_REFRESH_LOCK:
+            _RESULTS_REFRESH_ACTIVE = False
+            _RESULTS_REFRESH_PENDING = None
+        app.logger.warning("advisor evaluation refresh worker start failed: %s", error)
+
+
+def _results_generation_is_current(generation):
+    with _RESULTS_REFRESH_LOCK:
+        return generation == _RESULTS_REFRESH_GENERATION
+
+
+def _results_refresh_worker():
+    global _RESULTS_REFRESH_PENDING, _RESULTS_REFRESH_ACTIVE
+    while True:
+        # Consume the pending snapshot and go idle in one critical section:
+        # a registration can never slip between the final check and idle.
+        with _RESULTS_REFRESH_LOCK:
+            pending = _RESULTS_REFRESH_PENDING
+            _RESULTS_REFRESH_PENDING = None
+            if pending is None:
+                _RESULTS_REFRESH_ACTIVE = False
+                return
+        signature, rows, generation = pending
+        try:
+            # Index building runs outside every lock; only the cache
+            # publication takes the short scheduler mutex.
+            index = build_results_index(rows)
+            with _RESULTS_REFRESH_LOCK:
+                if generation != _RESULTS_REFRESH_GENERATION:
+                    # Superseded while building: never publish an old index
+                    # under a newer signature; the pending pass owns that.
+                    continue
+                if signature is not None:
+                    _RESULTS_INDEX_CACHE["state"] = (signature, index)
+            with _RESULTS_EVAL_PASS_LOCK:
+                # Re-check freshness once the guard is held: a newer snapshot
+                # may have arrived while this pass was waiting for it.
+                if not _results_generation_is_current(generation):
+                    continue
+                advisor.materialize_evaluations(DATA_DIR, index)
+        except Exception as error:  # one bad pass never stops the worker
+            app.logger.warning("advisor evaluation refresh failed: %s", error)
 
 
 def read_knowledge_pack():
@@ -432,9 +504,13 @@ def api_advisor():
     # Ф2c (#441): race repair — a finished result may land while the provider
     # is thinking (the advice record is appended after the provider call).
     # read_results_index is stat-guarded, so an unchanged results file costs
-    # one os.stat; evaluation repair never fails the advice response.
+    # one os.stat; evaluation repair never fails the advice response.  The
+    # index is read INSIDE the eval-pass guard so a concurrent background
+    # refresh cannot interleave a newer winner between the read and the
+    # materialize (which would regress the evaluation to the older one).
     try:
-        advisor.materialize_evaluations(DATA_DIR, read_results_index())
+        with _RESULTS_EVAL_PASS_LOCK:
+            advisor.materialize_evaluations(DATA_DIR, read_results_index())
     except Exception as error:
         app.logger.warning("advisor post-consultation evaluation failed: %s", error)
     return jsonify(response), status
@@ -499,6 +575,8 @@ def api_post(collection):
     if data is None:
         return jsonify({"error": "No JSON"}), 400
     mode = request.args.get("mode", "replace")
+    refresh_start = False
+    append_response = None
     with collection_lock(collection):
         if mode == "append":
             existing = load_collection(collection, default=[])
@@ -544,18 +622,21 @@ def api_post(collection):
             save_collection(collection, existing)
             # Ф2c (#441): primary evaluation trigger — a finished result lands
             # here.  Runs even for duplicate-only appends to repair an earlier
-            # evaluation write failure; never changes this response.
+            # evaluation write failure; never changes this response.  The
+            # snapshot is registered while the collection lock is still held,
+            # so its signature identifies exactly the file just saved; it is
+            # materialized by the worker after this lock is released.
             if collection == RESULTS_COLLECTION:
-                refresh_results_evaluations(existing)
-            return jsonify({
+                refresh_start = _register_results_refresh(results_file_signature(), existing)
+            append_response = jsonify({
                 "status": "appended", "collection": collection, "received": received,
                 "added": len(accepted), "skippedDuplicates": skipped_duplicates,
                 "missingUniqueKey": missing_unique_key, "count": len(existing)
             })
-        if mode == "replace":
+        elif mode == "replace":
             save_collection(collection, data)
             return jsonify({"status": "saved", "collection": collection, "count": count_items(data)})
-        if mode == "merge":
+        elif mode == "merge":
             if collection != "tactics" or not isinstance(data, dict):
                 return jsonify({"error": "Merge is supported only for tactics objects"}), 400
             existing = load_collection(collection, default={})
@@ -564,14 +645,18 @@ def api_post(collection):
             existing.update(data)
             save_collection(collection, existing)
             return jsonify({"status": "merged", "collection": collection, "updated": len(data), "count": len(existing)})
-        if mode == "delete-key":
+        elif mode == "delete-key":
             if collection != "tactics" or not isinstance(data, dict) or not data.get("key"):
                 return jsonify({"error": "delete-key requires a tactics key"}), 400
             existing = load_collection(collection, default={})
             removed = existing.pop(str(data["key"]), None) is not None
             save_collection(collection, existing)
             return jsonify({"status": "deleted" if removed else "not_found", "collection": collection, "key": str(data["key"]), "count": len(existing)})
-    return jsonify({"error": "Invalid mode"}), 400
+        else:
+            return jsonify({"error": "Invalid mode"}), 400
+    if refresh_start:
+        _start_results_refresh_worker()
+    return append_response
 
 
 @app.route("/api/analysis", methods=["GET"])
