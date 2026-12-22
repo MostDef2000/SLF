@@ -577,7 +577,7 @@ function loadApi(context) {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].collection, 'advisor');
     assert.equal(calls[0].timeoutMs, LLM.REQUEST_TIMEOUT_MS);
-    assert.equal(calls[0].timeoutMs, 35000);
+    assert.equal(calls[0].timeoutMs, 60000);
 }
 
 // --- 6b. #491 protected-answer projection -----------------------------------

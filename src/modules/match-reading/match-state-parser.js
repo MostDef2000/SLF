@@ -122,12 +122,25 @@
             return new URLSearchParams(location.search).get('id');
         },
 
+        // Markerless live pages render the clock in `.current_minute` (e.g. "63")
+        // with no textual status markers. Only a trimmed, complete decimal integer
+        // in 1..120 is a real clock; anything else means "no clock".
+        readDomClockMinute() {
+            const element = document.querySelector('.current_minute');
+            if (!element) return null;
+            const text = String(element.textContent ?? '').trim();
+            if (!/^\d{1,3}$/.test(text)) return null;
+            const minute = Number(text);
+            return minute >= 1 && minute <= 120 ? minute : null;
+        },
+
         getStatus() {
             const text = (document.body.innerText || '').toLowerCase();
 
             if (/матч\s+окончен|финальный\s+свисток|звучит\s+финальный\s+свисток|игра\s+окончена/i.test(text)) return 'finished';
             if (/ид[её]т\s+'?\d{1,3}(?:\+\d{1,2})?\s*мин/i.test(text)) return 'live';
             if (/перерыв|между\s+таймами|первый\s+тайм\s+заверш|команды\s+ушли\s+на\s+перерыв/i.test(text)) return 'halftime';
+            if (this.readDomClockMinute() != null) return 'live';
 
             return 'unknown';
         },
@@ -169,9 +182,12 @@
         readMinuteInfo() {
             const text = document.body.innerText || '';
             const m = text.match(/ид[её]т\s+'?(\d{1,3})(?:\+(\d{1,2}))?\s*мин/i);
-            if (!m) return this.minuteInfoFromParts(null);
+            if (m) return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
 
-            return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
+            const domMinute = this.readDomClockMinute();
+            if (domMinute != null) return this.minuteInfoFromParts(domMinute);
+
+            return this.minuteInfoFromParts(null);
         },
 
         readMinute() {
