@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLF Tactics Helper (+VPS Sync + Match Telemetry)
 // @namespace    http://tampermonkey.net/
-// @version      4.4.404
+// @version      4.4.410
 // @description  Modular SLF helper: tactics, manual match telemetry, TM + SLF transfer analyzer
 // @author       You
 // @match        https://slf.fm/
@@ -37,15 +37,15 @@
 
     // BEGIN SLF RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.410',
+        scriptVersion: '4.4.410',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.410',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF RUNTIME VERSION EXPORT
@@ -3379,14 +3379,17 @@ const DomUtils = {
     // Tactical Lab v1 is installed after the synchronous bundle has defined
     // match parsing, telemetry and the production recommendation stack.
     (function scheduleTacticalLabV1() {
+        const LEGACY_P01_VERSION = 'slf_tactical_lab_561_p01';
         const LEGACY_P02_VERSION = 'slf_tactical_lab_561_p02';
         const LEGACY_P02_CODE = 'P02';
         const LEGACY_P03_VERSION = 'slf_tactical_lab_561_p03';
         const LEGACY_P03_CODE = 'P03';
-        const POPULATION_VERSION = 'slf_tactical_lab_561_p04';
-        const POPULATION_CODE = 'P04';
+        const LEGACY_P04_VERSION = 'slf_tactical_lab_561_p04';
+        const LEGACY_P04_CODE = 'P04';
+        const POPULATION_VERSION = 'slf_tactical_lab_561_p05';
+        const POPULATION_CODE = 'P05';
         const GENOME_VERSION = 'slf_tactical_genome_v1';
-        const POPULATION_SIZE = 6;
+        const POPULATION_SIZE = 2;
         const P03_SELECTION = [
             {parentExperimentId:'EXP-561-P02-0012',weight:35},
             {parentExperimentId:'EXP-561-P02-0018',weight:35},
@@ -3421,6 +3424,14 @@ const DomUtils = {
             {code:'center_pass_risk',weight:10,vary:{pass_risk:'3'}},
             {code:'control_base_a',weight:5,vary:null},
             {code:'control_base_b',weight:5,vary:null}
+        ];
+        // P05 season population (issue #512): two equally weighted arms over the
+        // frozen P04 base vector. The baseline arm is the exact P04_BASE repeat;
+        // the challenger varies press_line only, so the season comparison stays
+        // one-factor-at-a-time against an unchanged historical baseline.
+        const P05_SELECTION = [
+            {code:'frozen_baseline',weight:50,vary:null},
+            {code:'press_line_challenger',weight:50,vary:{press_line:'3'}}
         ];
         const PANEL_ID = 'slf-tactical-lab-panel';
         const BUTTON_ID = 'slf-tactical-lab-apply';
@@ -3459,6 +3470,12 @@ const DomUtils = {
         let population = null;
         let legacyP02Population = null;
         let legacyP03Population = null;
+        let legacyP04Population = null;
+        // Every population version this build can still resolve. P01 is identity-
+        // only: its stored assignment is preserved verbatim but no controls are
+        // invented for it (no P01 builder exists). Anything outside this set is an
+        // unknown historical version and fails closed.
+        const KNOWN_POPULATION_VERSIONS = new Set([LEGACY_P01_VERSION, LEGACY_P02_VERSION, LEGACY_P03_VERSION, LEGACY_P04_VERSION]);
         let cachedState = null;
         let cachedGameId = '';
         let flushPromise = null;
@@ -3618,12 +3635,28 @@ const DomUtils = {
             });
         }
 
-        function buildPopulation() {
+        // P04 is FROZEN legacy (issue #512): historical identity, generation,
+        // weights and genomes are passed explicitly, exactly as shipped, so a
+        // future selection change can never rewrite in-flight P04 assignments.
+        function buildP04Population() {
             return P04_SELECTION.map((selection, index) => {
                 const controls = clone(P04_BASE);
                 if (selection.vary) Object.assign(controls, selection.vary);
                 return makeExperiment(index, `hypothesis_factor:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    populationCode:LEGACY_P04_CODE,
+                    populationVersion:LEGACY_P04_VERSION,
                     generation:3,
+                    selectionWeightPct:selection.weight
+                });
+            });
+        }
+
+        function buildPopulation() {
+            return P05_SELECTION.map((selection, index) => {
+                const controls = clone(P04_BASE);
+                if (selection.vary) Object.assign(controls, selection.vary);
+                return makeExperiment(index, `season_arm:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    generation:4,
                     selectionWeightPct:selection.weight
                 });
             });
@@ -3718,15 +3751,24 @@ const DomUtils = {
             }
             return items[items.length - 1];
         }
+        function assignmentPopulationVersion(state) {
+            return String(state?.assignment?.populationVersion || state?.populationVersion || '');
+        }
         function preserveLegacyAssignment(state) {
-            const version = String(state?.assignment?.populationVersion || state?.populationVersion || '');
-            return !!state?.assignment && (version === LEGACY_P02_VERSION || version === LEGACY_P03_VERSION);
+            return !!state?.assignment && KNOWN_POPULATION_VERSIONS.has(assignmentPopulationVersion(state));
+        }
+        function isUnknownHistoricalAssignment(state) {
+            const version = assignmentPopulationVersion(state);
+            return !!state?.assignment && !!version && version !== POPULATION_VERSION && !KNOWN_POPULATION_VERSIONS.has(version);
         }
         function ensureAssignment(snapshot) {
             const gameId = getGameId(snapshot);
             const state = loadState(gameId);
             if (!state) return null;
-            const assignmentVersion = String(state.assignment?.populationVersion || state.populationVersion || '');
+            // Unknown historical population: fail closed. Never reset the
+            // assignment, activation or completed record and never reassign.
+            if (isUnknownHistoricalAssignment(state)) return state;
+            const assignmentVersion = assignmentPopulationVersion(state);
             if (!state.assignment || (assignmentVersion !== POPULATION_VERSION && !preserveLegacyAssignment(state))) {
                 const selected = selectExperiment(gameId);
                 state.populationVersion = POPULATION_VERSION;
@@ -3747,13 +3789,19 @@ const DomUtils = {
             return state;
         }
         function experimentFor(state) {
-            const assignmentVersion = String(state?.assignment?.populationVersion || state?.populationVersion || '');
+            const assignmentVersion = assignmentPopulationVersion(state);
             const items = assignmentVersion === LEGACY_P02_VERSION
                 ? (legacyP02Population || (legacyP02Population = buildP02Population()))
                 : assignmentVersion === LEGACY_P03_VERSION
                     ? (legacyP03Population || (legacyP03Population = buildP03Population()))
-                    : (population || (population = buildPopulation()));
-            return items.find(item => item.experimentId === state?.assignment?.experimentId) || null;
+                    : assignmentVersion === LEGACY_P04_VERSION
+                        ? (legacyP04Population || (legacyP04Population = buildP04Population()))
+                        : (assignmentVersion === POPULATION_VERSION || !assignmentVersion)
+                            ? (population || (population = buildPopulation()))
+                            // P01 (identity-only) and unknown versions have no
+                            // resolver: never invent controls for them.
+                            : null;
+            return items ? items.find(item => item.experimentId === state?.assignment?.experimentId) || null : null;
         }
         function isOwnedLive(snapshot) {
             // Foreign-normalized snapshots alias myTeam to the analyzed side
@@ -3823,7 +3871,12 @@ const DomUtils = {
                 confidence:clone(decision?.confidence || compact.confidence || null),
                 runnerUp:runnerUp?{preset:runnerUp.preset||null,score:Number(runnerUp.score||0)}:null,
                 margin:Number(decision?.margin ?? compact.margin ?? 0),
-                riskAppetite:compact.riskAppetite || null
+                riskAppetite:compact.riskAppetite || null,
+                // data-linkage v1 (additive): the selected preset's score and the
+                // veto information the production advisor already computed. Raw
+                // values only; nothing is re-scored here.
+                score:Number(compact.action?.score || 0),
+                vetoedPresets:clone(decision?.vetoedPresets || compact.vetoedPresets || {})
             };
             // data-linkage v1: decision linkage metadata (additive). Only
             // decisions captured through captureActivationProductionDecision
@@ -3836,7 +3889,22 @@ const DomUtils = {
                 recommendation.decisionSource = decision.decisionSource === 'persisted' ? 'persisted' : 'live';
                 recommendation.decisionAgeMinutes = decidedAt != null ? Math.round((Date.now() - decidedAt) / 60000) : null;
             }
+            // data-linkage v1 (additive): decision-time score state forwarded
+            // verbatim from the durable record. It is never substituted with the
+            // activation-time score, and absence stays explicit null.
+            if (decision.decidedScoreState !== undefined) {
+                recommendation.decidedScoreState = decision.decidedScoreState != null ? clone(decision.decidedScoreState) : null;
+            }
             return recommendation;
+        }
+        // data-linkage v1: a decision is usable only when its compacted action
+        // carries a non-empty preset. An empty action object is truthy, so
+        // `!decision.action` alone would let it become a recommendation with
+        // presetId null and no absence reason.
+        function usableRuleDecision(decision) {
+            const compact = EventTracker.compactRuleDecision?.(decision) || null;
+            const preset = compact?.action?.preset;
+            return preset != null && String(preset).trim() !== '' ? compact : null;
         }
         // data-linkage v1 (telemetry only): the durable last-production-decision
         // record persisted by EventTracker.recordLastRuleDecision in the manual
@@ -3844,21 +3912,46 @@ const DomUtils = {
         // exact snapshot nor the live advisor yields a decision (e.g. activation
         // after a page reload, where STATE.lastRuleDecision is gone).
         function persistedLastRuleDecisionRecord(gameId) {
-            if (gameId == null || gameId === '') return null;
+            const diagnostic = {record:null,reason:null};
+            if (gameId == null || gameId === '') {
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
+            }
             try {
-                if (typeof SnapshotEngine?.loadManualState !== 'function') return null;
+                if (typeof SnapshotEngine?.loadManualState !== 'function') {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
                 const record = SnapshotEngine.loadManualState(gameId)?.lastRuleDecisionRecord || null;
-                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) return null;
-                if (String(record.gameId || '') !== String(gameId)) return null;
-                return record?.decision?.action ? record : null;
+                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
+                if (String(record.gameId || '') !== String(gameId)) {
+                    diagnostic.reason = 'game_identity_rejected';
+                    return diagnostic;
+                }
+                if (!usableRuleDecision(record?.decision)) {
+                    diagnostic.reason = 'decision_missing_action';
+                    return diagnostic;
+                }
+                diagnostic.record = record;
+                return diagnostic;
             } catch (_) {
-                return null;
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
             }
         }
+        // Returns {decision, absence, persistedAbsence}. Absence is explicit and
+        // reason-coded: the recommendation itself stays null (never fabricated),
+        // and the activation entry context records why. persistedAbsence covers
+        // the durable-record fallback chain independently, so an unavailable
+        // record is distinguishable from a rejected game identity.
         function captureActivationProductionDecision(snapshot) {
             const advisor = document.defaultView?.SLFCurrentActionHintEngine || null;
+            const advisorAvailable = !!(advisor && typeof advisor.run === 'function');
             let decision = null;
-            if (!snapshot || !advisor || typeof advisor.run !== 'function') {
+            if (!advisorAvailable) {
                 decision = snapshot?.ruleDecision || null;
             } else {
                 try {
@@ -3870,21 +3963,37 @@ const DomUtils = {
                 }
             }
             if (decision) {
+                if (!usableRuleDecision(decision)) return {decision:null,absence:'decision_missing_action',persistedAbsence:null};
                 // Live decision: linkage metadata travels on a clone so the
                 // engine's decision object and the snapshot are never mutated.
-                return Object.assign(clone(decision) || {}, {
-                    decisionSource:'live',
-                    decidedAt:Number(decision.generatedAt) || null,
-                    decidedMinute:minuteOrNull(decision.moment?.minute)
-                });
+                return {
+                    decision:Object.assign(clone(decision) || {}, {
+                        decisionSource:'live',
+                        decidedAt:Number(decision.generatedAt) || null,
+                        decidedMinute:minuteOrNull(decision.moment?.minute)
+                    }),
+                    absence:null,
+                    persistedAbsence:null
+                };
             }
-            const record = persistedLastRuleDecisionRecord(getGameId(snapshot));
-            if (!record) return null;
-            return Object.assign(clone(record.decision) || {}, {
+            const persisted = persistedLastRuleDecisionRecord(getGameId(snapshot));
+            if (!persisted.record) {
+                return {
+                    decision:null,
+                    absence:advisorAvailable ? 'no_valid_decision' : 'advisor_unavailable',
+                    persistedAbsence:persisted.reason || 'record_unavailable'
+                };
+            }
+            const record = persisted.record;
+            const forwarded = Object.assign(clone(record.decision) || {}, {
                 decisionSource:'persisted',
                 decidedAt:Number(record.decidedAt) || null,
                 decidedMinute:record.decidedMinute != null ? minuteOrNull(record.decidedMinute) : null
             });
+            // Decision-time score state forwarded verbatim from the durable record
+            // (never the activation-time score). Absence stays explicit null.
+            forwarded.decidedScoreState = record.decidedScoreState != null ? clone(record.decidedScoreState) : null;
+            return {decision:forwarded,absence:null,persistedAbsence:null};
         }
         function buildContext(snapshot, decision = STATE.lastRuleDecision || null) {
             const my = teamStats(snapshot, true) || {};
@@ -4048,8 +4157,14 @@ const DomUtils = {
             if (!experiment || !bridge) return {ok:false,reason:'Механизм применения тактики ещё не готов.'};
             if (!controlsAvailable(experiment.controls)) return {ok:false,reason:'Точные native controls эксперимента ещё недоступны на странице.'};
 
-            const entryDecision = captureActivationProductionDecision(snapshot);
-            const entryContext = buildContext(snapshot, entryDecision);
+            const capturedDecision = captureActivationProductionDecision(snapshot);
+            const entryContext = buildContext(snapshot, capturedDecision.decision);
+            if (!entryContext.productionRecommendation) {
+                // Explicit absence stays explicit (null recommendation); the
+                // reasons distinguish the live chain from the persisted chain.
+                entryContext.productionRecommendationAbsence = capturedDecision.absence || null;
+                entryContext.persistedDecisionAbsence = capturedDecision.persistedAbsence || null;
+            }
             const baselineMetrics = metrics(snapshot);
             const beforeTactic = getCurrentTactic();
             const applied = await bridge.applyTacticObject(experiment.controls,{source:`tactical_lab:${experiment.experimentId}`,strict:true});
@@ -4140,6 +4255,9 @@ const DomUtils = {
         function markIndeterminate(reason, failure = null) {
             const state = loadState(String(MatchStateParser.getGameId() || ''));
             if (!state?.activation || state.activation.status !== 'active') return null;
+            // Unknown historical population: fail closed, the stored state
+            // stays byte-identical (never mutate an unresolvable assignment).
+            if (isUnknownHistoricalAssignment(state)) return null;
             state.activation.status = 'indeterminate';
             state.activation.indeterminateReason = reason || 'apply_unverified';
             state.activation.indeterminateAtTs = Date.now();
@@ -4154,6 +4272,12 @@ const DomUtils = {
             if (!state?.assignment) return {active:false,completed:null};
             if (state.outbox?.length) void flushOutbox(state);
             if (state?.activation?.status === 'indeterminate') {
+                // Unknown historical population: fail closed, never persist a
+                // mutation to an unresolvable assignment.
+                if (isUnknownHistoricalAssignment(state)) {
+                    renderUI();
+                    return {active:false,indeterminate:true,completed:clone(state.completed || null)};
+                }
                 // An unconfirmed apply stays indeterminate: record the observed
                 // fingerprint honestly instead of fabricating a tactic_changed
                 // completion the exit telemetry could not confirm.
@@ -4326,7 +4450,14 @@ const DomUtils = {
                 schema:'slf_tactical_lab_runtime_v1',
                 populationVersion:POPULATION_VERSION,
                 populationSize:POPULATION_SIZE,
-                getPopulation(){return clone(population);},
+                getPopulation(populationVersion){
+                    const version = populationVersion == null ? '' : String(populationVersion);
+                    if (!version || version === POPULATION_VERSION) return clone(population || (population = buildPopulation()));
+                    if (version === LEGACY_P04_VERSION) return clone(legacyP04Population || (legacyP04Population = buildP04Population()));
+                    if (version === LEGACY_P03_VERSION) return clone(legacyP03Population || (legacyP03Population = buildP03Population()));
+                    if (version === LEGACY_P02_VERSION) return clone(legacyP02Population || (legacyP02Population = buildP02Population()));
+                    return null;
+                },
                 getAssignment(gameId){return clone(loadState(String(gameId||MatchStateParser.getGameId()||''))?.assignment||null);},
                 assignForGame(gameId){const experiment=selectExperiment(String(gameId||''));return {experimentId:experiment.experimentId,genomeFingerprint:experiment.genomeFingerprint,parentExperimentId:experiment.parentExperimentId,selectionWeightPct:experiment.selectionWeightPct};},
                 activate,closeActive,checkpoint,isActive,markIndeterminate,mountUI,
@@ -4477,12 +4608,25 @@ const DomUtils = {
             return new URLSearchParams(location.search).get('id');
         },
 
+        // Markerless live pages render the clock in `.current_minute` (e.g. "63")
+        // with no textual status markers. Only a trimmed, complete decimal integer
+        // in 1..120 is a real clock; anything else means "no clock".
+        readDomClockMinute() {
+            const element = document.querySelector('.current_minute');
+            if (!element) return null;
+            const text = String(element.textContent ?? '').trim();
+            if (!/^\d{1,3}$/.test(text)) return null;
+            const minute = Number(text);
+            return minute >= 1 && minute <= 120 ? minute : null;
+        },
+
         getStatus() {
             const text = (document.body.innerText || '').toLowerCase();
 
             if (/матч\s+окончен|финальный\s+свисток|звучит\s+финальный\s+свисток|игра\s+окончена/i.test(text)) return 'finished';
             if (/ид[её]т\s+'?\d{1,3}(?:\+\d{1,2})?\s*мин/i.test(text)) return 'live';
             if (/перерыв|между\s+таймами|первый\s+тайм\s+заверш|команды\s+ушли\s+на\s+перерыв/i.test(text)) return 'halftime';
+            if (this.readDomClockMinute() != null) return 'live';
 
             return 'unknown';
         },
@@ -4524,9 +4668,12 @@ const DomUtils = {
         readMinuteInfo() {
             const text = document.body.innerText || '';
             const m = text.match(/ид[её]т\s+'?(\d{1,3})(?:\+(\d{1,2}))?\s*мин/i);
-            if (!m) return this.minuteInfoFromParts(null);
+            if (m) return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
 
-            return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
+            const domMinute = this.readDomClockMinute();
+            if (domMinute != null) return this.minuteInfoFromParts(domMinute);
+
+            return this.minuteInfoFromParts(null);
         },
 
         readMinute() {
@@ -14494,7 +14641,7 @@ html[data-slf-design="fm2026"] #fm-dbg-res{display:none!important}
 
 const LLMSecondOpinion = {
     ENDPOINT_COLLECTION: 'advisor',
-    REQUEST_TIMEOUT_MS: 35000,
+    REQUEST_TIMEOUT_MS: 60000,
     MAX_HINTS: 20,
     MAX_HINT_CHARS: 300,
     MAX_CATALOG_ENTRIES: 40,
@@ -14513,10 +14660,6 @@ const LLMSecondOpinion = {
     // #461: partial-data mode. On an early match the rules engine has no
     // decision yet; the payload then says so honestly instead of refusing.
     PARTIAL_DATA_NOTE: 'Правила не дали решения на текущих данных матча',
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // exact payload that produced it. WeakMap keeps the payloads collectable
-    // and lets a late answer validate against ITS request, not a mutable slot.
-    __payloadCanon: new WeakMap(),
 
     // Compact whitelist of decision-context signals sent to the advisor.
     // Everything else in the moment context stays local (payload budget).
@@ -14608,48 +14751,9 @@ const LLMSecondOpinion = {
                     : null
             })) : [];
         const evidence = Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [];
-        // #493: for a matched row the reference channel states the exact-switch
-        // eligibility computed from the SAME role contracts the switch
-        // validator reads, so the advisor knows whether ANY preset may realize
-        // the row (and is told to propose adjust when none can). A missing
-        // registry or canon.id adds no note: the legacy payload stays
-        // byte-identical.
-        if (canon.status === 'matched' && canon.id != null) {
-            const registry = this.__lastRegistry
-                || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
-                || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-            const contracts = registry && typeof registry.roleContracts === 'object' && registry.roleContracts
-                ? registry.roleContracts
-                : null;
-            if (contracts) {
-                const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-                const lanes = Array.isArray(canon.priorityLanes) ? canon.priorityLanes : [];
-                const exactIds = Object.keys(contracts)
-                    .filter(id => {
-                        const mapping = contracts[id] && contracts[id].canon;
-                        if (!mapping || typeof mapping !== 'object' || mapping.exact !== true) return false;
-                        if (Number(mapping.row) !== Number(canon.id)) return false;
-                        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) return false;
-                        // #493: mirror validateSwitchAgainstCanon's stale-mapping
-                        // guards so a drifted exact mapping is never advertised as
-                        // exact: the declared preset controls must still equal the
-                        // selected manual vector and the priority lanes must match.
-                        const controls = registry.presets && registry.presets[id];
-                        if (!controls || !vector) return false;
-                        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-                            if (String(controls[key]) !== String(vector[key])) return false;
-                        }
-                        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-                        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) return false;
-                        return true;
-                    })
-                    .sort();
-                const note = exactIds.length
-                    ? `Точный switch для строки ${canon.id}: ${exactIds.join(', ')}.`
-                    : `Точного switch для строки ${canon.id} нет — переключение запрещено, предлагай adjust.`;
-                evidence.unshift(note.slice(0, 120));
-            }
-        }
+        // #510: the canon is advisory context only. The reference carries the
+        // matcher's factual decision (row, vector, legend, evidence, bounded
+        // alternatives); eligibility/prohibition notes are not injected here.
         return {
             version: typeof canon.version === 'string' ? canon.version : null,
             title: 'Шпаргалка: построение атаки',
@@ -14672,36 +14776,19 @@ const LLMSecondOpinion = {
         };
     },
 
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // REQUEST that produced it, not to a mutable slot that a later request can
-    // overwrite. options.payload binding wins; the legacy single slot is the
-    // fallback for callers that do not pass the payload.
-    resolveCanonFor(options) {
-        const payload = options && options.payload;
-        if (payload && this.__payloadCanon && this.__payloadCanon.has(payload)) {
-            return this.__payloadCanon.get(payload) || null;
-        }
-        return this.__lastCanonDecision || null;
-    },
-
-    // Client-boundary validation for «adjust» (#477 R8/R10). A matched row
-    // makes its six manual settings authoritative: a change to one of those
-    // fields must move TO the selected value. Valid changes on other
-    // controls are allowed; any contradiction rejects the whole proposal
-    // (never apply the valid half of a mixed answer).
+    // Client-boundary structural validation for «adjust» (#510). Independent
+    // of any canon decision: 1..3 changes, known sliders, no duplicates,
+    // in-domain decimal string values. A mixed proposal is rejected whole
+    // (never apply the valid half of an invalid answer).
     CONTROL_DOMAINS: {
         def_line: [1, 3], press_line: [1, 3], def_width: [1, 3], press_intense: [1, 5],
         build_type: [1, 3], build_temp: [1, 3], build_long: [1, 3], build_fast: [1, 3],
         style: [1, 5], pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3]
     },
 
-    validateAdjustAgainstCanon(changes, canon) {
-        // Legacy path (no canon decision): preserve the pre-#477 rendering contract.
-        if (!canon) return { ok: true, legacy: true, changes };
+    validateAdjustChanges(changes) {
         if (!Array.isArray(changes) || !changes.length) return { ok: false, reason: 'пустой список изменений' };
         if (changes.length > 3) return { ok: false, reason: 'больше 3 изменений за раз' };
-        const matched = canon && canon.status === 'matched' && canon.vector && typeof canon.vector === 'object' ? canon : null;
-        const manualKeys = ['build_type', 'build_temp', 'build_long', 'build_fast', 'style'];
         const seen = new Set();
         for (const change of changes) {
             if (!change || typeof change !== 'object') return { ok: false, reason: 'изменение не объект' };
@@ -14716,68 +14803,45 @@ const LLMSecondOpinion = {
             if (!/^\d{1,2}$/.test(text)) return { ok: false, reason: `значение ${control} вне диапазона` };
             const [low, high] = this.CONTROL_DOMAINS[control];
             if (Number(text) < low || Number(text) > high) return { ok: false, reason: `значение ${control} вне диапазона` };
-            if (matched && manualKeys.includes(control) && String(text) !== String(matched.vector[control])) {
-                return {
-                    ok: false,
-                    reason: `противоречит строке ${matched.id} канона: ${control} должно быть ${matched.vector[control]}, предложено ${text}`
-                };
-            }
         }
         return { ok: true, changes };
     },
 
-    // Client-boundary validation for «switch» (#477 R8/R10). When a manual
-    // row is matched, only an eligible preset mapped to that exact row AND
-    // variant may be offered. A coach name, catalog id or a different
-    // variant is never enough. Without a canon decision the legacy behaviour
-    // is preserved; with an unresolved canon decision no canon switch is
-    // offered at all.
-    validateSwitchAgainstCanon(preset, canon) {
-        if (!canon) return { ok: true, legacy: true };
-        // #477 NEW-P1-1/P1-2: an actionable addition is switchable ONLY
-        // through its eligible role preset. Any other preset is refused.
-        if (canon.status === 'addition') {
-            if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-            const eligible = typeof canon.eligibleRole === 'string' && canon.eligibleRole
-                ? canon.eligibleRole
-                : (Array.isArray(canon.eligibleRoles)
-                    ? canon.eligibleRoles.find(item => typeof item === 'string' && item)
-                    : null);
-            if (eligible && preset === eligible) return { ok: true };
-            return { ok: false, reason: `пресет ${preset} не реализует дополнение канона` };
+    // #510: the catalog of the request that produced the answer. options.payload
+    // is the originating request when the caller has it; otherwise the last
+    // built payload (the apply button only exists for the newest answer).
+    // Falls back to the active registry so an isolated click still checks
+    // against a real catalog.
+    resolveCatalogIds(options = {}) {
+        const payload = options && options.payload;
+        if (payload && Array.isArray(payload.presetCatalog)) {
+            return new Set(payload.presetCatalog.map(entry => entry && entry.id).filter(Boolean));
         }
-        // Any other non-matched decision (ambiguous/missing_inputs/no_match)
-        // is authoritative in the negative: no canon switch is offered.
-        if (canon.status !== 'matched') {
-            return { ok: false, reason: `канон не сопоставлен (${canon.status}) — переключение не предлагается` };
-        }
-        const registry = this.__lastRegistry
+        if (this.__lastCatalogIds) return this.__lastCatalogIds;
+        const registry = this.resolveRegistry(options);
+        const active = registry && Array.isArray(registry.active) ? registry.active : null;
+        return active ? new Set(active) : null;
+    },
+
+    resolveRegistry(options = {}) {
+        return (options && options.registry)
+            || this.__lastRegistry
             || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
             || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-        if (!registry || typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-        const contract = registry.roleContracts && registry.roleContracts[preset];
-        const mapping = contract && contract.canon;
-        if (!mapping || mapping.exact !== true || Number(mapping.row) !== Number(canon.id)) {
-            return { ok: false, reason: `пресет ${preset} не реализует строку ${canon.id} канона точно` };
-        }
-        const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) {
-            return { ok: false, reason: `пресет ${preset} реализует другой вариант строки ${canon.id}` };
-        }
-        // Guard against a stale mapping: the declared preset controls must
-        // still equal the selected manual vector.
-        const controls = registry.presets && registry.presets[preset];
-        if (!controls) return { ok: false, reason: `нет настроек пресета ${preset}` };
-        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-            if (String(controls[key]) !== String(canon.vector[key])) {
-                return { ok: false, reason: `настройки пресета ${preset} не совпадают со строкой ${canon.id}` };
-            }
-        }
-        const lanes = canon.priorityLanes || [];
-        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) {
-            return { ok: false, reason: `приоритеты пресета ${preset} не совпадают со строкой ${canon.id}` };
-        }
+    },
+
+    // Client-boundary structural validation for «switch» (#510). The preset
+    // must be a member of the originating request's catalog AND available in
+    // the active registry. Canon agreement is not checked: canon is advice.
+    validateSwitchPreset(preset, options = {}) {
+        if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресете' };
+        const registry = this.resolveRegistry(options);
+        if (!registry) return { ok: false, reason: 'нет данных о пресетах' };
+        const catalogIds = this.resolveCatalogIds(options);
+        if (!catalogIds) return { ok: false, reason: 'нет данных о каталоге запроса' };
+        if (!catalogIds.has(preset)) return { ok: false, reason: 'пресет отсутствует в каталоге запроса' };
+        const active = Array.isArray(registry.active) ? registry.active : [];
+        if (!active.includes(preset)) return { ok: false, reason: 'пресет недоступен в активном реестре' };
         return { ok: true };
     },
 
@@ -14871,21 +14935,13 @@ const LLMSecondOpinion = {
         // cleaning, so a caller without it keeps the exact legacy bytes.
         const controls = this.cleanCurrentControls(currentControls);
         if (controls) payload.currentControls = controls;
-        // #477: the canon reference + deterministic decision ride in their own
-        // field, appended only when the local matcher produced one. Legacy
-        // (no canon) requests keep the exact legacy payload bytes.
+        // #477: the canon reference rides in its own field, appended only when
+        // the local matcher produced one. Legacy (no canon) requests keep the
+        // exact legacy payload bytes. #510: the canon is advisory context for
+        // the model, not a constraint on its answer.
         const canon = this.canonDecisionFrom(ruleDecision);
-        // #477 P1-3: bind the decision to the payload that carries it, so the
-        // render validates against its OWN request instead of a shared slot.
-        this.__payloadCanon.set(payload, canon || null);
-        // #477: an absent canon clears the legacy slot so a stale row never
-        // constrains a canon-less request. A decision that resolves no row
-        // (ambiguous/missing_inputs) cannot constrain an answer either, so it
-        // leaves the last constraining decision in place for legacy callers
-        // that do not pass the payload. An actionable addition IS constraining
-        // (only its eligible role is switchable), so it is stored too.
-        if (!canon || canon.status === 'matched' || canon.status === 'addition') this.__lastCanonDecision = canon || null;
         this.__lastRegistry = registry;
+        this.__lastCatalogIds = new Set(catalog.map(entry => entry.id));
         if (canon) payload.canonReference = this.buildCanonReference(canon);
         return payload;
     },
@@ -14913,22 +14969,13 @@ const LLMSecondOpinion = {
         return true;
     },
 
-    malformedChange(change) {
-        if (!change || typeof change !== 'object') return true;
-        const control = change.control;
-        if (typeof control !== 'string' || !Object.prototype.hasOwnProperty.call(this.CONTROL_DOMAINS, control)) return true;
-        const text = typeof change.value === 'string' ? change.value.trim() : '';
-        if (!/^\d{1,2}$/.test(text)) return true;
-        const [low, high] = this.CONTROL_DOMAINS[control];
-        return Number(text) < low || Number(text) > high;
-    },
-
     localSituationLabel(ruleDecision, canon) {
         try {
             if (canon && typeof canon.situationText === 'string' && canon.situationText.trim()) {
                 return canon.situationText.trim();
             }
-            if (canon && canon.id != null) return `строка ${canon.id}`;
+            const canonId = canon && canon.id != null ? canon.id : (canon && canon.matchedId);
+            if (canonId != null && canonId !== '') return `строка ${canonId}`;
             if (ruleDecision && ruleDecision.action
                 && typeof ruleDecision.action.decision === 'string' && ruleDecision.action.decision) {
                 return ruleDecision.action.decision;
@@ -14945,45 +14992,32 @@ const LLMSecondOpinion = {
 
     composeLocalExplanation(answer, options = {}) {
         const ruleDecision = options.ruleDecision || null;
-        const canon = this.resolveCanonFor(options);
+        // #510: the canon reference is context for the wording only; it no
+        // longer decides whether an action is allowed.
+        const canon = (options.payload && options.payload.canonReference) || null;
         const situation = this.localSituationLabel(ruleDecision, canon);
         const situationText = situation ? ` ситуации «${situation}»` : '';
         const changes = Array.isArray(answer.changes) ? answer.changes : [];
         const preset = typeof answer.preset === 'string' ? answer.preset : '';
         const mode = typeof answer.mode === 'string' ? answer.mode : '';
         const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
-        // #492: a canon-rejected switch must still explain itself with the
-        // mandated non-actionable wording («Не применено» + «канона»), naming
-        // the canon row when one is known and never echoing the rejected
-        // preset id/label or any model prose.
-        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
-        const nonActionablePreset = {
-            actionable: false,
-            reason: canonRow
-                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
-                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
-        };
+        // A structurally unusable switch is explained locally; the rejected
+        // preset id/label and any model prose are never echoed.
+        const nonActionablePreset = { actionable: false, reason: 'Локальная оценка: Не применено — выбранный пресет недоступен в текущем каталоге.' };
         if (mode === 'adjust' || changes.length) {
-            if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
-                return nonActionableChange;
-            }
-            if (!this.validateAdjustAgainstCanon(changes, canon).ok) return nonActionableChange;
+            if (!this.validateAdjustChanges(changes).ok) return nonActionableChange;
             const rows = changes
                 .map(change => `${change.control}: ${String(change.value).trim()}`)
                 .join(', ');
             return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
         }
         if (mode === 'switch' || preset) {
-            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) {
-                // #493: a canon-rejected switch to the APPLIED preset is a no-op,
-                // not a rejection: the model agrees with what is already applied,
-                // so say so instead of blaming the preset. The applied preset is
-                // payload.currentPreset (telemetry.currentPreset at runtime); the
-                // recommendation (ruleDecision.action.preset) is NEVER used here —
-                // falling back to it would suppress a real change when the
-                // recommendation differs from the applied preset. A missing applied
-                // preset keeps the canon rejection. A valid switch (no canon or an
-                // exact match) never reaches this check.
+            if (!preset || !this.validateSwitchPreset(preset, options).ok) {
+                // A structurally unusable switch to the APPLIED preset is a
+                // no-op, not a rejection: the model agrees with what is
+                // already applied. The applied preset is payload.currentPreset;
+                // the recommendation (ruleDecision.action.preset) is NEVER used
+                // here. A valid switch never reaches this check.
                 const current = (options.payload && typeof options.payload.currentPreset === 'string' && options.payload.currentPreset)
                     || '';
                 if (preset && preset === current) {
@@ -15052,13 +15086,16 @@ const LLMSecondOpinion = {
         // JSON data attribute.
         const adjustChanges = Array.isArray(answer.changes) ? answer.changes : [];
         if (answer.mode === 'adjust' || adjustChanges.length) {
-            const check = this.validateAdjustAgainstCanon(adjustChanges, this.resolveCanonFor(options));
+            // #510: structural fail-closed gate before rendering an apply
+            // control (domains, uniqueness, 1..3 changes). The canon is not
+            // consulted: it no longer decides whether the advice is allowed.
+            const check = this.validateAdjustChanges(adjustChanges);
             if (!check.ok) {
-                const blocked = this.escapeHtml(check.reason || 'предложение не соответствует канону');
-                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+                const rejected = this.escapeHtml(check.reason || 'предложение не прошло структурную проверку');
+                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                     partialHtml +
                     `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                    `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                    `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                     `${reason}<br>` +
                     `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
             }
@@ -15086,16 +15123,17 @@ const LLMSecondOpinion = {
         // applies strictly on explicit click — never auto.
         const presetId = typeof answer.preset === 'string' ? answer.preset : '';
         const adviceId = typeof answer.adviceId === 'string' ? answer.adviceId : '';
-        // #477 R8: a «switch» is actionable only for an eligible preset that
-        // exactly realizes the matched canon row AND variant. Without a canon
-        // decision (legacy/old API) the pre-existing switch path is preserved.
-        const switchCheck = presetId ? this.validateSwitchAgainstCanon(presetId, this.resolveCanonFor(options)) : { ok: true };
+        // #510: the switch is structurally checked against the originating
+        // request's catalog and the active registry; canon agreement is not
+        // checked. Without payload/registry data the check falls back to the
+        // last built request (fail-closed when nothing is known).
+        const switchCheck = presetId ? this.validateSwitchPreset(presetId, options) : { ok: true };
         if (presetId && !switchCheck.ok) {
-            const blocked = this.escapeHtml(switchCheck.reason || 'предложение не соответствует канону');
-            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+            const rejected = this.escapeHtml(switchCheck.reason || 'предложение не прошло структурную проверку');
+            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                 partialHtml +
-                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>${label}</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Смена пресета</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
+                `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                 `${reason}<br>` +
                 `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
         }
@@ -16491,6 +16529,18 @@ if (typeof window !== 'undefined') {
         const presetId = (btn && btn.dataset && btn.dataset.slfLlmApplyPreset) || '';
         if (!presetId || typeof applyPresetAsync !== 'function') return;
         if (btn.dataset.slfApplyInFlight === '1') return;
+        // #510: independent structural re-check at the click boundary (the
+        // button data is not trusted on its own): the preset must belong to
+        // the originating request's catalog and the active registry. A
+        // missing validator fails closed.
+        const switchCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateSwitchPreset === 'function'
+            ? LLMSecondOpinion.validateSwitchPreset(presetId)
+            : null;
+        if (!switchCheck || !switchCheck.ok) {
+            UI.addParserLog('Совет LLM: пресет не прошёл структурную проверку — ничего не применено');
+            return;
+        }
         btn.dataset.slfApplyInFlight = '1';
         btn.disabled = true;
         btn.textContent = 'Применяю…';
@@ -16573,6 +16623,18 @@ if (typeof window !== 'undefined') {
         const changes = parseLlmAdjustChanges(btn);
         if (!changes || !changes.length) {
             UI.addParserLog('Совет LLM: список изменений не прочитан — ничего не применено');
+            return;
+        }
+        // #510: independent structural re-check at the click boundary. The
+        // button data is reconstructed from the DOM, so it is validated again
+        // (known controls, no duplicates, 1..3 changes, in-domain values)
+        // before any bridge call. A missing validator fails closed.
+        const changesCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateAdjustChanges === 'function'
+            ? LLMSecondOpinion.validateAdjustChanges(changes)
+            : null;
+        if (!changesCheck || !changesCheck.ok) {
+            UI.addParserLog('Совет LLM: изменения не прошли структурную проверку — ничего не применено');
             return;
         }
         const current = safeGetCurrentTactic();
@@ -17694,6 +17756,16 @@ if (typeof window !== 'undefined') {
         return payload;
     }
 
+    const RESULT_RETRY_DELAY_MS = 1000;
+
+    function isRetryableTransportError(error) {
+        return !!error && (error.kind === 'network' || error.kind === 'timeout');
+    }
+
+    function waitResultRetryDelay() {
+        return new Promise(resolve => setTimeout(resolve, RESULT_RETRY_DELAY_MS));
+    }
+
     Api.postAppend = function postAppendWithTelemetryOutbox(collection, payload, label) {
         const tracked = [
             CONFIG.COLLECTIONS.MATCH_SNAPSHOTS,
@@ -17705,6 +17777,37 @@ if (typeof window !== 'undefined') {
         const transportPayload = compactTransportRecord(collection, payload);
         const gameId = String(transportPayload?.gameId || transportPayload?.telemetryContext?.gameId || resolveGameId());
         const key = outboxKey(collection, transportPayload);
+        if (collection === CONFIG.COLLECTIONS.MATCH_RESULTS) {
+            // Bounded transport retry for finished match results: one fixed
+            // 1000ms backoff and exactly one retry on network/timeout errors.
+            // The prepared payload is detached ONCE so both attempts and any
+            // terminal outbox entry carry byte-identical data even if the
+            // source snapshot keeps mutating. Detach failure surfaces as a
+            // rejection (never a null/{} submission).
+            let detachedPayload;
+            try {
+                detachedPayload = JSON.parse(JSON.stringify(transportPayload));
+            } catch (error) {
+                return Promise.reject(error);
+            }
+            const attempt = () => postAppendBeforeV2(collection, detachedPayload, label);
+            // Accepted trade-off: the outbox is written only after retry
+            // exhaustion (terminal-only queueing). A page close during the
+            // backoff window can therefore lose the result; the alternative
+            // (queueing on the first failure) would persist a result that a
+            // successful retry then has to undo.
+            const sendWithRetry = attempt().catch(error => {
+                if (!isRetryableTransportError(error)) throw error;
+                return waitResultRetryDelay().then(attempt);
+            });
+            return sendWithRetry.then(result => {
+                if (gameId) removeOutboxItem(gameId, collection, key);
+                return result;
+            }).catch(error => {
+                queueOutbox(collection, detachedPayload, label, error);
+                throw error;
+            });
+        }
         return postAppendBeforeV2(collection, transportPayload, label).then(result => {
             if (gameId) removeOutboxItem(gameId, collection, key);
             return result;
@@ -33354,15 +33457,15 @@ App.start();
 
     // BEGIN SLF FINAL RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.410',
+        scriptVersion: '4.4.410',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.410',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF FINAL RUNTIME VERSION EXPORT

@@ -1,23 +1,27 @@
 {
   "schema": "slf_version_manifest_v3_latest_only_build_from_src",
-  "scriptVersion": "4.4.404",
+  "scriptVersion": "4.4.410",
   "releaseChannel": "github-tampermonkey",
   "latestOnly": true,
   "archiveCreated": false,
   "latestMetaJs": "releases/latest.meta.js",
   "latestUserJs": "releases/latest.user.js",
-  "status": "release_4_4_404_published",
+  "status": "release_4_4_410_published",
   "build": {
     "source": "src/**",
     "assembly": "manifest-only",
     "bundleOrder": "src/app/bundle-order.json",
     "bundleManifestSha256": "c0a8aaff3e0d2d805b21658bcf9ddb901536c19324ed5b65750eef060981f6d0",
     "bundleFileCount": 96,
-    "approvedBaseCommit": "e94298614cb5104e2d12510538ceccce410c0c23",
-    "approvedCommit": "f028538fce26e8d919943b52df50a97a84331404",
+    "approvedBaseCommit": "cf36d7b7cf7e79f837354a2d4356541755315691",
+    "approvedCommit": "da6a2f40b3b63b37ad2492999144663d2d7c97cf",
     "approvedFiles": [
       ".github/workflows/quality-integration.yml",
-      "docs/decision_records/DR-009-private-vps-api-bearer-credential.md"
+      "src/modules/manual-match-telemetry/manual-match-runtime.js",
+      "tests/test-result-send-retry.mjs",
+      "vps/api/server.py",
+      "vps/api/test_server.py",
+      "vps/api/test_server_contract.py"
     ],
     "sourceBranch": "main",
     "releaseNotesProvided": false,
