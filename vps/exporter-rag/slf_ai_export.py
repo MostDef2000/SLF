@@ -47,9 +47,18 @@ MAX_WIKI_CHUNKS_PER_DOC = 80
 WIKI_CHUNK_TARGET_CHARS = 2200
 WIKI_CHUNK_OVERLAP_CHARS = 350
 
+WIKI_MANDATORY_IDS = {"238", "241", "243", "244", "245", "246", "249", "252", "254", "255", "258"}
+WIKI_MANDATORY_MIN_CHARS = 2000
+WIKI_ID_REMOVAL_AUTHORIZATION_SCHEMA = "slf_wiki_id_removal_authorization_v1"
+WIKI_ID_REMOVAL_AUTHORIZATION_FILENAME = "wiki_id_removal_authorization.json"
+
 
 class ApiError(RuntimeError):
     pass
+
+
+class WikiIntegrityError(RuntimeError):
+    """Dedicated wiki integrity/loss failure; never swallowed by cache fallback."""
 
 
 def now_iso() -> str:
@@ -196,7 +205,13 @@ def validate_api_base(api_base: str) -> str:
     return api_base
 
 
-def fetch_collection(api_base: str, token: str, collection: str, timeout: int = 60) -> List[Dict[str, Any]]:
+def fetch_collection_raw(api_base: str, token: str, collection: str, timeout: int = 60) -> Any:
+    """Fetch a collection and return the parsed JSON payload unfiltered.
+
+    Unlike fetch_collection this does not run normalize_api_payload, so
+    malformed entries are visible to the caller instead of being silently
+    dropped. Used for wiki_docs, where a dropped entry must fail closed.
+    """
     url = f"{api_base.rstrip('/')}/{collection}"
     response = requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout)
     if response.status_code == 404:
@@ -204,10 +219,13 @@ def fetch_collection(api_base: str, token: str, collection: str, timeout: int = 
     if response.status_code >= 400:
         raise ApiError(f"GET {url} failed: {response.status_code} {response.text[:500]}")
     try:
-        payload = response.json()
+        return response.json()
     except ValueError as exc:
         raise ApiError(f"GET {url} did not return JSON: {response.text[:500]}") from exc
-    return normalize_api_payload(payload)
+
+
+def fetch_collection(api_base: str, token: str, collection: str, timeout: int = 60) -> List[Dict[str, Any]]:
+    return normalize_api_payload(fetch_collection_raw(api_base, token, collection, timeout=timeout))
 
 
 
@@ -668,113 +686,116 @@ def chunk_text(text: str, target_chars: int = WIKI_CHUNK_TARGET_CHARS, overlap: 
     return chunks
 
 
-SUPPLEMENT_SCHEMA = "dave56_wiki_supplement_v1"
-SUPPLEMENT_FILENAME = "dave56_supplement.json"
+def validate_wiki_docs(records: Any) -> Tuple[bool, List[str]]:
+    """Fail-closed integrity gate for the raw wiki_docs payload.
 
-
-def _load_supplement_docs(path: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Load the Dave 5.6 wiki supplement shipped next to this script.
-
-    The supplement carries full article texts for wiki posts the May-era
-    wiki_docs scrape truncated to stubs. Fail-open by design: a missing
-    file, unreadable file, bad JSON, unsupported schema or malformed record
-    logs a warning and yields [] so the daily export never breaks because
-    of the supplement. Records are converted to the exact key names the
-    doc getters read (postId/title/section/url/markdown). The
-    expectedChunkCharCounts/expectedChunkCount fields are test-only pins
-    and are deliberately not read in production code.
+    The payload must be a non-empty JSON list where every item is a dict
+    (no entries silently dropped by normalization), every item carries a
+    present, unique str(postId) and non-blank doc text, and every mandatory
+    id is present with at least WIKI_MANDATORY_MIN_CHARS of text.
     """
-    supplement_path = Path(path) if path is not None else Path(__file__).resolve().with_name(SUPPLEMENT_FILENAME)
+    errors: List[str] = []
+    if not isinstance(records, list):
+        return False, [f"wiki_docs payload must be a JSON list, got {type(records).__name__}"]
+    if not records:
+        return False, ["wiki_docs payload is empty"]
+    seen: Dict[str, int] = {}
+    by_id: Dict[str, Mapping[str, Any]] = {}
+    for position, item in enumerate(records):
+        if not isinstance(item, dict):
+            errors.append(f"wiki_docs item #{position} is not an object: {type(item).__name__}")
+            continue
+        post_id = item.get("postId")
+        if post_id is None or str(post_id).strip() == "":
+            errors.append(f"wiki_docs item #{position} is missing postId")
+        else:
+            key = str(post_id)
+            if key in seen:
+                errors.append(f"wiki_docs postId {key} is duplicated (items #{seen[key]} and #{position})")
+            else:
+                seen[key] = position
+                by_id[key] = item
+        if not get_doc_text(item).strip():
+            label = str(post_id) if post_id is not None else f"#{position}"
+            errors.append(f"wiki_docs item {label} has blank text")
+    for mandatory_id in sorted(WIKI_MANDATORY_IDS):
+        doc = by_id.get(mandatory_id)
+        if doc is None:
+            errors.append(f"mandatory wiki postId {mandatory_id} is missing")
+        elif len(get_doc_text(doc)) < WIKI_MANDATORY_MIN_CHARS:
+            errors.append(
+                f"mandatory wiki postId {mandatory_id} text is too short: "
+                f"{len(get_doc_text(doc))} < {WIKI_MANDATORY_MIN_CHARS} chars")
+    return (not errors), errors
+
+
+def load_wiki_id_removal_authorization(path: Optional[Path] = None) -> set:
+    """Return the authorized removed wiki ids next to this script.
+
+    A missing or malformed authorization file means no authorization
+    (empty set); it never raises and never authorizes by accident.
+    """
+    auth_path = Path(path) if path is not None else Path(__file__).resolve().with_name(WIKI_ID_REMOVAL_AUTHORIZATION_FILENAME)
     try:
-        # utf-8-sig tolerates a leading BOM from hand-edited copies.
-        payload = json.loads(supplement_path.read_text(encoding="utf-8-sig"))
+        payload = json.loads(auth_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(payload, dict) or payload.get("schema") != WIKI_ID_REMOVAL_AUTHORIZATION_SCHEMA:
+        return set()
+    removed = payload.get("removedIds")
+    if not isinstance(removed, list):
+        return set()
+    return {str(item) for item in removed if item is not None and str(item).strip() != ""}
+
+
+def check_wiki_loss_guard(
+    out_base: Path,
+    records: Sequence[Dict[str, Any]],
+    allow_removal: bool = False,
+    authorization_path: Optional[Path] = None,
+) -> Tuple[bool, List[str]]:
+    """Fail closed if the new wiki_docs would lose previously published ids.
+
+    When out_base/wiki/index.json exists it must be readable JSON with a
+    documents list; anything else is a failure, never an empty baseline.
+    Lost ids are allowed only when every lost id is authorized by
+    wiki_id_removal_authorization.json or allow_removal is set.
+    """
+    index_path = Path(out_base) / "wiki" / "index.json"
+    if not index_path.exists():
+        return True, []
+    try:
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        print(f"WARN: dave56 supplement not loaded from {supplement_path}: {exc}", file=sys.stderr)
-        return []
-    if not isinstance(payload, dict) or payload.get("schema") != SUPPLEMENT_SCHEMA:
-        print(f"WARN: dave56 supplement at {supplement_path} has unsupported schema; ignoring it", file=sys.stderr)
-        return []
-    records = payload.get("records")
-    if not isinstance(records, list) or not records:
-        print(f"WARN: dave56 supplement at {supplement_path} has no records; ignoring it", file=sys.stderr)
-        return []
-    required_keys = ("postId", "title", "section", "url", "markdown")
-    docs: List[Dict[str, Any]] = []
-    for position, record in enumerate(records):
-        if not isinstance(record, dict) or any(key not in record for key in required_keys):
-            print(f"WARN: dave56 supplement record #{position} is malformed; ignoring the whole supplement", file=sys.stderr)
-            return []
-        markdown = record["markdown"]
-        if not isinstance(markdown, str) or not markdown.strip():
-            print(f"WARN: dave56 supplement record #{position} has empty markdown; ignoring the whole supplement", file=sys.stderr)
-            return []
-        docs.append({
-            "postId": record["postId"],
-            "title": record["title"],
-            "section": record["section"],
-            "url": record["url"],
-            "markdown": markdown,
-        })
-    return docs
+        return False, [f"previous wiki index is unreadable/malformed: {index_path}: {exc}"]
+    if not isinstance(payload, dict) or not isinstance(payload.get("documents"), list):
+        return False, [f"previous wiki index is missing its documents list: {index_path}"]
+    prev_ids = set()
+    for position, doc in enumerate(payload["documents"]):
+        if not isinstance(doc, dict) or doc.get("postId") is None or str(doc.get("postId")).strip() == "":
+            return False, [f"previous wiki index document #{position} is missing postId: {index_path}"]
+        prev_ids.add(str(doc["postId"]))
+    new_ids = {
+        str(record["postId"])
+        for record in records
+        if isinstance(record, dict) and record.get("postId") is not None and str(record.get("postId")).strip() != ""
+    }
+    lost = prev_ids - new_ids
+    if not lost or allow_removal:
+        return True, []
+    authorized = load_wiki_id_removal_authorization(authorization_path)
+    unauthorized = sorted(lost - authorized)
+    if unauthorized:
+        return False, [f"wiki postIds would be lost without authorization: {', '.join(unauthorized)}"]
+    return True, []
 
 
-def _supplement_sort_key(doc: Mapping[str, Any]) -> Tuple[int, int, str]:
-    post_id = safe_int(first_path(doc, ["postId", "id", "source.postId", "docId"]))
-    if post_id is None:
-        return (1, 0, get_doc_id(doc))
-    return (0, post_id, "")
-
-
-def _supplement_id_keys(doc: Mapping[str, Any]) -> Tuple[str, ...]:
-    """Dedup keys for one doc id.
-
-    The raw str(get_doc_id()) is always included. When the id embeds a
-    digit run (e.g. '241', 'wiki_241', '241.0') the first digit run is
-    added as an extra key, so a wiki_docs stub whose id is prefixed or
-    float-rendered still dedups against the supplement's numeric postId.
-    Ids without digits ('abc') carry only the raw key.
-    """
-    raw = str(get_doc_id(doc))
-    match = re.search(r"\d+", raw)
-    return (raw, match.group(0)) if match else (raw,)
-
-
-def _merge_supplement_docs(fetched: Sequence[Dict[str, Any]], supplement: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Splice supplement docs into the fetched wiki_docs list.
-
-    Dedup keys come from _supplement_id_keys (raw id + first digit run).
-    For a doc id present in both lists the supplement record replaces the
-    fetched one at the same position (full text wins over a truncated
-    stub). Fetched records with other ids pass through unchanged in fetched
-    order; supplement-only records are appended after them, sorted by
-    numeric postId ascending, so the merged order is deterministic
-    regardless of supplement file order. Running the merge on its own
-    output is a no-op (idempotent). Neither input list is mutated.
-    """
-    supplement_by_key: Dict[str, Dict[str, Any]] = {}
-    for doc in supplement:
-        for key in _supplement_id_keys(doc):
-            supplement_by_key[key] = doc
-    merged: List[Dict[str, Any]] = []
-    seen_keys = set()
-    for doc in fetched:
-        keys = _supplement_id_keys(doc)
-        replacement = next((supplement_by_key[key] for key in keys if key in supplement_by_key), None)
-        merged.append(replacement if replacement is not None else doc)
-        seen_keys.update(keys)
-    supplement_only = sorted(
-        (doc for doc in supplement if all(key not in seen_keys for key in _supplement_id_keys(doc))),
-        key=_supplement_sort_key,
-    )
-    merged.extend(supplement_only)
-    return merged
-
-
-def build_wiki_export(docs: Sequence[Dict[str, Any]], out_base: Path) -> Dict[str, Any]:
+def build_wiki_export(docs: Sequence[Dict[str, Any]], out_base: Path, prune: bool = False) -> Dict[str, Any]:
     wiki_dir = out_base / "wiki"
     docs_dir = wiki_dir / "docs"
     index: List[Dict[str, Any]] = []
     chunks: List[Dict[str, Any]] = []
+    produced_filenames = set()
 
     for doc in docs:
         doc_id = get_doc_id(doc)
@@ -786,6 +807,7 @@ def build_wiki_export(docs: Sequence[Dict[str, Any]], out_base: Path) -> Dict[st
         section = first_path(doc, ["section", "category", "categoryPath", "source.section"])
         content_hash = str(first_path(doc, ["contentHash", "hash"]) or hash_text(text))
         filename = f"wiki_{doc_id}_{slugify(title)}.md"
+        produced_filenames.add(filename)
         write_text(docs_dir / filename, text if text.endswith("\n") else text + "\n")
         index.append({
             "postId": doc_id,
@@ -831,6 +853,13 @@ def build_wiki_export(docs: Sequence[Dict[str, Any]], out_base: Path) -> Dict[st
             "docsDir": "wiki/docs/",
         },
     }
+    if prune and docs_dir.is_dir():
+        # Only exporter-owned wiki_*.md files that this run did not produce
+        # are pruned; every other file in wiki/docs is left untouched.
+        for stale in docs_dir.glob("wiki_*.md"):
+            if stale.is_file() and stale.name not in produced_filenames:
+                stale.unlink()
+
     write_json(wiki_dir / "index.json", {"schema": "wiki_index_v1", "generatedAt": now_iso(), "documents": index})
     write_json(wiki_dir / "chunks.json", {"schema": "wiki_chunks_v1", "generatedAt": now_iso(), "chunks": chunks})
     write_json(wiki_dir / "rules.json", rules)
@@ -884,6 +913,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--cache-dir", default="cache", help="Local cache for fetched collection JSON.")
     parser.add_argument("--no-cache-write", action="store_true")
     parser.add_argument("--fail-fast", action="store_true")
+    parser.add_argument("--allow-incomplete-wiki", action="store_true",
+                        help="Skip the wiki_docs integrity/loss gates and disable wiki pruning (explicit subset runs only).")
+    parser.add_argument("--allow-wiki-id-removal", action="store_true",
+                        help="Allow wiki postIds present in the previous publication to disappear from wiki_docs.")
     args = parser.parse_args(argv)
 
     if not args.skip_api:
@@ -900,33 +933,102 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     collection_names = [x.strip() for x in args.collections.split(",") if x.strip()]
+    wiki_requested = "wiki_docs" in collection_names
     collections_map: Dict[str, List[Dict[str, Any]]] = {}
+
+    def wiki_gate_failure(raw_payload: Any) -> Optional[List[str]]:
+        """Return gate errors for a raw wiki_docs payload, or None when it passes / is waived."""
+        if args.allow_incomplete_wiki:
+            return None
+        ok, errors = validate_wiki_docs(raw_payload)
+        return None if ok else errors
 
     for name in collection_names:
         cache_file = cache_dir / f"{name}.json"
         records: List[Dict[str, Any]] = []
+        is_wiki = name == "wiki_docs"
         if args.skip_api:
-            if cache_file.exists():
+            if is_wiki:
+                # Gate runs on the raw cached payload (a missing or malformed
+                # cache is an empty/invalid payload and fails closed), before
+                # any output is written; previous outputs stay untouched.
+                raw_payload: Any = []
+                if cache_file.exists():
+                    try:
+                        raw_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                    except ValueError as exc:
+                        if not args.allow_incomplete_wiki:
+                            print(f"ERROR: wiki_docs failed integrity gate: cached payload is not valid JSON: {exc}", file=sys.stderr)
+                            return 2
+                        raw_payload = []
+                errors = wiki_gate_failure(raw_payload)
+                if errors is not None:
+                    print(f"ERROR: wiki_docs failed integrity gate: {'; '.join(errors)}", file=sys.stderr)
+                    return 2
+                records = raw_payload if isinstance(raw_payload, list) else normalize_api_payload(raw_payload)
+            elif cache_file.exists():
                 records = normalize_api_payload(json.loads(cache_file.read_text(encoding="utf-8")))
         else:
             if not args.api_token:
                 print("ERROR: --api-token or SLF_API_TOKEN is required unless --skip-api is used", file=sys.stderr)
                 return 2
-            try:
-                records = fetch_collection(args.api_base, args.api_token, name)
+            if is_wiki:
+                # Raw fetch + cache fallback; the integrity gate below runs
+                # OUTSIDE this try/except so a validation failure can never
+                # be swallowed into the cache-fallback path.
+                raw_payload: Any = []
+                try:
+                    raw_payload = fetch_collection_raw(args.api_base, args.api_token, name)
+                except Exception as exc:
+                    print(f"WARN: failed to fetch collection {name}: {exc}", file=sys.stderr)
+                    if args.fail_fast:
+                        raise
+                    if cache_file.exists():
+                        print(f"INFO: using cache for {name}: {cache_file}", file=sys.stderr)
+                        try:
+                            raw_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                        except ValueError:
+                            # Malformed cache: hand the gate a non-list payload
+                            # so it fails closed with the integrity-gate error.
+                            raw_payload = "malformed cached wiki_docs payload"
+                    else:
+                        raw_payload = []
+                errors = wiki_gate_failure(raw_payload)
+                if errors is not None:
+                    print(f"ERROR: wiki_docs failed integrity gate: {'; '.join(errors)}", file=sys.stderr)
+                    return 2
+                records = raw_payload if isinstance(raw_payload, list) else normalize_api_payload(raw_payload)
                 if not args.no_cache_write:
                     write_json(cache_file, records)
-            except Exception as exc:
-                print(f"WARN: failed to fetch collection {name}: {exc}", file=sys.stderr)
-                if args.fail_fast:
-                    raise
-                if cache_file.exists():
-                    print(f"INFO: using cache for {name}: {cache_file}", file=sys.stderr)
-                    records = normalize_api_payload(json.loads(cache_file.read_text(encoding="utf-8")))
-                else:
-                    records = []
+            else:
+                try:
+                    records = fetch_collection(args.api_base, args.api_token, name)
+                    if not args.no_cache_write:
+                        write_json(cache_file, records)
+                except Exception as exc:
+                    print(f"WARN: failed to fetch collection {name}: {exc}", file=sys.stderr)
+                    if args.fail_fast:
+                        raise
+                    if cache_file.exists():
+                        print(f"INFO: using cache for {name}: {cache_file}", file=sys.stderr)
+                        records = normalize_api_payload(json.loads(cache_file.read_text(encoding="utf-8")))
+                    else:
+                        records = []
         collections_map[name] = records
         print(f"collection {name}: {len(records)} records")
+
+    # Loss guard vs the previous valid publication, before any export output
+    # is written. Skipped only for explicit --allow-incomplete-wiki runs or
+    # when wiki_docs was not requested at all.
+    if wiki_requested and not args.allow_incomplete_wiki:
+        loss_ok, loss_errors = check_wiki_loss_guard(
+            out_base,
+            collections_map.get("wiki_docs", []),
+            allow_removal=args.allow_wiki_id_removal,
+        )
+        if not loss_ok:
+            print(f"ERROR: wiki_docs failed loss guard: {'; '.join(loss_errors)}", file=sys.stderr)
+            return 2
 
     data_dir = out_base / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -945,17 +1047,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     write_json(data_dir / "player_observations_summary.json", player_summary)
     write_json(data_dir / "match_data_summary.json", match_summary)
 
-    # Single merge point for the dave56 wiki supplement: the collection loop
-    # above finalizes collections_map["wiki_docs"] on the API-fetch path, the
-    # cache-fallback path and --skip-api alike, so splicing here covers all of
-    # them and runs exactly once per export. The merged list feeds only the
-    # wiki export; analytics summaries and manifest collectionCounts keep
-    # reporting the fetched-only collection.
-    supplement_docs = _load_supplement_docs()
-    wiki_docs_records = _merge_supplement_docs(collections_map.get("wiki_docs", []), supplement_docs)
-    if supplement_docs:
-        print(f"wiki_docs: merged {len(supplement_docs)} dave56 supplement records")
-    wiki_manifest = build_wiki_export(wiki_docs_records, out_base)
+    wiki_docs_records = collections_map.get("wiki_docs", [])
+    wiki_manifest: Dict[str, Any] = {}
+    if wiki_requested:
+        # Pruning is allowed only after the integrity gate passed (the loop
+        # above returns before this point on failure) and never for explicit
+        # --allow-incomplete-wiki subset runs.
+        wiki_manifest = build_wiki_export(
+            wiki_docs_records, out_base, prune=not args.allow_incomplete_wiki)
 
     files = {
         "analyticsSummary": "data/analytics_summary.json",
@@ -976,7 +1075,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print("export complete")
     print(f"out: {out_base}")
     print(f"manifest: {out_base / 'manifest.json'}")
-    if wiki_manifest.get("documentCount") == 0:
+    if wiki_requested and wiki_manifest.get("documentCount") == 0:
         print("NOTE: wiki_docs is empty; run wiki scraper sync first, or use the separate wiki static exporter.")
     return 0
 
