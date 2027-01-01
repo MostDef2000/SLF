@@ -90,6 +90,17 @@ MAX_CANON_ADDITIONS = 5
 MAX_CANON_CANDIDATES = 12
 MAX_CANON_CANDIDATE_CHARS = 200
 CANON_STATUSES = ("matched", "ambiguous", "missing_inputs", "no_match", "addition")
+# #518: attack-block hint canon (wiki id=258), advisory sibling channel.
+MAX_ATTACK_SITUATION_CHARS = 300
+MAX_ATTACK_SETTING_CHARS = 120
+MAX_ATTACK_CANDIDATES = 5
+MAX_ATTACK_EVIDENCE_ITEMS = 20
+MAX_ATTACK_EVIDENCE_CHARS = 120
+MAX_ATTACK_MISSING_ITEMS = 10
+MAX_ATTACK_MISSING_CHARS = 60
+ATTACK_CANON_STATUSES = ("matched", "ambiguous", "missing_inputs", "no_match")
+ATTACK_CANON_IDS = ("equal_start", "opp_high_defense", "opp_bus", "need_goal_late", "protect_lead")
+ATTACK_CANON_KEYS = ("pass_risk", "dribble", "cross", "corner", "shot")
 # The five manual settings carried by a canon vector. #510: the canon is
 # advisory context only; these values are reference data for the prompt,
 # never an action veto over the model's answer.
@@ -426,6 +437,130 @@ def _clean_canon_reference(raw):
     }
 
 
+def _clean_attack_canon_reference(raw):
+    """Clean the #518 attack-canon reference or raise AdvisorValidationError.
+
+    Additive sibling of canonReference: absent/null keeps legacy behavior.
+    Fail-closed like _clean_canon_reference — unknown vector/setting keys,
+    non-decimal or out-of-domain vector values, bad status/id and oversized
+    lists and overlong strings are a 400.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise AdvisorValidationError("attackCanonReference must be an object or null")
+
+    def bounded_str(value, cap, field):
+        if value is None:
+            return None
+        text = value.strip()
+        if len(text) > cap:
+            raise AdvisorValidationError(f"attackCanonReference.{field} must be at most {cap} chars")
+        return text or None
+
+    status = raw.get("status")
+    if not isinstance(status, str) or status not in ATTACK_CANON_STATUSES:
+        raise AdvisorValidationError(
+            "attackCanonReference.status must be one of " + ", ".join(ATTACK_CANON_STATUSES))
+
+    version = raw.get("version")
+    if version is not None and not isinstance(version, str):
+        raise AdvisorValidationError("attackCanonReference.version must be a string or null")
+
+    attack_id = raw.get("id")
+    if attack_id is not None and attack_id not in ATTACK_CANON_IDS:
+        raise AdvisorValidationError(
+            "attackCanonReference.id must be one of " + ", ".join(ATTACK_CANON_IDS) + " or null")
+
+    situation_text = raw.get("situationText")
+    if situation_text is not None and not isinstance(situation_text, str):
+        raise AdvisorValidationError("attackCanonReference.situationText must be a string or null")
+
+    setting_text = None
+    setting_raw = raw.get("settingText")
+    if setting_raw is not None:
+        if not isinstance(setting_raw, dict):
+            raise AdvisorValidationError("attackCanonReference.settingText must be an object or null")
+        setting_text = {}
+        for key, value in setting_raw.items():
+            if key not in ATTACK_CANON_KEYS:
+                raise AdvisorValidationError(f"attackCanonReference.settingText has unknown key {key}")
+            if not isinstance(value, str):
+                raise AdvisorValidationError(f"attackCanonReference.settingText.{key} must be a string")
+            setting_text[key] = bounded_str(value, MAX_ATTACK_SETTING_CHARS, f"settingText.{key}") or ""
+
+    vector = None
+    vector_raw = raw.get("vector")
+    if vector_raw is not None:
+        if not isinstance(vector_raw, dict):
+            raise AdvisorValidationError("attackCanonReference.vector must be an object or null")
+        vector = {}
+        for key, value in vector_raw.items():
+            if key not in ATTACK_CANON_KEYS:
+                raise AdvisorValidationError(f"attackCanonReference.vector has unknown key {key}")
+            if not _valid_control_value(key, value):
+                raise AdvisorValidationError(f"attackCanonReference.vector.{key} is out of range")
+            vector[key] = value.strip()
+
+    if status == "matched" and (attack_id is None or vector is None):
+        raise AdvisorValidationError("attackCanonReference.matched requires id and vector")
+
+    def bounded_list(key, max_items, item_chars):
+        value = raw.get(key)
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise AdvisorValidationError(f"attackCanonReference.{key} must be a list")
+        if len(value) > max_items:
+            raise AdvisorValidationError(
+                f"attackCanonReference.{key} must have at most {max_items} items")
+        cleaned = []
+        for item in value:
+            if not isinstance(item, str):
+                raise AdvisorValidationError(
+                    f"attackCanonReference.{key} entries must be strings")
+            text = bounded_str(item, item_chars, key)
+            if text:
+                cleaned.append(text)
+        return cleaned
+
+    candidates = []
+    candidates_raw = raw.get("candidates")
+    if candidates_raw is not None:
+        if not isinstance(candidates_raw, list):
+            raise AdvisorValidationError("attackCanonReference.candidates must be a list")
+        if len(candidates_raw) > MAX_ATTACK_CANDIDATES:
+            raise AdvisorValidationError(
+                f"attackCanonReference.candidates must have at most {MAX_ATTACK_CANDIDATES} items")
+        for item in candidates_raw:
+            if not isinstance(item, dict):
+                raise AdvisorValidationError("attackCanonReference.candidates entries must be objects")
+            candidate_id = item.get("id")
+            if candidate_id not in ATTACK_CANON_IDS:
+                raise AdvisorValidationError(
+                    "attackCanonReference.candidates[].id must be one of " + ", ".join(ATTACK_CANON_IDS))
+            candidate_situation = item.get("situationText")
+            if candidate_situation is not None and not isinstance(candidate_situation, str):
+                raise AdvisorValidationError(
+                    "attackCanonReference.candidates[].situationText must be a string or null")
+            candidates.append({
+                "id": candidate_id,
+                "situationText": bounded_str(candidate_situation, MAX_ATTACK_SITUATION_CHARS, "candidates[].situationText"),
+            })
+
+    return {
+        "version": bounded_str(version, MAX_CANON_VERSION_CHARS, "version"),
+        "status": status,
+        "id": attack_id,
+        "situationText": bounded_str(situation_text, MAX_ATTACK_SITUATION_CHARS, "situationText"),
+        "settingText": setting_text,
+        "vector": vector,
+        "candidates": candidates,
+        "evidence": bounded_list("evidence", MAX_ATTACK_EVIDENCE_ITEMS, MAX_ATTACK_EVIDENCE_CHARS),
+        "missingInputs": bounded_list("missingInputs", MAX_ATTACK_MISSING_ITEMS, MAX_ATTACK_MISSING_CHARS),
+    }
+
+
 def validate_context(data):
     """Return a cleaned context dict or raise AdvisorValidationError."""
     if not isinstance(data, dict):
@@ -588,6 +723,8 @@ def validate_context(data):
     # #477: the canon manual arrives as its own structured channel, separate
     # from developerHints. A malformed reference is a 400 (fail-closed).
     canon_reference = _clean_canon_reference(data.get("canonReference"))
+    # #518: attack-canon reference, additive sibling channel (absent → None).
+    attack_canon_reference = _clean_attack_canon_reference(data.get("attackCanonReference"))
 
     context = {
         "schema": "slf_llm_advisor_request_v1",
@@ -601,6 +738,7 @@ def validate_context(data):
         # #477: None when the client sent no canon reference; the legacy prompt
         # and validation stay byte-identical in that case.
         "canonReference": canon_reference,
+        "attackCanonReference": attack_canon_reference,
         "currentControls": current_controls,
         "dialog": dialog,
         # #461: partial mode keeps ruleDecision=None all the way to the prompt.
@@ -1107,6 +1245,42 @@ def _render_canon_reference(canon):
     return "\n".join(lines) + "\n"
 
 
+def _render_attack_canon_reference(attack):
+    """Render the #518 attack-canon channel as its own prompt section.
+
+    Returns "" when absent, so the legacy prompt keeps its exact bytes.
+    Advisory context only — never a prohibition on the model's answer.
+    """
+    if not attack:
+        return ""
+    lines = [f"Блок «атака» (канон, совет; версия {attack.get('version') or '—'}):"]
+    lines.append("Статус сопоставления атаки: " + attack["status"])
+    if attack.get("id"):
+        lines.append("Ситуация атаки: " + attack["id"])
+    if attack.get("situationText"):
+        lines.append("Ситуация по канону атаки: " + attack["situationText"])
+    if attack.get("candidates"):
+        lines.append("Ближайшие альтернативы атаки:")
+        for candidate in attack["candidates"]:
+            description = candidate["id"]
+            if candidate.get("situationText"):
+                description += ": " + candidate["situationText"]
+            lines.append("- " + description)
+    if attack.get("settingText"):
+        lines.append("Настройки атаки (слова): " + json.dumps(attack["settingText"], ensure_ascii=False))
+    if attack.get("vector"):
+        lines.append("Настройки атаки: " + json.dumps(attack["vector"], ensure_ascii=False))
+    if attack.get("evidence"):
+        lines.append("Доказательства сопоставления атаки: " + "; ".join(attack["evidence"]))
+    if attack.get("missingInputs"):
+        lines.append("Не хватает данных (атака): " + "; ".join(attack["missingInputs"]))
+    lines.append(
+        "Блок «атака» — справочный совет, а не запрет: учти его при "
+        "рекомендации по ситуации."
+    )
+    return "\n".join(lines) + "\n"
+
+
 def build_messages(context, enrichment=""):
     catalog_lines = "\n".join(
         f"- {entry['id']} | {entry['label']}"
@@ -1150,12 +1324,14 @@ def build_messages(context, enrichment=""):
         )
     situation = {k: context[k] for k in ("gameId", "minute", "bucket", "score", "currentPreset", "signals")}
     canon_text = _render_canon_reference(context.get("canonReference"))
+    attack_canon_text = _render_attack_canon_reference(context.get("attackCanonReference"))
     user_payload = (
         "Ситуация (JSON): " + json.dumps(situation, ensure_ascii=False) + "\n"
         "Подсказки тренеров: " + hints_text + "\n"
         + decision_text
         + controls_text
         + canon_text
+        + attack_canon_text
         + "Каталог пресетов:\n" + catalog_lines + "\n"
     )
     if enrichment:

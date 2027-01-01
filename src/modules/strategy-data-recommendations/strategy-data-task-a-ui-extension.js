@@ -533,6 +533,48 @@
         }
     }
 
+    // Issue #518: attack-block hint canon (wiki id=258) — a separate escaped
+    // advisory block. It renders even when the recommendation block is null
+    // and never carries an apply button (advice only).
+    const ATTACK_CANON_LABELS = {
+        pass_risk: 'риск', dribble: 'дриблинг', cross: 'навесы', corner: 'угловые', shot: 'удары'
+    };
+
+    function buildAttackCanonHtml(snapshot) {
+        try {
+            const decision = snapshot?.ruleDecision?.attackCanon
+                || snapshot?.ruleDecision?.finalTactic?.attackCanon
+                || snapshot?.attackCanon
+                || null;
+            if (!decision || typeof decision !== 'object') return '';
+            if (decision.status === 'matched') {
+                const lines = [];
+                for (const key of Object.keys(ATTACK_CANON_LABELS)) {
+                    const word = decision.settingText && typeof decision.settingText[key] === 'string'
+                        ? decision.settingText[key] : '';
+                    const value = decision.vector && decision.vector[key] != null
+                        ? String(decision.vector[key]) : '';
+                    if (word || value) {
+                        lines.push(`<div>${etalonEscape(ATTACK_CANON_LABELS[key])}: ${etalonEscape(word)}${value ? ` (${etalonEscape(value)})` : ''}</div>`);
+                    }
+                }
+                return `<div style="line-height:1.4;margin-top:5px;opacity:.9;">`
+                    + `<b>Атака (канон, совет):</b> ${etalonEscape(decision.situationText || decision.id || '')}`
+                    + `${lines.join('')}</div>`;
+            }
+            if (decision.status === 'ambiguous') {
+                const candidates = (Array.isArray(decision.candidates) ? decision.candidates : [])
+                    .map(item => `<div>— ${etalonEscape(item?.situationText || item?.id || '')}</div>`)
+                    .join('');
+                return `<div style="line-height:1.4;margin-top:5px;opacity:.9;">`
+                    + `<b>Атака (канон, совет):</b> несколько ситуаций${candidates}</div>`;
+            }
+            return '';
+        } catch (_) {
+            return '';
+        }
+    }
+
     function buildFinalTacticBlockHtml(snapshot, extras = {}) {
         try {
             const rec = snapshot?.ruleDecision?.finalTactic;
@@ -780,6 +822,7 @@
                 ? finalTacticMoreDetailsHtml(`${extras.signalHtml}${extras.decisionHtml}${extras.candidateHtml}`)
                 : '';
             const knowledgeProvenanceHtml = buildKnowledgeProvenanceHtml(snapshot, primaryPresetName);
+            const attackCanonHtml = buildAttackCanonHtml(snapshot);
 
             return `
                 <div data-slf-rec-priority="1" data-slf-rec-section="combined" style="margin:5px 0;background:#151515;border:1px solid #444;border-radius:5px;color:#ddd;padding:9px;">
@@ -789,6 +832,7 @@
                     ${finalTacticHtml !== null
                         ? finalTacticHtml
                         : `<div style="line-height:1.4;margin-top:5px;"><b style="color:#75ff75;">Действие:</b> ${this.escapeHtml(actionText)}</div>${fallbackMoreHtml}`}
+                    ${attackCanonHtml}
                 </div>`;
         };
 

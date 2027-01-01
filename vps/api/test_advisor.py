@@ -3637,6 +3637,128 @@ class AdvisorCanonReferenceTestCase(unittest.TestCase):
         self.assertIn("Не хватает данных: relative_xi_or_situation", user)
         self.assertNotIn("Строка канона:", user)
 
+    # -- #518 attack-canon reference ------------------------------------------
+
+    def matched_attack_reference(self):
+        return {
+            "version": "slf_attack_canon_manual_v1_2026_12_23",
+            "status": "matched",
+            "id": "need_goal_late",
+            "situationText": "Нужен гол, времени мало",
+            "settingText": {
+                "pass_risk": "Высокая", "dribble": "Чаще", "cross": "Часто",
+                "corner": "Навес (с ролями ПУ)", "shot": "Часто",
+            },
+            "vector": {
+                "pass_risk": "4", "dribble": "3", "cross": "3", "corner": "1", "shot": "3",
+            },
+            "candidates": [{"id": "need_goal_late", "situationText": "Нужен гол, времени мало"}],
+            "evidence": ["need_goal_late"],
+            "missingInputs": [],
+        }
+
+    def test_absent_attack_canon_reference_is_none_and_legacy_prompt_unchanged(self):
+        context = self.wire_context(self.valid_body())
+        self.assertIsNone(context["attackCanonReference"])
+        self.assertEqual(
+            self.advisor.build_messages(context),
+            [
+                {"role": "system", "content": self.advisor.SYSTEM_PROMPT},
+                {"role": "user", "content": self.base_user_content(context)},
+            ],
+        )
+
+    def test_attack_canon_reference_is_cleaned_and_stored(self):
+        body = self.valid_body()
+        body["attackCanonReference"] = self.matched_attack_reference()
+        attack = self.wire_context(body)["attackCanonReference"]
+        self.assertEqual(attack["version"], "slf_attack_canon_manual_v1_2026_12_23")
+        self.assertEqual(attack["status"], "matched")
+        self.assertEqual(attack["id"], "need_goal_late")
+        self.assertEqual(attack["situationText"], "Нужен гол, времени мало")
+        self.assertEqual(attack["vector"], {
+            "pass_risk": "4", "dribble": "3", "cross": "3", "corner": "1", "shot": "3",
+        })
+        self.assertEqual(attack["settingText"]["corner"], "Навес (с ролями ПУ)")
+        self.assertEqual(attack["evidence"], ["need_goal_late"])
+        self.assertEqual(attack["missingInputs"], [])
+
+    def test_attack_canon_prompt_section_is_present_and_separate(self):
+        body = self.valid_body()
+        body["attackCanonReference"] = self.matched_attack_reference()
+        user = self.user_content(self.advisor.build_messages(self.wire_context(body)))
+        self.assertIn("Блок «атака» (канон, совет", user)
+        self.assertIn("Статус сопоставления атаки: matched", user)
+        self.assertIn("Ситуация по канону атаки: Нужен гол, времени мало", user)
+        self.assertIn('"pass_risk": "4"', user)
+        self.assertIn("Блок «атака» — справочный совет, а не запрет", user)
+        self.assertLess(user.index("Блок «атака»"), user.index("Каталог пресетов:"))
+
+    def test_ambiguous_attack_canon_reference_is_accepted(self):
+        body = self.valid_body()
+        body["attackCanonReference"] = {
+            "version": "slf_attack_canon_manual_v1_2026_12_23",
+            "status": "ambiguous",
+            "id": None,
+            "situationText": None,
+            "settingText": None,
+            "vector": None,
+            "candidates": [
+                {"id": "opp_high_defense", "situationText": "Соперник обороняется высоко"},
+                {"id": "protect_lead", "situationText": "Удерживаете счёт"},
+            ],
+            "evidence": ["opp_high_defense", "protect_lead"],
+            "missingInputs": [],
+        }
+        context = self.wire_context(body)
+        attack = context["attackCanonReference"]
+        self.assertEqual(attack["status"], "ambiguous")
+        self.assertIsNone(attack["id"])
+        self.assertEqual([c["id"] for c in attack["candidates"]], ["opp_high_defense", "protect_lead"])
+        user = self.user_content(self.advisor.build_messages(context))
+        self.assertIn("Ближайшие альтернативы атаки:", user)
+        self.assertIn("Соперник обороняется высоко", user)
+
+    def test_malformed_attack_canon_reference_is_rejected_with_400(self):
+        matched = self.matched_attack_reference()
+        cases = {
+            "non_object": "не объект",
+            "bad_status": {"status": "almost"},
+            "bad_id": {"status": "no_match", "id": "row_9"},
+            "matched_without_vector": {"status": "matched", "id": "opp_bus"},
+            "vector_unknown_key": dict(matched, vector=dict(matched["vector"], style="3")),
+            "vector_out_of_range": dict(matched, vector=dict(matched["vector"], cross="9")),
+            "vector_non_decimal": dict(matched, vector=dict(matched["vector"], dribble="x")),
+            "vector_non_string": dict(matched, vector=dict(matched["vector"], shot=3)),
+            "setting_unknown_key": dict(matched, settingText=dict(matched["settingText"], style="Атака")),
+            "setting_non_string": dict(matched, settingText=dict(matched["settingText"], shot=3)),
+            "overlong_situation": dict(matched, situationText="x" * 301),
+            "overlong_setting": dict(matched, settingText=dict(matched["settingText"], shot="x" * 121)),
+            "overlong_version": dict(matched, version="v" * 65),
+            "overlong_evidence_item": dict(matched, evidence=["x" * 121]),
+            "evidence_too_many": dict(matched, evidence=["x"] * 21),
+            "missing_too_many": {"status": "no_match", "missingInputs": ["x"] * 11},
+            "candidates_too_many": {
+                "status": "ambiguous",
+                "candidates": [{"id": "opp_bus"}] * 6,
+            },
+            "candidate_bad_id": {"status": "ambiguous", "candidates": [{"id": "row_9"}]},
+            "candidate_not_object": {"status": "ambiguous", "candidates": ["opp_bus"]},
+        }
+        for name, reference in cases.items():
+            with self.subTest(case=name):
+                body = self.valid_body()
+                body["attackCanonReference"] = reference
+                with mock.patch.object(
+                        self.advisor, "call_openrouter",
+                        side_effect=AssertionError("provider must not be called")):
+                    response = self.client.post(
+                        "/api/advisor", json=body, headers=self.auth)
+                self.assertEqual(response.status_code, 400, response.get_json())
+                payload = response.get_json()
+                self.assertFalse(payload["available"])
+                self.assertEqual(payload["errorKind"], "invalid_request")
+
     # -- answer validation ---------------------------------------------------
 
     def assert_endpoint_accepts(self, body, answer):

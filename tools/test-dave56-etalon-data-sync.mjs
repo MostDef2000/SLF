@@ -101,4 +101,31 @@ jeq(mirror.etalon.wordMap, data.wordMap, 'mirror wordMap equals the runtime modu
 jeq(mirror.etalon.domains, data.domains, 'mirror domains equal the runtime module');
 jeq(mirror.etalon.laneWords, data.laneWords, 'mirror laneWords equal the runtime module');
 
+// --- (d) #518 attackCanon: runtime block + mirror projection ------------------
+assert.ok(data.attackCanon && typeof data.attackCanon === 'object', 'attackCanon block present in runtime data');
+assert.equal(data.attackCanon.schema, 'slf_attack_canon_manual_v1', 'attackCanon schema pinned');
+assert.equal(data.attackCanon.version, 'slf_attack_canon_manual_v1_2026_12_23', 'attackCanon version pinned');
+assert.equal(data.attackCanon.sourcePostId, '258', 'attackCanon source post pinned');
+jeq(data.attackCanon.controlOrder, ['pass_risk', 'dribble', 'cross', 'corner', 'shot'], 'attackCanon control order');
+jeq(data.attackCanon.situations.map(item => item.id),
+  ['equal_start', 'opp_high_defense', 'opp_bus', 'need_goal_late', 'protect_lead'],
+  'attackCanon carries exactly the 5 situations');
+const attackDomains = { pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3] };
+for (const situation of data.attackCanon.situations) {
+  assert.ok(typeof situation.situation === 'string' && situation.situation.length > 0, `attackCanon.${situation.id}: situation present`);
+  for (const key of data.attackCanon.controlOrder) {
+    const value = situation.vector[key];
+    assert.ok(typeof value === 'string' && /^\d+$/.test(value), `attackCanon.${situation.id}.vector.${key}: decimal-integer string`);
+    assert.ok(Number(value) >= attackDomains[key][0] && Number(value) <= attackDomains[key][1],
+      `attackCanon.${situation.id}.vector.${key}: '${value}' in domain ${attackDomains[key].join('..')}`);
+    assert.ok(typeof situation.settingText[key] === 'string' && situation.settingText[key].length > 0,
+      `attackCanon.${situation.id}.settingText.${key}: setting word present`);
+  }
+}
+assert.equal(data.attackCanon.calibration.qualitative, true, 'attackCanon calibration is qualitative');
+assert.equal(data.attackCanon.calibration.approximate.dribbleSuccessRatio, '~2/3', 'approximate dribble share recorded');
+assert.equal(data.attackCanon.calibration.approximate.crossReachRatio, '~1/3', 'approximate cross share recorded');
+assert.equal(data.attackCanon.calibration.approximate.technicalDribbleSharePct, 45, 'approximate technical dribble share recorded');
+jeq(mirror.attackCanon, data.attackCanon, 'mirror attackCanon equals the runtime attackCanon block');
+
 console.log('dave56 etalon data + mirror sync contract: OK');

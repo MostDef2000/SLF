@@ -214,6 +214,46 @@
             ]
         },
 
+        // Issue #518 — attack-block hint canon («Тактика: атака», live wiki
+        // manual id=258, refreshed 23.12.2026). ADVISORY ONLY: this block is a
+        // sibling of `canon` above and never changes applied tactics or the
+        // existing canon/etalon/calibration. Corner ordinal provenance:
+        // 1=«навес», 2=«розыгрыш» (verified from wiki 258 UI screenshot:
+        // options left→right навес, розыгрыш, default «навес»; all presets
+        // use corner '1').
+        attackCanon: {
+            schema: 'slf_attack_canon_manual_v1',
+            version: 'slf_attack_canon_manual_v1_2026_12_23',
+            sourcePostId: '258',
+            sourceUrl: 'https://slf.fm/wiki.php?action=showpost&id=258',
+            title: 'Тактические настройки: блок «атака» — шпаргалка',
+            controlOrder: ['pass_risk', 'dribble', 'cross', 'corner', 'shot'],
+            situations: [
+                { id: 'equal_start', situation: 'Начало матча, силы равны', vector: { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' }, settingText: { pass_risk: 'Средняя', dribble: 'Умеренно', cross: 'Умеренно', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'opp_high_defense', situation: 'Соперник обороняется высоко', vector: { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' }, settingText: { pass_risk: 'Средняя / высокая', dribble: 'Умеренно', cross: 'Умеренно', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'opp_bus', situation: 'Соперник сел в «автобус»', vector: { pass_risk: '2', dribble: '3', cross: '3', corner: '1', shot: '2' }, settingText: { pass_risk: 'Низкая', dribble: 'Чаще (или роль Др)', cross: 'Часто (при «головастике» в атаке)', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'need_goal_late', situation: 'Нужен гол, времени мало', vector: { pass_risk: '4', dribble: '3', cross: '3', corner: '1', shot: '3' }, settingText: { pass_risk: 'Высокая', dribble: 'Чаще', cross: 'Часто', corner: 'Навес (с ролями ПУ)', shot: 'Часто' } },
+                { id: 'protect_lead', situation: 'Удерживаете счёт', vector: { pass_risk: '2', dribble: '1', cross: '1', corner: '2', shot: '1' }, settingText: { pass_risk: 'Низкая', dribble: 'Мин', cross: 'Редко', corner: 'Розыгрыш', shot: 'Редко' } }
+            ],
+            calibration: {
+                qualitative: true,
+                sourcePostId: '258',
+                approximate: { dribbleSuccessRatio: '~2/3', crossReachRatio: '~1/3', technicalDribbleSharePct: 45 },
+                notes: [
+                    'Настройка меняет выбор, а не мастерство',
+                    'Острота и дриблинг работают на чужой половине поля',
+                    'Обводки удаются примерно 2 из 3',
+                    'До адресата навеса доходит примерно треть',
+                    'Техничных обводок обычно ~45%',
+                    'Острота выше → больше перехватов и реже мяч у нас',
+                    'Дриблинг мин→умеренно: разница небольшая; макс → больше обводок и отборов против нас',
+                    'Навесы: с каждым шагом заметно больше навесов',
+                    'Дальний удар чаще → больше ударов, слабее в среднем, общий xG почти не менялся',
+                    'Значения, которое всегда лучше, нет'
+                ]
+            }
+        },
+
         // Score-play scenarios: deltas applied over the matched base
         // situations when the conditions hold. Deltas are numeric shifts
         // clamped to the domain of each control; override scenarios replace
