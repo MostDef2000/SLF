@@ -572,4 +572,165 @@ function computeDirect(sandbox, result) {
   console.log('stale-registry guard ok');
 }
 
-console.log('final tactic merge: T1-T6 + s2/s3/s6 + priority table + identity + string domain + guards: OK');
+// ============================================================================
+// #521 CO3 — attack canon (wiki 258) folded into finalTactic.vector
+// ============================================================================
+{
+  const ATTACK_VEC = { pass_risk: '4', dribble: '3', cross: '3', corner: '1', shot: '3' };
+  const synthAttack = (over = {}) => Object.assign({
+    schema: 'slf_attack_canon_decision_v1', version: 'v1', sourcePostId: '258',
+    status: 'matched', id: 'need_goal_late', situationText: 'Нужен гол, времени мало',
+    settingText: { pass_risk: 'Высокая', dribble: 'Чаще', cross: 'Часто', corner: 'Навес (с ролями ПУ)', shot: 'Часто' },
+    vector: { ...ATTACK_VEC }, candidates: [{ id: 'need_goal_late' }], evidence: ['need_goal_late'], missingInputs: []
+  }, over);
+  const synthCanonMatched = () => ({
+    schema: 'slf_canon_decision_v1', status: 'matched', id: 5, variant: null,
+    situationText: 'Нужно удержать счёт',
+    settingText: { build_type: 'Позиционный', build_temp: 'Низкий', build_long: 'Редко', build_fast: 'Редко', style: 'Оборона' },
+    vector: { build_type: '1', build_temp: '2', build_long: '1', build_fast: '1', style: '1', priority: '101' },
+    priorityLanes: ['left', 'right'], candidates: [], missingInputs: [], legend: []
+  });
+  const synthCanonAddition = () => ({
+    schema: 'slf_canon_decision_v1', status: 'addition', actionable: true,
+    eligibleRole: 'Emery_BalancedBase_v11',
+    additions: [{ id: 'add1', situation: 'Давление на слабую сторону' }],
+    candidates: [], missingInputs: []
+  });
+  const attackKeysOf = v => ({ pass_risk: v.pass_risk, dribble: v.dribble, cross: v.cross, corner: v.corner, shot: v.shot });
+  const ATTACK_SEGMENT = 'Атака «Нужен гол, времени мало»: острота Высокая · дриблинг Чаще · навесы Часто · стандарты Навес (с ролями ПУ) · дальний удар Часто';
+
+  // A: canonMatched path — attack overrides the 5 keys, schema/source/strong/priority unchanged.
+  {
+    const s = makeSandbox();
+    const withAttack = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: synthCanonMatched(), attackCanon: synthAttack() });
+    const without = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: synthCanonMatched() });
+    jeq(attackKeysOf(withAttack.vector), ATTACK_VEC, 'CO3-A canonMatched: attack keys overridden by attackCanon');
+    assert.equal(withAttack.overrides.attack, 'attackCanon:need_goal_late', 'CO3-A overrides.attack marker');
+    assert.equal(withAttack.overrides.buildup, 'canon:row5', 'CO3-A buildup provenance still canon row');
+    assert.equal(withAttack.schema, without.schema, 'CO3-A schema unchanged');
+    assert.equal(withAttack.source, without.source, 'CO3-A source unchanged');
+    jeq(withAttack.strong, without.strong, 'CO3-A strong unchanged');
+    jeq(withAttack.vector.priority, without.vector.priority, 'CO3-A priority unchanged (canon lanes)');
+    assert.ok(withAttack.referenceLine.startsWith(without.referenceLine + ' · '), 'CO3-A referenceLine appends attack segment');
+    assert.ok(withAttack.referenceLine.includes(ATTACK_SEGMENT), 'CO3-A referenceLine mentions attack situation + setting words');
+    assert.ok(withAttack.notes.some(n => n.includes('Атака — острота: Высокая')), 'CO3-A notes mention attack settings');
+    assert.ok(withAttack.notes.some(n => n.includes('Атака — дальний удар: Часто')), 'CO3-A notes cover shot setting');
+    console.log('CO3-A ok: canonMatched + matched attackCanon folds 5 keys');
+  }
+
+  // B: canonAddition path.
+  {
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: synthCanonAddition(), attackCanon: synthAttack() });
+    jeq(attackKeysOf(ft.vector), ATTACK_VEC, 'CO3-B canonAddition: attack keys overridden');
+    assert.equal(ft.overrides.attack, 'attackCanon:need_goal_late', 'CO3-B overrides.attack marker');
+    assert.equal(ft.source, 'canon:addition+base:preset:Emery_BalancedBase_v11', 'CO3-B source unchanged');
+    jeq(ft.strong, { defense: false, buildup: false, scenario: null, canon: false }, 'CO3-B strong unchanged');
+    assert.ok(ft.referenceLine.includes('Дополнение SLF:'), 'CO3-B addition reference kept');
+    assert.ok(ft.referenceLine.includes(ATTACK_SEGMENT), 'CO3-B referenceLine appends attack segment');
+    assert.ok(ft.notes.includes('Давление на слабую сторону'), 'CO3-B addition note kept');
+    assert.ok(ft.notes.some(n => n.startsWith('Атака —')), 'CO3-B notes mention attack');
+    console.log('CO3-B ok: canonAddition + matched attackCanon folds 5 keys');
+  }
+
+  // C: legacy canon==null path (T2 generic etalon).
+  {
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack() });
+    jeq(attackKeysOf(ft.vector), ATTACK_VEC, 'CO3-C legacy: attack keys overridden');
+    assert.equal(ft.overrides.attack, 'attackCanon:need_goal_late', 'CO3-C overrides.attack marker');
+    assert.equal(ft.source, 'merged:etalon:d1+b1+presets:Conte_WideChannels_v11', 'CO3-C source unchanged');
+    jeq(ft.strong, { defense: false, buildup: false, scenario: null }, 'CO3-C strong unchanged');
+    assert.equal(ft.referenceLine, 'Эталон: d1/b1 — равный матч, применён пресет · ' + ATTACK_SEGMENT, 'CO3-C referenceLine exact with attack segment');
+    assert.ok(ft.notes.some(n => n.startsWith('Атака —')), 'CO3-C notes mention attack');
+    console.log('CO3-C ok: legacy canon==null + matched attackCanon folds 5 keys');
+  }
+
+  // C2: legacy T1 (insufficient etalon, referenceLine null) — attack segment becomes the line.
+  {
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon({ ok: false, applyVector: null, ids: [], insufficientData: ['exception'] }), attackCanon: synthAttack() });
+    jeq(attackKeysOf(ft.vector), ATTACK_VEC, 'CO3-C2 T1 legacy: attack keys overridden');
+    assert.equal(ft.referenceLine, ATTACK_SEGMENT, 'CO3-C2 null referenceLine becomes the attack segment');
+    console.log('CO3-C2 ok: T1 legacy + attackCanon');
+  }
+
+  // D: non-matched attack statuses leave everything exactly as today.
+  for (const status of ['ambiguous', 'missing_inputs', 'no_match']) {
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack({ status, vector: { ...ATTACK_VEC } }) });
+    jeq(attackKeysOf(ft.vector), attackKeysOf(CONTE), `CO3-D ${status}: attack keys unchanged (preset)`);
+    assert.equal(ft.overrides.attack, 'preset', `CO3-D ${status}: overrides.attack stays preset`);
+    assert.equal(ft.referenceLine, 'Эталон: d1/b1 — равный матч, применён пресет', `CO3-D ${status}: referenceLine unchanged`);
+    jeq(ft.notes, [], `CO3-D ${status}: notes unchanged`);
+    assert.equal(ft.source, 'merged:etalon:d1+b1+presets:Conte_WideChannels_v11', `CO3-D ${status}: source unchanged`);
+  }
+  console.log('CO3-D ok: ambiguous/missing_inputs/no_match attackCanon ignored');
+
+  // E: canon unresolved + matched attackCanon → vector null (no fold).
+  {
+    const s = makeSandbox();
+    const ft = computeDirect(s, {
+      action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(),
+      canon: { schema: 'slf_canon_decision_v1', status: 'ambiguous', candidates: [{ id: 5 }], missingInputs: [] },
+      attackCanon: synthAttack()
+    });
+    assert.equal(ft.vector, null, 'CO3-E canon unresolved + matched attack → vector null');
+    assert.equal(ft.overrides, null, 'CO3-E overrides null');
+    assert.equal(ft.source, 'canon:ambiguous', 'CO3-E source unchanged');
+    assert.equal(ft.referenceLine.includes('Атака «'), false, 'CO3-E no attack segment in unresolved reference');
+    jeq(ft.notes, [], 'CO3-E notes empty');
+    console.log('CO3-E ok: canon unresolved suppresses attack fold');
+  }
+
+  // F: invalid/incomplete attack vectors rejected wholly (no partial application).
+  {
+    const badVectors = [
+      ['missing shot', { pass_risk: '4', dribble: '3', cross: '3', corner: '1' }],
+      ['cross out of domain', { ...ATTACK_VEC, cross: '4' }],
+      ['corner out of domain', { ...ATTACK_VEC, corner: '3' }],
+      ['pass_risk above domain', { ...ATTACK_VEC, pass_risk: '6' }],
+      ['pass_risk zero', { ...ATTACK_VEC, pass_risk: '0' }],
+      ['shot above domain', { ...ATTACK_VEC, shot: '4' }],
+      ['numeric not string', { ...ATTACK_VEC, pass_risk: 4 }],
+      ['non-decimal word', { ...ATTACK_VEC, dribble: 'high' }],
+      ['decimal fraction', { ...ATTACK_VEC, dribble: '3.5' }],
+      ['empty string', { ...ATTACK_VEC, dribble: '' }]
+    ];
+    for (const [label, vector] of badVectors) {
+      const s = makeSandbox();
+      const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack({ vector }) });
+      jeq(attackKeysOf(ft.vector), attackKeysOf(CONTE), `CO3-F ${label}: whole attack vector rejected, preset keys kept`);
+      assert.equal(ft.overrides.attack, 'preset', `CO3-F ${label}: no attackCanon marker`);
+      assert.equal(ft.referenceLine, 'Эталон: d1/b1 — равный матч, применён пресет', `CO3-F ${label}: referenceLine unchanged`);
+    }
+    // Wrong schema is not applicable either.
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack({ schema: 'slf_other_v1' }) });
+    jeq(attackKeysOf(ft.vector), attackKeysOf(CONTE), 'CO3-F wrong schema: attack keys unchanged');
+    assert.equal(ft.overrides.attack, 'preset', 'CO3-F wrong schema: no marker');
+    console.log('CO3-F ok: invalid/incomplete/wrong-schema attack vectors rejected wholly');
+  }
+
+  // G: settingText fallback — missing words fall back to vector ordinals.
+  {
+    const s = makeSandbox();
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack({ settingText: null }) });
+    assert.ok(ft.referenceLine.includes('острота 4 · дриблинг 3 · навесы 3 · стандарты 1 · дальний удар 3'), 'CO3-G setting words fall back to vector values');
+    console.log('CO3-G ok: settingText fallback to vector ordinals');
+  }
+
+  // H: deltaVsCurrent is computed AFTER the fold (attack keys appear in delta).
+  {
+    const currentTactic = { def_line: '1', press_line: '1', def_width: '1', press_intense: '1', build_type: '1', build_temp: '1', build_long: '1', build_fast: '1', style: '1', pass_risk: '1', dribble: '1', cross: '1', corner: '1', shot: '1', priority: [] };
+    const s = makeSandbox({ currentTactic });
+    const ft = computeDirect(s, { action: { preset: 'Conte_WideChannels_v11' }, etalon: synthEtalon(), canon: null, attackCanon: synthAttack() });
+    const byKey = Object.fromEntries(ft.deltaVsCurrent.map(d => [d.key, d.to]));
+    assert.equal(byKey.pass_risk, '4', 'CO3-H delta includes folded pass_risk');
+    assert.equal(byKey.shot, '3', 'CO3-H delta includes folded shot');
+    assert.equal(byKey.dribble, '3', 'CO3-H delta includes folded dribble');
+    console.log('CO3-H ok: deltaVsCurrent computed after attack fold');
+  }
+}
+
+console.log('final tactic merge: T1-T6 + s2/s3/s6 + priority table + identity + string domain + guards + CO3 attack fold: OK');

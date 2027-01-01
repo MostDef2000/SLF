@@ -312,6 +312,53 @@
         return notes;
     }
 
+    // Issue #521 (CO3) — attack-block canon (wiki 258) folded into the final
+    // hint: a matched slf_attack_canon_decision_v1 overrides the 5 attack
+    // keys of the merged vector. The vector is validated as a whole (all 5
+    // keys present as decimal strings in domain); an invalid/incomplete
+    // vector is ignored entirely, never partially applied.
+    const ATTACK_DOMAINS = {
+        pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3]
+    };
+    const ATTACK_LABELS = {
+        pass_risk: 'острота', dribble: 'дриблинг', cross: 'навесы', corner: 'стандарты', shot: 'дальний удар'
+    };
+
+    function applicableAttackVector(attack) {
+        if (!attack || attack.schema !== 'slf_attack_canon_decision_v1'
+            || attack.status !== 'matched' || !attack.vector || typeof attack.vector !== 'object') {
+            return null;
+        }
+        const out = {};
+        for (const key of ATTACK_KEYS) {
+            const value = attack.vector[key];
+            if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+            const attackOrdinal = Number(value);
+            const [min, max] = ATTACK_DOMAINS[key];
+            if (!Number.isInteger(attackOrdinal) || attackOrdinal < min || attackOrdinal > max) return null;
+            out[key] = value;
+        }
+        return out;
+    }
+
+    function attackSettingWord(attack, key, fallback) {
+        const text = attack && attack.settingText && typeof attack.settingText === 'object' ? attack.settingText : null;
+        return text && text[key] ? text[key] : fallback;
+    }
+
+    function attackReferenceSegment(attack, attackVector) {
+        const situation = attack.situationText || attack.id || '';
+        return `Атака «${situation}»: острота ${attackSettingWord(attack, 'pass_risk', attackVector.pass_risk)}`
+            + ` · дриблинг ${attackSettingWord(attack, 'dribble', attackVector.dribble)}`
+            + ` · навесы ${attackSettingWord(attack, 'cross', attackVector.cross)}`
+            + ` · стандарты ${attackSettingWord(attack, 'corner', attackVector.corner)}`
+            + ` · дальний удар ${attackSettingWord(attack, 'shot', attackVector.shot)}`;
+    }
+
+    function attackSettingNotes(attack, attackVector) {
+        return ATTACK_KEYS.map(key => `Атака — ${ATTACK_LABELS[key]}: ${attackSettingWord(attack, key, attackVector[key])}`);
+    }
+
     function applyCanon(vector, canon, overrides) {
         for (const key of CANON_MANUAL_KEYS) {
             if (canon.vector[key] !== undefined && canon.vector[key] !== null) {
@@ -435,6 +482,20 @@
             source = baseInfo.fromCurrent
                 ? `merged:current:${etalonIds.join('+')}`
                 : `merged:etalon:${etalonIds.join('+')}+presets:${baseInfo.presetId}`;
+        }
+
+        // #521 CO3: fold a matched attack canon into the merged vector ONCE,
+        // after branch selection and before deltaVsCurrent. The canon-
+        // unresolved early return above never reaches here (vector stays
+        // null). Schema/source/strong/priority are unchanged.
+        const attack = result?.attackCanon;
+        const attackVector = applicableAttackVector(attack);
+        if (attackVector) {
+            for (const key of ATTACK_KEYS) vector[key] = attackVector[key];
+            overrides.attack = 'attackCanon:' + attack.id;
+            const segment = attackReferenceSegment(attack, attackVector);
+            referenceLine = referenceLine ? `${referenceLine} · ${segment}` : segment;
+            notes = notes.concat(attackSettingNotes(attack, attackVector));
         }
 
         return {

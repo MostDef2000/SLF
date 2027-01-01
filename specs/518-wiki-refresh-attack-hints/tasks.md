@@ -11,7 +11,7 @@ Issue: #518. Base: `855b19c516e6762fd410cae0b249c70a530b8476`.
 | T3 | `vps/exporter-rag/test_slf_ai_export.py`: supplement tests removed; gate/loss/prune/skip-api/allow-flag/omitted-wiki tests added (offline, mocked fetches, temp dirs); `get_doc_text` and API-base tests kept. | R2–R8 |
 | T4 | `vps/ops/deploy-code.sh` (exporter-rag): FILES swap, staged authorization assert (schema + 18 ids), legacy supplement backup, authorization install, post-export legacy removal, new wiki gate one-liner (counts, uniqueness, mandatory ids, post-258 markers). | R9 |
 | T5 | `vps/ops/rollback-code.sh` (exporter-rag): FILES synced with deploy; supplement restored iff backup carries one, else removed. | R10 |
-| T6 | Part B (companion order): userscript attack-canon hints aligned to the refreshed live wiki canon (post 258), keeping #477 bounds/fail-closed behaviour. Not implemented by CO1. | R11 |
+| T6 | Part B (CO3/#521): matched attack canon (post 258) folded into `finalTactic.vector` in `final-tactic-merge-layer.js` (whole-vector validation, applied once after branch selection before `deltaVsCurrent`, `overrides.attack='attackCanon:<id>'`, referenceLine/notes mentions; schema/source/strong unchanged); separate advisory UI block removed from `strategy-data-task-a-ui-extension.js`, provenance renders «канон атаки <id>». Tests: `test-final-tactic-merge.mjs`, `test-dave56-etalon-panel.mjs`, `test-dave56-etalon-apply-contract.mjs`. | R11 |
 | T7 | `specs/518-wiki-refresh-attack-hints/{spec,plan,tasks}.md` (this set), Status Active. | all |
 | T8 | Verification: `/tmp/opencode/slf-venv/bin/python vps/exporter-rag/test_slf_ai_export.py`; `python3 -m unittest vps/ops/tests/test_deploy_files_completeness.py vps/ops/tests/test_deploy_transport_contract.py -v`; `python3 -m py_compile vps/exporter-rag/slf_ai_export.py`; `bash -n vps/ops/deploy-code.sh vps/ops/rollback-code.sh`. No network calls. | all |
 
@@ -29,7 +29,7 @@ Issue: #518. Base: `855b19c516e6762fd410cae0b249c70a530b8476`.
 | R8 subset runs | T1, T3 | `--allow-incomplete-wiki` bypass + no-prune test |
 | R9 deploy gate | T4 | deploy script staged assert + wiki gate one-liner; `bash -n` |
 | R10 rollback compatibility | T5 | FILES equality test; supplement restore/remove block |
-| R11 attack-canon hints | T6 (companion) | post-258 markers pinned by R9 deploy gate; userscript tests in companion order |
+| R11 attack-canon hints | T6 (CO3/#521) | post-258 markers pinned by R9 deploy gate; fold pinned by `test-final-tactic-merge.mjs` (CO3-A..H), panel provenance/no-separate-block pins, apply-contract folded FAVOURITE vector |
 
 ## Definition of Done
 
@@ -40,5 +40,5 @@ Issue: #518. Base: `855b19c516e6762fd410cae0b249c70a530b8476`.
 - [x] Pruning deletes only unproduced `wiki_*.md` files and only after a passed gate without `--allow-incomplete-wiki`; omitted `wiki_docs` leaves wiki outputs untouched.
 - [x] Deploy/rollback FILES are identical (authorization in, supplement out); deploy backs up and then removes the legacy supplement, rollback restores it only from a backup that carries one; deploy wiki gate asserts counts, uniqueness, mandatory ids and post-258 markers.
 - [x] Offline tests pass (exporter suite, ops completeness/transport, `py_compile`, `bash -n`); no network/VPS calls were made.
-- [ ] Part B attack-canon hints (companion order) — userscript derivation from the refreshed post-258 canon.
+- [x] Part B attack-canon hints (CO3/#521) — matched attack canon folded into the final hint; separate advisory block removed; provenance renders «канон атаки <id>».
 - [ ] No production data was mutated, nothing was committed, pushed or deployed by CO1.

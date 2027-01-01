@@ -122,11 +122,13 @@ Part A — deploy/rollback (vps/ops)
   rollback: FILES identical to deploy; supplement restored iff backup has one,
             else rm -f (clean migration state)
 
-Part B — attack-canon hints (userscript, companion order)
+Part B — attack-canon hints (userscript, CO3/#521 fold)
   refreshed live wiki post 258 (exported wiki markdown)
-    -> canon hints («Шпаргалка: построение атаки» channel, #477 bounds)
-    -> advisory only; malformed/missing canon reference fails closed,
-       no fabricated hint; developerHints budget unchanged
+    -> matched attack canon (whole-vector validated)
+    -> folded once into finalTactic.vector (overrides.attack=attackCanon:<id>,
+       referenceLine/notes mention attack); no separate advisory block;
+       malformed/missing canon reference fails closed, no fabricated hint;
+       developerHints budget unchanged
 ```
 
 ## Behavior clauses
@@ -184,12 +186,26 @@ Part B — attack-canon hints (userscript, companion order)
   (same entries, same order). After restoring files, rollback installs the
   legacy supplement iff the backup contains one; otherwise it removes
   `$EXPORT_DIR/dave56_supplement.json`, leaving the clean migration state.
-- **R11 Attack-canon hints (Part B).** Canon hints derive from the refreshed
-  live wiki canon (post 258 markers «Острота передач» / «Шпаргалка»); the
-  canon channel stays separate from the page coach-hint budget, bounded,
-  and advisory. A missing/malformed canon reference fails closed with no
-  fabricated hint. (Implemented by the companion order; CO1 pins the
-  exporter-side source of truth via R9.)
+- **R11 Attack-canon hints (Part B, folded by CO3/#521).** Canon hints
+  derive from the refreshed live wiki canon (post 258 markers «Острота
+  передач» / «Шпаргалка»). A matched attack-canon decision
+  (`slf_attack_canon_decision_v1`, attached by the dave56 etalon layer) is
+  folded into the applicable final hint: `computeFinalTactic` validates the
+  whole 5-key attack vector (all keys present as decimal strings in domain —
+  pass_risk/dribble 1..5, cross/shot 1..3, corner 1..2) and, only when valid,
+  applies it once to `result.finalTactic.vector` after branch selection
+  (canonMatched / canonAddition / legacy) and before `deltaVsCurrent`, with
+  `overrides.attack = 'attackCanon:<id>'`, an attack segment appended to
+  `referenceLine` and attack setting notes added. There is no separate
+  advisory attack block in the UI; the final hint block shows the merged
+  attack values and the «канон атаки <id>» provenance. Non-matched statuses
+  (ambiguous/missing_inputs/no_match), a wrong schema, or an
+  invalid/incomplete vector leave the vector/reference/notes/overrides
+  exactly as before (no partial application); the canon-unresolved early
+  return keeps `vector: null`. The returned schema shape, `source` and
+  `strong` are unchanged. A missing/malformed canon reference fails closed
+  with no fabricated hint. (CO1 pins the exporter-side source of truth via
+  R9; CO3 implements the fold.)
 
 ## Acceptance
 
@@ -287,6 +303,29 @@ Feature: Wiki refresh with fail-closed guards (#518)
       Then it contains «Острота передач» and «Шпаргалка»
       And canon hints derived from it stay bounded and advisory
       And a missing/malformed canon reference produces no fabricated hint
+
+    Scenario: Matched attack canon folds into the final hint
+      Given a matched slf_attack_canon_decision_v1 with a valid 5-key vector
+      When computeFinalTactic merges the final hint (any branch)
+      Then finalTactic.vector carries the 5 attack values
+      And overrides.attack is "attackCanon:<id>"
+      And referenceLine and notes mention the attack situation and settings
+      And schema, source, strong and priority are unchanged
+      And the panel shows the merged attack values with «канон атаки <id>»
+        provenance and no separate advisory attack block
+
+    Scenario: Non-matched or invalid attack canon is not folded
+      Given an ambiguous/missing_inputs/no_match attack decision, a wrong
+        schema, or a vector with a missing/out-of-domain/non-string key
+      When computeFinalTactic merges the final hint
+      Then the attack keys, referenceLine, notes and overrides are unchanged
+      And no partial attack application occurs
+
+    Scenario: Canon unresolved suppresses the fold
+      Given a canon decision that exists but did not resolve a row
+      And a matched attack canon
+      When computeFinalTactic runs
+      Then finalTactic.vector is null
 ```
 
 ## NFR / evidence
