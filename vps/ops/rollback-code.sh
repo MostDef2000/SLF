@@ -62,7 +62,7 @@ case "$component" in
     EXPORT_DIR='/opt/slf_ai_exporter_v2/slf_ai_exporter_v2'
     VENV_PY="$EXPORT_DIR/.venv/bin/python"
     VENV_PIP="$EXPORT_DIR/.venv/bin/pip"
-    FILES='slf_ai_export.py slf_rag_build.py slf_generator_update_rag.py slf_preset_evidence_561.py slf_tactical_lab_v1.py slf_common_utils.py slf_manifest_integrity.py generator_updates.json dave56_supplement.json forum_official_claims.json run_daily_export.sh slf_drive_filter.txt requirements.txt'
+    FILES='slf_ai_export.py slf_rag_build.py slf_generator_update_rag.py slf_preset_evidence_561.py slf_tactical_lab_v1.py slf_common_utils.py slf_manifest_integrity.py generator_updates.json wiki_id_removal_authorization.json forum_official_claims.json run_daily_export.sh slf_drive_filter.txt requirements.txt'
     [ -x "$VENV_PY" ] || { echo "Missing exporter Python: $VENV_PY" >&2; exit 1; }
     [ -x "$VENV_PIP" ] || { echo "Missing exporter pip: $VENV_PIP" >&2; exit 1; }
 
@@ -75,6 +75,14 @@ case "$component" in
         rm -f "$EXPORT_DIR/$file"
       fi
     done
+    # Legacy supplement compatibility (#518): restore it when the backup
+    # carries one (pre-migration backup); otherwise keep the clean
+    # migration state with no supplement file.
+    if [ -f "$BACKUP_DIR/dave56_supplement.json" ]; then
+      install -m 0644 "$BACKUP_DIR/dave56_supplement.json" "$EXPORT_DIR/dave56_supplement.json"
+    else
+      rm -f "$EXPORT_DIR/dave56_supplement.json"
+    fi
     [ -f "$BACKUP_DIR/requirements.txt" ] && "$VENV_PIP" install -r "$EXPORT_DIR/requirements.txt"
     rm -f "$EXPORT_DIR/DEPLOYED_GIT_COMMIT"
 

@@ -1,0 +1,7 @@
+{
+  "schema": "slf_wiki_id_removal_authorization_v1",
+  "issue": 518,
+  "createdAt": "2027-01-01",
+  "note": "Live-wiki migration (#518): ids removed from the live nav (pages now return empty stub).",
+  "removedIds": ["28", "77", "80", "111", "113", "125", "132", "134", "137", "163", "165", "185", "192", "194", "197", "201", "233", "253"]
+}
