@@ -1,230 +1,407 @@
 #!/usr/bin/env python3
-"""Regression checks for the dave56 wiki supplement merge in the daily exporter.
+"""Offline tests for slf_ai_export wiki integrity/loss/prune guards (#518).
 
-The daily exporter owns wiki/index.json, wiki/chunks.json and wiki/docs/**;
-without the supplement merged inside slf_ai_export.py it rebuilds them with
-97 docs / 665 chunks and wipes any externally merged Dave 5.6 content within
-one daily run (see KB JOURNAL 2026-10-17). These tests pin the supplement
-load, the fail-open behaviour, the dedup merge and the end-to-end wiki build
-(10 docs / 129 chunks with the exact expected chunk char counts,
- produced by the exporter's own deterministic chunker).
-
-Local-only tests (CI does not run exporter tests): no network, filesystem
-writes only inside temp directories.
+The dave56 supplement layer is retired: wiki_docs now comes only from the
+live API (or its cache), and a partial/truncated/lossy payload must fail
+closed before any cache write or export output is touched. All tests run
+offline in temp directories with mocked fetches.
 """
 import contextlib
 import io
 import json
-import shutil
 import sys
 import tempfile
 import unittest
-from functools import lru_cache
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slf_ai_export
 
-REPO_SUPPLEMENT_PATH = Path(__file__).resolve().with_name("dave56_supplement.json")
-EXPECTED_SUPPLEMENT_IDS = {238, 241, 243, 244, 245, 246, 249, 252, 254, 255}
-EXPECTED_SUPPLEMENT_IDS_TEXT = {str(post_id) for post_id in EXPECTED_SUPPLEMENT_IDS}
+MANDATORY_IDS = ["238", "241", "243", "244", "245", "246", "249", "252", "254", "255", "258"]
 
 
-def supplement_records():
-    return json.loads(REPO_SUPPLEMENT_PATH.read_text(encoding="utf-8"))["records"]
+def make_doc(post_id, text_len=2100):
+    return {
+        "postId": post_id,
+        "title": f"Doc {post_id}",
+        "markdown": ("x" * text_len),
+    }
 
 
-# Total is derived from the supplement's per-record chunk pins, which the
-# exporter's own deterministic chunker produced (see data regeneration note).
-EXPECTED_TOTAL_CHUNKS = sum(len(r["expectedChunkCharCounts"]) for r in supplement_records())
+def valid_wiki_docs(extra_ids=()):
+    docs = [make_doc(pid) for pid in MANDATORY_IDS]
+    docs.extend(make_doc(pid) for pid in extra_ids)
+    return docs
 
 
-@lru_cache(maxsize=1)
-def supplement_docs_cached():
-    return slf_ai_export._load_supplement_docs(REPO_SUPPLEMENT_PATH)
+def partial_wiki_docs(count=5):
+    return [make_doc(pid) for pid in MANDATORY_IDS[:count]]
+
+
+def write_json_file(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def run_main(argv):
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        rc = slf_ai_export.main(argv)
+    return rc, stderr.getvalue()
 
 
 class GetDocTextTests(unittest.TestCase):
     def test_get_doc_text_recognizes_article_text(self):
-        # RED on unmodified code: "articleText" was not in the recognized keys.
         doc = {"postId": 238, "articleText": "full article body"}
         self.assertEqual(slf_ai_export.get_doc_text(doc), "full article body")
         # Explicit ordering guard: markdown still wins when both keys exist.
         self.assertEqual(slf_ai_export.get_doc_text({"markdown": "md body", "articleText": "at body"}), "md body")
 
 
-class LoadSupplementDocsTests(unittest.TestCase):
-    def test_load_supplement_docs_valid(self):
-        docs = slf_ai_export._load_supplement_docs(REPO_SUPPLEMENT_PATH)
-        self.assertEqual(len(docs), 10)
-        self.assertEqual({doc["postId"] for doc in docs}, EXPECTED_SUPPLEMENT_IDS)
-        for doc in docs:
-            self.assertTrue(doc["markdown"].strip())
-            # Exactly the key names the exporter getters read.
-            self.assertEqual(set(doc.keys()), {"postId", "title", "section", "url", "markdown"})
-        # The real file carries section: null on every record; the loader
-        # validates key presence, not non-empty values.
-        self.assertTrue(all(doc["section"] is None for doc in docs))
-        records = {record["postId"]: record for record in supplement_records()}
-        for post_id, record in records.items():
-            self.assertEqual(len(record["expectedChunkCharCounts"]), record["expectedChunkCount"])
-        # The production default resolves next to the module itself.
-        self.assertEqual(len(slf_ai_export._load_supplement_docs()), 10)
+class ValidateWikiDocsTests(unittest.TestCase):
+    def test_accepts_valid_fixture(self):
+        ok, errors = slf_ai_export.validate_wiki_docs(valid_wiki_docs(extra_ids=["999"]))
+        self.assertTrue(ok, errors)
+        self.assertEqual(errors, [])
 
-    def test_load_supplement_docs_fail_open(self):
-        cases = {}
+    def test_rejects_partial_five_doc_set(self):
+        ok, errors = slf_ai_export.validate_wiki_docs(partial_wiki_docs(5))
+        self.assertFalse(ok)
+        self.assertTrue(any("missing" in e for e in errors), errors)
+
+    def test_rejects_missing_mandatory_id(self):
+        docs = [d for d in valid_wiki_docs() if str(d["postId"]) != "258"]
+        ok, errors = slf_ai_export.validate_wiki_docs(docs)
+        self.assertFalse(ok)
+        self.assertTrue(any("258" in e for e in errors), errors)
+
+    def test_rejects_short_mandatory_text(self):
+        docs = valid_wiki_docs()
+        docs[0] = make_doc(docs[0]["postId"], text_len=100)
+        ok, errors = slf_ai_export.validate_wiki_docs(docs)
+        self.assertFalse(ok)
+        self.assertTrue(any("too short" in e for e in errors), errors)
+
+    def test_rejects_duplicate_post_id(self):
+        docs = valid_wiki_docs()
+        docs.append(make_doc("238"))
+        ok, errors = slf_ai_export.validate_wiki_docs(docs)
+        self.assertFalse(ok)
+        self.assertTrue(any("duplicated" in e for e in errors), errors)
+
+    def test_rejects_non_dict_raw_payload(self):
+        for payload in (
+            {"items": valid_wiki_docs()},
+            "not-a-list",
+            None,
+            valid_wiki_docs() + ["nope"],
+            [42] + valid_wiki_docs(),
+        ):
+            with self.subTest(payload=type(payload).__name__):
+                ok, errors = slf_ai_export.validate_wiki_docs(payload)
+                self.assertFalse(ok)
+                self.assertTrue(errors)
+
+    def test_rejects_empty_and_blank_and_missing_id(self):
+        ok, _ = slf_ai_export.validate_wiki_docs([])
+        self.assertFalse(ok)
+        docs = valid_wiki_docs()
+        docs[0] = {"postId": "238", "title": "t", "markdown": "   "}
+        ok, errors = slf_ai_export.validate_wiki_docs(docs)
+        self.assertFalse(ok)
+        self.assertTrue(any("blank" in e for e in errors), errors)
+        docs = valid_wiki_docs()
+        docs[0] = {"title": "t", "markdown": "x" * 2100}
+        ok, errors = slf_ai_export.validate_wiki_docs(docs)
+        self.assertFalse(ok)
+        self.assertTrue(any("missing postId" in e for e in errors), errors)
+
+
+class WikiGateMainTests(unittest.TestCase):
+    """End-to-end main() gate behaviour with mocked raw fetches (offline)."""
+
+    def api_args(self, tmp, extra=()):
+        return [
+            "--api-token", "synthetic-token", "--collections", "wiki_docs",
+            "--out", str(Path(tmp) / "out"), "--cache-dir", str(Path(tmp) / "cache"),
+            *extra,
+        ]
+
+    def test_gate_failure_does_not_write_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            cases["missing"] = tmp_path / "dave56_supplement_missing.json"
-            cases["directory"] = tmp_path
-            cases["empty_records"] = tmp_path / "empty_records.json"
-            (tmp_path / "empty_records.json").write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v1", "records": []}), encoding="utf-8")
-            cases["records_not_list"] = tmp_path / "records_not_list.json"
-            (tmp_path / "records_not_list.json").write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v1", "records": {"postId": 1}}), encoding="utf-8")
-            cases["record_not_dict"] = tmp_path / "record_not_dict.json"
-            (tmp_path / "record_not_dict.json").write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v1", "records": ["nope"]}), encoding="utf-8")
-            malformed = tmp_path / "malformed.json"
-            malformed.write_text("{not json", encoding="utf-8")
-            cases["malformed_json"] = malformed
-            wrong_schema = tmp_path / "wrong_schema.json"
-            wrong_schema.write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v9", "records": [
-                    {"postId": 1, "title": "t", "section": None, "url": "u", "markdown": "m"}]}),
-                encoding="utf-8")
-            cases["wrong_schema"] = wrong_schema
-            missing_markdown = tmp_path / "missing_markdown.json"
-            missing_markdown.write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v1", "records": [
-                    {"postId": 1, "title": "t", "section": None, "url": "u"}]}),
-                encoding="utf-8")
-            cases["malformed_record"] = missing_markdown
-            empty_markdown = tmp_path / "empty_markdown.json"
-            empty_markdown.write_text(
-                json.dumps({"schema": "dave56_wiki_supplement_v1", "records": [
-                    {"postId": 1, "title": "t", "section": None, "url": "u", "markdown": "   "}]}),
-                encoding="utf-8")
-            cases["empty_markdown_record"] = empty_markdown
-            for name, path in cases.items():
-                with self.subTest(case=name):
-                    stderr = io.StringIO()
-                    with contextlib.redirect_stderr(stderr):
-                        docs = slf_ai_export._load_supplement_docs(path)
-                    self.assertEqual(docs, [])
-                    self.assertIn("WARN", stderr.getvalue())
+            def fake_raw(*args, **kwargs):
+                return partial_wiki_docs(5)
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main(self.api_args(tmp))
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ERROR: wiki_docs failed integrity gate:", stderr)
+            self.assertFalse((Path(tmp) / "cache" / "wiki_docs.json").exists())
+            self.assertFalse((Path(tmp) / "out" / "wiki" / "index.json").exists())
+            self.assertFalse((Path(tmp) / "out" / "data" / "analytics_summary.json").exists())
+
+    def test_gate_failure_does_not_overwrite_existing_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            index_path = out / "wiki" / "index.json"
+            write_json_file(index_path, {"schema": "wiki_index_v1", "documents": [{"postId": "238"}]})
+            sentinel = index_path.read_text(encoding="utf-8")
+            data_path = out / "data" / "analytics_summary.json"
+            write_json_file(data_path, {"sentinel": True})
+            data_sentinel = data_path.read_text(encoding="utf-8")
+
+            def fake_raw(*args, **kwargs):
+                return partial_wiki_docs(5)
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main(self.api_args(tmp))
+            self.assertNotEqual(rc, 0)
+            self.assertIn("integrity gate", stderr)
+            self.assertEqual(index_path.read_text(encoding="utf-8"), sentinel)
+            self.assertEqual(data_path.read_text(encoding="utf-8"), data_sentinel)
+
+    def test_non_dict_raw_payload_fails_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_raw(*args, **kwargs):
+                return valid_wiki_docs() + ["nope"]
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main(self.api_args(tmp))
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ERROR: wiki_docs failed integrity gate:", stderr)
+            self.assertFalse((Path(tmp) / "cache" / "wiki_docs.json").exists())
+
+    def test_cache_fallback_invalid_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            write_json_file(cache_dir / "wiki_docs.json", partial_wiki_docs(5))
+
+            def boom(*args, **kwargs):
+                raise slf_ai_export.ApiError("synthetic fetch failure")
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", boom):
+                rc, stderr = run_main(self.api_args(tmp))
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ERROR: wiki_docs failed integrity gate:", stderr)
+            self.assertFalse((Path(tmp) / "out" / "wiki" / "index.json").exists())
+
+    def test_skip_api_gate_rejects_partial_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            write_json_file(cache_dir / "wiki_docs.json", partial_wiki_docs(5))
+            rc, stderr = run_main([
+                "--skip-api", "--collections", "wiki_docs",
+                "--out", str(Path(tmp) / "out"), "--cache-dir", str(cache_dir),
+            ])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ERROR: wiki_docs failed integrity gate:", stderr)
+            self.assertFalse((Path(tmp) / "out" / "wiki" / "index.json").exists())
+
+    def test_skip_api_valid_cache_passes_and_prunes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            write_json_file(cache_dir / "wiki_docs.json", valid_wiki_docs())
+            out = Path(tmp) / "out"
+            stale = out / "wiki" / "docs" / "wiki_999_stale.md"
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_text("stale", encoding="utf-8")
+            rc, stderr = run_main([
+                "--skip-api", "--collections", "wiki_docs",
+                "--out", str(out), "--cache-dir", str(cache_dir),
+            ])
+            self.assertEqual(rc, 0, stderr)
+            self.assertFalse(stale.exists())
+            index = json.loads((out / "wiki" / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(index["documents"]), len(MANDATORY_IDS))
+
+    def test_allow_incomplete_wiki_bypasses_gate_and_disables_prune(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            stale = out / "wiki" / "docs" / "wiki_999_stale.md"
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_text("stale", encoding="utf-8")
+
+            def fake_raw(*args, **kwargs):
+                return partial_wiki_docs(5)
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main(self.api_args(tmp, extra=["--allow-incomplete-wiki"]))
+            self.assertEqual(rc, 0, stderr)
+            # No pruning on an explicit subset run.
+            self.assertTrue(stale.exists())
+            index = json.loads((out / "wiki" / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(index["documents"]), 5)
+            # Cache is written for the explicit subset run.
+            self.assertTrue((Path(tmp) / "cache" / "wiki_docs.json").exists())
+
+    def test_valid_api_fetch_writes_cache_and_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def fake_raw(*args, **kwargs):
+                return valid_wiki_docs()
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main(self.api_args(tmp))
+            self.assertEqual(rc, 0, stderr)
+            self.assertTrue((Path(tmp) / "cache" / "wiki_docs.json").exists())
+            index = json.loads((Path(tmp) / "out" / "wiki" / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual({str(d["postId"]) for d in index["documents"]}, set(MANDATORY_IDS))
+
+    def test_wiki_docs_omitted_leaves_existing_wiki_outputs_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            index_path = out / "wiki" / "index.json"
+            write_json_file(index_path, {"schema": "wiki_index_v1", "documents": [{"postId": "238"}]})
+            sentinel = index_path.read_text(encoding="utf-8")
+            old_doc = out / "wiki" / "docs" / "wiki_238_old.md"
+            old_doc.parent.mkdir(parents=True, exist_ok=True)
+            old_doc.write_text("old", encoding="utf-8")
+
+            def fake_fetch(*args, **kwargs):
+                return []
+
+            with mock.patch.object(slf_ai_export, "fetch_collection", fake_fetch):
+                rc, stderr = run_main([
+                    "--api-token", "synthetic-token", "--collections", "tactics",
+                    "--out", str(out), "--cache-dir", str(Path(tmp) / "cache"),
+                ])
+            self.assertEqual(rc, 0, stderr)
+            self.assertEqual(index_path.read_text(encoding="utf-8"), sentinel)
+            self.assertTrue(old_doc.exists())
 
 
-class MergeSupplementDocsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.supplement = supplement_docs_cached()
-        cls.supp_241 = next(doc for doc in cls.supplement if doc["postId"] == 241)
+class WikiLossGuardTests(unittest.TestCase):
+    def write_prev_index(self, out, documents):
+        write_json_file(Path(out) / "wiki" / "index.json",
+                        {"schema": "wiki_index_v1", "documents": documents})
 
-    def test_merge_supplement_dedup(self):
-        stub = {"postId": 241, "text": "stub"}
-        unrelated = {"id": "abc", "title": "Other", "text": "other body"}
-        fetched = [stub, unrelated]
+    def test_unauthorized_lost_id_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            prev = [{"postId": pid} for pid in MANDATORY_IDS] + [{"postId": "999"}]
+            self.write_prev_index(out, prev)
+            ok, errors = slf_ai_export.check_wiki_loss_guard(out, valid_wiki_docs())
+            self.assertFalse(ok)
+            self.assertTrue(any("999" in e for e in errors), errors)
 
-        merged = slf_ai_export._merge_supplement_docs(fetched, self.supplement)
+    def test_lost_id_authorized_via_file_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            prev = [{"postId": pid} for pid in MANDATORY_IDS] + [{"postId": "28"}]
+            self.write_prev_index(out, prev)
+            auth_path = Path(tmp) / "wiki_id_removal_authorization.json"
+            write_json_file(auth_path, {
+                "schema": "slf_wiki_id_removal_authorization_v1",
+                "removedIds": ["28"],
+            })
+            ok, errors = slf_ai_export.check_wiki_loss_guard(
+                out, valid_wiki_docs(), authorization_path=auth_path)
+            self.assertTrue(ok, errors)
 
-        merged_ids = [slf_ai_export.get_doc_id(doc) for doc in merged]
-        # 241 replaced in place by the supplement record.
-        self.assertEqual(merged_ids[0], "241")
-        merged_241 = merged[0]
-        self.assertEqual(merged_241["markdown"], self.supp_241["markdown"])
-        self.assertNotEqual(merged_241.get("text"), "stub")
-        # Unrelated fetched record preserved at its position.
-        self.assertEqual(merged_ids[1], "abc")
-        self.assertIn(unrelated, merged)
-        # Supplement-only records appended, numeric postId ascending.
-        self.assertEqual(
-            merged_ids[2:],
-            ["238", "243", "244", "245", "246", "249", "252", "254", "255"],
-        )
-        self.assertEqual(len(merged_ids), 11)
-        # Input list untouched.
-        self.assertEqual(fetched[0]["text"], "stub")
-        self.assertEqual(len(fetched), 2)
+    def test_lost_id_authorized_via_repo_file_passes(self):
+        # Id 28 is in the shipped wiki_id_removal_authorization.json (#518).
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            prev = [{"postId": pid} for pid in MANDATORY_IDS] + [{"postId": "28"}]
+            self.write_prev_index(out, prev)
+            ok, errors = slf_ai_export.check_wiki_loss_guard(out, valid_wiki_docs())
+            self.assertTrue(ok, errors)
 
-        # Idempotent: merging the merged list again changes nothing.
-        merged_twice = slf_ai_export._merge_supplement_docs(merged, self.supplement)
-        self.assertEqual([slf_ai_export.get_doc_id(doc) for doc in merged_twice], merged_ids)
-        self.assertEqual(len(merged_twice), len(merged))
-        merged_twice_241 = next(doc for doc in merged_twice if slf_ai_export.get_doc_id(doc) == "241")
-        self.assertEqual(merged_twice_241["markdown"], self.supp_241["markdown"])
+    def test_allow_removal_flag_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            prev = [{"postId": pid} for pid in MANDATORY_IDS] + [{"postId": "999"}]
+            self.write_prev_index(out, prev)
+            ok, errors = slf_ai_export.check_wiki_loss_guard(
+                out, valid_wiki_docs(), allow_removal=True)
+            self.assertTrue(ok, errors)
 
-    def test_merge_dedup_handles_prefixed_and_float_ids(self):
-        # Live API may render the same post under prefixed/float ids; the
-        # first digit run normalizes them onto the supplement's postId.
-        prefixed = {"id": "wiki_241", "text": "stub"}
-        floatish = {"postId": 238.0, "text": "stub"}
-        unrelated = {"id": "wiki_2410", "text": "other post"}
-        merged = slf_ai_export._merge_supplement_docs([prefixed, floatish, unrelated], self.supplement)
-        merged_ids = [slf_ai_export.get_doc_id(doc) for doc in merged]
-        # The prefixed stub was matched (digit run '241') and replaced in
-        # place by the supplement record, so the merged id is '241'.
-        self.assertEqual(merged_ids[0], "241")
-        self.assertEqual(merged[0]["markdown"], self.supp_241["markdown"])
-        # The replacement carries the supplement record, so the id is '238'.
-        self.assertEqual(merged_ids[1], "238")
-        self.assertEqual(merged[1]["markdown"], next(d["markdown"] for d in self.supplement if d["postId"] == 238))
-        # 'wiki_2410' is a different post (digit run '2410' != '241') and
-        # must survive as a separate document.
-        self.assertEqual(merged_ids[2], "wiki_2410")
-        self.assertEqual(merged[2].get("text"), "other post")
-        # 3 fetched positions (2 replaced in place) + 8 supplement-only.
-        self.assertEqual(len(merged), 11)
+    def test_unreadable_previous_index_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            index_path = out / "wiki" / "index.json"
+            index_path.parent.mkdir(parents=True, exist_ok=True)
+            index_path.write_text("{not json", encoding="utf-8")
+            ok, errors = slf_ai_export.check_wiki_loss_guard(out, valid_wiki_docs())
+            self.assertFalse(ok)
+            self.assertTrue(errors)
 
+    def test_previous_index_without_documents_list_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            # Payload missing the documents list entirely.
+            write_json_file(out / "wiki" / "index.json", {"schema": "wiki_index_v1"})
+            ok, errors = slf_ai_export.check_wiki_loss_guard(out, valid_wiki_docs())
+            self.assertFalse(ok)
 
-class BuildWikiExportSupplementTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Merged supplement-only docs: the same list main() builds when the
-        # fetched wiki_docs list has none of the supplement ids.
-        cls.merged_docs = slf_ai_export._merge_supplement_docs([], supplement_docs_cached())
-        cls.out_base = Path(tempfile.mkdtemp(prefix="slf_wiki_export_supplement_"))
-        cls.addClassCleanup(shutil.rmtree, cls.out_base, ignore_errors=True)
-        cls.manifest = slf_ai_export.build_wiki_export(list(cls.merged_docs), cls.out_base)
-        cls.index = json.loads((cls.out_base / "wiki" / "index.json").read_text(encoding="utf-8"))
-        cls.chunks = json.loads((cls.out_base / "wiki" / "chunks.json").read_text(encoding="utf-8"))
-        cls.records = {str(record["postId"]): record for record in supplement_records()}
+    def test_missing_previous_index_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, errors = slf_ai_export.check_wiki_loss_guard(Path(tmp) / "out", valid_wiki_docs())
+            self.assertTrue(ok, errors)
 
-    def test_build_wiki_export_supplement_end_to_end(self):
-        self.assertEqual(self.manifest["documentCount"], 10)
-        self.assertEqual(self.manifest["chunkCount"], EXPECTED_TOTAL_CHUNKS)
-        disk_manifest = json.loads((self.out_base / "wiki" / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(disk_manifest["documentCount"], 10)
-        self.assertEqual(disk_manifest["chunkCount"], EXPECTED_TOTAL_CHUNKS)
-        self.assertEqual(len(self.index["documents"]), 10)
-        self.assertEqual(len(self.chunks["chunks"]), EXPECTED_TOTAL_CHUNKS)
-
-        produced_char_counts = {}
-        for chunk in self.chunks["chunks"]:
-            self.assertEqual(chunk["charCount"], len(chunk["text"]))
-            produced_char_counts.setdefault(chunk["postId"], []).append(chunk["charCount"])
-        for post_id, record in self.records.items():
+    def test_authorization_loader_missing_or_malformed_means_no_authorization(self):
+        with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(
-                produced_char_counts[post_id],
-                record["expectedChunkCharCounts"],
-                f"chunk charCounts mismatch for postId {post_id}",
-            )
+                slf_ai_export.load_wiki_id_removal_authorization(Path(tmp) / "missing.json"), set())
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{not json", encoding="utf-8")
+            self.assertEqual(slf_ai_export.load_wiki_id_removal_authorization(bad), set())
+            wrong_schema = Path(tmp) / "wrong.json"
+            write_json_file(wrong_schema, {"schema": "other_v9", "removedIds": ["28"]})
+            self.assertEqual(slf_ai_export.load_wiki_id_removal_authorization(wrong_schema), set())
 
-        for doc in self.index["documents"]:
-            record = self.records[doc["postId"]]
-            self.assertEqual(doc["charCount"], len(record["markdown"]))
-            doc_file = self.out_base / "wiki" / doc["markdownPath"]
-            expected = record["markdown"] if record["markdown"].endswith("\n") else record["markdown"] + "\n"
-            self.assertEqual(doc_file.read_text(encoding="utf-8"), expected)
+    def test_main_loss_guard_blocks_before_writing_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            prev = [{"postId": pid} for pid in MANDATORY_IDS] + [{"postId": "999"}]
+            self.write_prev_index(out, prev)
+            sentinel = (out / "wiki" / "index.json").read_text(encoding="utf-8")
 
-    def test_supplement_ids_not_lost(self):
-        index_ids = {doc["postId"] for doc in self.index["documents"]}
-        self.assertTrue(
-            EXPECTED_SUPPLEMENT_IDS_TEXT.issubset(index_ids),
-            f"missing supplement postIds in index: {sorted(EXPECTED_SUPPLEMENT_IDS_TEXT - index_ids)}",
-        )
+            def fake_raw(*args, **kwargs):
+                return valid_wiki_docs()
+
+            with mock.patch.object(slf_ai_export, "fetch_collection_raw", fake_raw):
+                rc, stderr = run_main([
+                    "--api-token", "synthetic-token", "--collections", "wiki_docs",
+                    "--out", str(out), "--cache-dir", str(Path(tmp) / "cache"),
+                ])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("ERROR", stderr)
+            self.assertEqual((out / "wiki" / "index.json").read_text(encoding="utf-8"), sentinel)
+            self.assertFalse((out / "data" / "analytics_summary.json").exists())
+
+
+class BuildWikiExportPruneTests(unittest.TestCase):
+    def test_prune_removes_stale_wiki_md_and_keeps_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            docs_dir = out / "wiki" / "docs"
+            docs_dir.mkdir(parents=True)
+            stale = docs_dir / "wiki_999_stale.md"
+            stale.write_text("stale", encoding="utf-8")
+            keep_txt = docs_dir / "keep.txt"
+            keep_txt.write_text("keep", encoding="utf-8")
+            keep_md = docs_dir / "notes.md"
+            keep_md.write_text("keep", encoding="utf-8")
+            keep_wiki_txt = docs_dir / "wiki_notes.txt"
+            keep_wiki_txt.write_text("keep", encoding="utf-8")
+
+            manifest = slf_ai_export.build_wiki_export(valid_wiki_docs(), out, prune=True)
+            self.assertEqual(manifest["documentCount"], len(MANDATORY_IDS))
+            self.assertFalse(stale.exists())
+            self.assertTrue(keep_txt.exists())
+            self.assertTrue(keep_md.exists())
+            self.assertTrue(keep_wiki_txt.exists())
+
+    def test_no_prune_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            docs_dir = out / "wiki" / "docs"
+            docs_dir.mkdir(parents=True)
+            stale = docs_dir / "wiki_999_stale.md"
+            stale.write_text("stale", encoding="utf-8")
+            slf_ai_export.build_wiki_export(valid_wiki_docs(), out)
+            self.assertTrue(stale.exists())
 
 
 class ApiBaseValidationTests(unittest.TestCase):

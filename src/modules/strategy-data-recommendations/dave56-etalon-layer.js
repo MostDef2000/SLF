@@ -419,6 +419,89 @@
         }));
     }
 
+    // =====================================================================
+    // Issue #518 — attack-block hint canon (wiki manual id=258).
+    // Independent advisory decision: never touches result.etalon,
+    // result.action or finalTactic, and never applies anything.
+    // =====================================================================
+    const ATTACK_CANON = data.attackCanon && data.attackCanon.schema === 'slf_attack_canon_manual_v1'
+        ? data.attackCanon : null;
+    const ATTACK_KEYS = ['pass_risk', 'dribble', 'cross', 'corner', 'shot'];
+
+    function attackDecision(status, fields) {
+        return Object.assign({
+            schema: 'slf_attack_canon_decision_v1',
+            version: ATTACK_CANON ? ATTACK_CANON.version : null,
+            sourcePostId: '258',
+            status,
+            id: null,
+            situationText: null,
+            settingText: null,
+            vector: null,
+            candidates: [],
+            evidence: [],
+            missingInputs: []
+        }, fields || {});
+    }
+
+    function computeAttackCanon(snapshot, context, result) {
+        if (!ATTACK_CANON) return null;
+        const ctx = collectContext(snapshot, context, result);
+        const obs = canonObservations(ctx, context);
+        const explicit = !!(context && context.canonEvidence && typeof context.canonEvidence === 'object');
+        // Strength equality is never inferred from absent data. With an
+        // explicit canonEvidence bundle the strength comes from it alone
+        // (same authority rule as canonObservations); otherwise the known
+        // strength context decides.
+        const strengthEqual = explicit
+            ? obs.strength === 'equal'
+            : (ctx.strengthKnown && ctx.strengthMode === 'equal');
+        // With an explicit canonEvidence bundle its flags are authoritative
+        // (no page-tag bleed, no state fallback overriding an explicit
+        // false); without one, the score state itself is evidence.
+        const needGoalEvidence = explicit ? obs.needGoal : (obs.needGoal || ctx.scoreState === 'losing');
+        const protectEvidence = explicit ? obs.protectLead : (obs.protectLead || ctx.scoreState === 'winning');
+
+        const specific = [];
+        const add = id => {
+            const row = (ATTACK_CANON.situations || []).find(item => item.id === id);
+            if (row) specific.push(row);
+        };
+        if (strengthEqual && ctx.scoreState === 'draw' && ctx.minute !== null && ctx.minute < 15) add('equal_start');
+        if (ctx.oppDef !== null && ctx.oppDef >= 20) add('opp_high_defense');
+        // opp_bus keys off the numeric vector only: the opponent_low_block
+        // tag alone is unreliable (also emitted for positive values).
+        if (ctx.oppDef !== null && ctx.oppDef <= -20) add('opp_bus');
+        if (ctx.scoreState === 'losing' && ctx.minute !== null && ctx.minute >= 80 && needGoalEvidence) add('need_goal_late');
+        if (ctx.scoreState === 'winning' && ctx.minute !== null && ctx.minute >= 70 && protectEvidence) add('protect_lead');
+
+        if (specific.length > 1) {
+            return attackDecision('ambiguous', {
+                candidates: specific.map(row => ({ id: row.id, situationText: row.situation })),
+                evidence: specific.map(row => row.id)
+            });
+        }
+        if (specific.length === 1) {
+            const row = specific[0];
+            const vector = {};
+            for (const key of ATTACK_KEYS) vector[key] = String(row.vector[key]);
+            return attackDecision('matched', {
+                id: row.id,
+                situationText: row.situation,
+                settingText: Object.assign({}, row.settingText),
+                vector,
+                candidates: [{ id: row.id, situationText: row.situation }],
+                evidence: [row.id]
+            });
+        }
+        const missingInputs = [];
+        if (!ctx.scoreState) missingInputs.push('score_state');
+        if (ctx.minute === null) missingInputs.push('minute');
+        if (ctx.oppDef === null) missingInputs.push('opp_def_vector');
+        if (missingInputs.length) return attackDecision('missing_inputs', { missingInputs });
+        return attackDecision('no_match', {});
+    }
+
     // League-relative starting recommendation (#477 R9). The classification
     // rule is documented in data.canon.leagueRule: the strength zone decides,
     // the points-rank zone only confirms. Missing/incomparable/wrong-season
@@ -680,6 +763,11 @@
         } catch (error) {
             result.canon = CANON ? canonDecision('no_match', { evidence: ['exception'] }) : null;
         }
+        try {
+            result.attackCanon = computeAttackCanon(snapshot, context, result);
+        } catch (error) {
+            result.attackCanon = ATTACK_CANON ? attackDecision('no_match', { evidence: ['exception'] }) : null;
+        }
         // #477 R9: expose the club's own-league starting baseline alongside the
         // live match decision. It never overrides a matched live situation; it
         // is the documented starting row for this club in its own division.
@@ -711,6 +799,8 @@
             autoApply: false,
             computeEtalon,
             computeCanon,
+            computeAttackCanon,
+            attackCanonVersion: ATTACK_CANON ? ATTACK_CANON.version : null,
             leagueStartingRecommendation,
             canonVersion: CANON ? CANON.version : null
         };

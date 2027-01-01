@@ -100,6 +100,54 @@ const LLMSecondOpinion = {
         return canon;
     },
 
+    // #518: attack-block hint canon (wiki id=258). Advisory only — sent as
+    // its own optional sibling field, never mixed into canonReference.
+    attackCanonDecisionFrom(ruleDecision) {
+        const direct = ruleDecision && ruleDecision.attackCanon ? ruleDecision.attackCanon : null;
+        const nested = ruleDecision && ruleDecision.finalTactic
+            ? ruleDecision.finalTactic.attackCanon : null;
+        const decision = direct || nested || null;
+        if (!decision || typeof decision !== 'object' || decision.schema !== 'slf_attack_canon_decision_v1') return null;
+        if (decision.status !== 'matched' && decision.status !== 'ambiguous') return null;
+        return decision;
+    },
+
+    buildAttackCanonReference(decision) {
+        if (!decision) return null;
+        const reference = {
+            version: typeof decision.version === 'string' ? decision.version : null,
+            status: decision.status,
+            id: decision.id == null ? null : decision.id,
+            situationText: typeof decision.situationText === 'string' ? decision.situationText : null,
+            settingText: decision.settingText && typeof decision.settingText === 'object'
+                ? Object.assign({}, decision.settingText) : null,
+            vector: decision.vector && typeof decision.vector === 'object'
+                ? Object.assign({}, decision.vector) : null,
+            candidates: Array.isArray(decision.candidates) ? decision.candidates
+                .filter(item => item && typeof item === 'object' && item.id != null)
+                .slice(0, 5)
+                .map(item => ({
+                    id: item.id,
+                    situationText: typeof item.situationText === 'string' ? item.situationText : null
+                })) : [],
+            evidence: Array.isArray(decision.evidence)
+                ? decision.evidence.filter(item => typeof item === 'string').slice(0, 20) : [],
+            missingInputs: Array.isArray(decision.missingInputs)
+                ? decision.missingInputs.filter(item => typeof item === 'string').slice(0, 10) : []
+        };
+        // Trim empty arrays/objects and nulls to the minimal shape; version
+        // and status always ride along.
+        for (const key of Object.keys(reference)) {
+            if (key === 'version' || key === 'status') continue;
+            const value = reference[key];
+            if (value === null || (Array.isArray(value) && !value.length)
+                || (value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)) {
+                delete reference[key];
+            }
+        }
+        return reference;
+    },
+
     buildCanonReference(canon) {
         if (!canon) return null;
         const vector = canon.vector && typeof canon.vector === 'object' ? canon.vector : null;
@@ -310,6 +358,11 @@ const LLMSecondOpinion = {
         this.__lastRegistry = registry;
         this.__lastCatalogIds = new Set(catalog.map(entry => entry.id));
         if (canon) payload.canonReference = this.buildCanonReference(canon);
+        // #518: the attack-canon reference is appended only for a matched or
+        // ambiguous attack decision; otherwise the key is omitted entirely
+        // and legacy requests stay byte-identical.
+        const attackCanon = this.attackCanonDecisionFrom(ruleDecision);
+        if (attackCanon) payload.attackCanonReference = this.buildAttackCanonReference(attackCanon);
         return payload;
     },
 

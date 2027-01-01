@@ -290,4 +290,47 @@ const BUTTON_RE = /<button id="slf-final-tactic-apply-btn" type="button" data-to
   assert.equal(html3.includes('Рекомендация:'), false, 'a hand-stamped ruleDecision without finalTactic renders no merged block even with a foreign etalon');
 }
 
+// --- (9) #518 attack-block hint canon: advisory block, escaped, always ------
+{
+  // Matched: situation + setting words rendered, no extra button.
+  const matchedHtml = render(mkSnapshot({ home: 0, away: 0, diff: 0 }, { minute: 10 }), {
+    tags: [], score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true },
+    minute: 10, myBad: 10, myFouls: 1, myXg: 0.2, oppXg: 0.1,
+    myPossession: 45, oppPossession: 55, oppPressVector: 5, oppDefVector: 0,
+    strengthContext: { known: true, mode: 'equal', bucket: 'near_equal', strengthGap: 100 }
+  });
+  assert.ok(matchedHtml.includes('Атака (канон, совет):'), 'attack block heading rendered for matched');
+  assert.ok(matchedHtml.includes('Начало матча, силы равны'), 'attack situation text rendered');
+  assert.ok(matchedHtml.includes('риск: Средняя (3)'), 'attack setting word + value rendered');
+  assert.ok(matchedHtml.includes('угловые: Навес (с ролями ПУ) (1)'), 'attack corner setting rendered');
+  assert.equal((matchedHtml.match(/<button/g) || []).length, 1, 'attack advice adds no apply button');
+
+  // Ambiguous: candidates listed.
+  const ambiguousHtml = render(mkSnapshot({ home: 2, away: 1, diff: 1 }), LEAD_CONTEXT);
+  assert.ok(ambiguousHtml.includes('Атака (канон, совет):'), 'attack block heading rendered for ambiguous');
+  assert.ok(ambiguousHtml.includes('Соперник обороняется высоко'), 'ambiguous candidate opp_high_defense listed');
+  assert.ok(ambiguousHtml.includes('Удерживаете счёт'), 'ambiguous candidate protect_lead listed');
+
+  // Escaped + visible even when the recommendation block is null.
+  const bare = mkSnapshot({ home: 2, away: 1, diff: 1 });
+  bare.ruleDecision = {
+    action: { preset: 'X_v11', decision: 'hold_current', reason: 'r' },
+    candidates: [], confidence: { level: 'low' }, margin: 0,
+    attackCanon: {
+      schema: 'slf_attack_canon_decision_v1', status: 'matched', id: 'equal_start',
+      situationText: '<script>alert(1)</script>',
+      settingText: { pass_risk: '<b>Средняя</b>' },
+      vector: { pass_risk: '3' },
+      candidates: [], evidence: ['equal_start'], missingInputs: []
+    }
+  };
+  const escapedHtml = sandbox.RecommendationEngine.compactPlan({}, bare, '');
+  assert.ok(escapedHtml.includes('<b style="color:#75ff75;">Действие:</b>'), 'null recommendation → legacy row still rendered');
+  assert.ok(escapedHtml.includes('Атака (канон, совет):'), 'attack block visible with null recommendation');
+  assert.equal(escapedHtml.includes('<script>alert(1)</script>'), false, 'attack situation text is HTML-escaped');
+  assert.ok(escapedHtml.includes('&lt;script&gt;'), 'escaped attack text present');
+  assert.equal(escapedHtml.includes('<b>Средняя</b>'), false, 'attack setting word is HTML-escaped');
+  assert.equal(escapedHtml.includes('slf-final-tactic-apply-btn'), false, 'attack block carries no apply button');
+}
+
 console.log('final tactic merged panel: «Рекомендация» block, grouped vector, Δ, provenance, reference line, ONE button states, legacy fallback, autoApply=false: OK');
