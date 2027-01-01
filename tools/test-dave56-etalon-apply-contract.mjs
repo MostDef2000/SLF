@@ -187,6 +187,8 @@ const h = panelHarness();
   // #477: with a matched canon situation (row 5 «Нужно удержать» in this
   // LEAD fixture), the canon six settings + priority are authoritative and
   // replace the etalon overrides. Non-manual controls keep the preset base.
+  // #521 CO3: the LEAD attack canon is ambiguous (opp_high_defense +
+  // protect_lead) → not folded; attack keys below stay at the Emery base.
   jeq(call.vector, {
     def_line: '2', press_line: '2', def_width: '2', press_intense: '2',
     build_type: '1', build_temp: '2', build_long: '1', build_fast: '1', style: '1',
@@ -225,12 +227,16 @@ const h = panelHarness();
   const call = h.calls[h.calls.length - 1];
   // Emery_BalancedBase_v11 base + etalon d2/b2 overrides; b2 lanes omitted →
   // the preset priority [] survives (still present as an array key).
+  // #521 CO3: this fixture (minute 30, oppDefVector 20) matches the attack
+  // canon opp_high_defense {3,2,2,1,2}, folded into the merged vector — so
+  // pass_risk is '3' (Emery base '2') and the bridge receives the folded value.
+  // (The LEAD fixture above stays attack-ambiguous → its attack keys are unchanged.)
   jeq(call.vector, {
     def_line: '3', press_line: '3', def_width: '2', press_intense: '3',
     build_type: '3', build_temp: '2', build_long: '2', build_fast: '2', style: '3',
-    pass_risk: '2', dribble: '2', cross: '2', corner: '1', shot: '2',
+    pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2',
     priority: []
-  }, 'd2/b2 merged vector over the Emery preset');
+  }, 'd2/b2 merged vector over the Emery preset + folded opp_high_defense attack');
   jeq(Object.keys(call.vector).sort(), [
     'build_fast', 'build_long', 'build_temp', 'build_type', 'corner', 'cross',
     'def_line', 'def_width', 'dribble', 'pass_risk', 'press_intense', 'press_line',

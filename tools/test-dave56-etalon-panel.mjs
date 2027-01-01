@@ -290,28 +290,35 @@ const BUTTON_RE = /<button id="slf-final-tactic-apply-btn" type="button" data-to
   assert.equal(html3.includes('Рекомендация:'), false, 'a hand-stamped ruleDecision without finalTactic renders no merged block even with a foreign etalon');
 }
 
-// --- (9) #518 attack-block hint canon: advisory block, escaped, always ------
+// --- (9) #521 CO3 attack canon folded into the final hint ---------------------
 {
-  // Matched: situation + setting words rendered, no extra button.
+  // Matched (equal_start, minute 10): the 5 attack keys are folded into
+  // finalTactic.vector — the merged summary shows the attack values and the
+  // provenance names the attack canon. No separate advisory block.
   const matchedHtml = render(mkSnapshot({ home: 0, away: 0, diff: 0 }, { minute: 10 }), {
     tags: [], score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true },
     minute: 10, myBad: 10, myFouls: 1, myXg: 0.2, oppXg: 0.1,
     myPossession: 45, oppPossession: 55, oppPressVector: 5, oppDefVector: 0,
     strengthContext: { known: true, mode: 'equal', bucket: 'near_equal', strengthGap: 100 }
   });
-  assert.ok(matchedHtml.includes('Атака (канон, совет):'), 'attack block heading rendered for matched');
-  assert.ok(matchedHtml.includes('Начало матча, силы равны'), 'attack situation text rendered');
-  assert.ok(matchedHtml.includes('риск: Средняя (3)'), 'attack setting word + value rendered');
-  assert.ok(matchedHtml.includes('угловые: Навес (с ролями ПУ) (1)'), 'attack corner setting rendered');
-  assert.equal((matchedHtml.match(/<button/g) || []).length, 1, 'attack advice adds no apply button');
+  assert.equal(matchedHtml.includes('Атака (канон, совет):'), false, 'no separate attack advisory block for matched');
+  assert.ok(matchedHtml.includes('атака риск/дриблинг/навесы верхом/угловые/удары: 3/2/2/1/2'), 'merged summary shows folded attack values (equal_start 3/2/2/1/2)');
+  assert.ok(matchedHtml.includes('атака ← канон атаки equal_start'), 'provenance renders the attackCanon marker');
+  assert.equal(matchedHtml.includes('атака ← пресет'), false, 'attack provenance never falls through to «пресет» when folded');
+  assert.ok(matchedHtml.includes('Атака «Начало матча, силы равны»: острота Средняя'), 'reference line carries the folded attack segment');
+  assert.equal(STATE.finalTacticRecommendation.vector.pass_risk, '3', 'remembered vector carries folded pass_risk (Emery base was 2)');
+  assert.equal((matchedHtml.match(/<button/g) || []).length, 1, 'folded attack adds no extra button');
 
-  // Ambiguous: candidates listed.
+  // Ambiguous attack canon (LEAD: opp_high_defense + protect_lead): not
+  // folded — attack keys stay at the preset base, provenance stays preset.
   const ambiguousHtml = render(mkSnapshot({ home: 2, away: 1, diff: 1 }), LEAD_CONTEXT);
-  assert.ok(ambiguousHtml.includes('Атака (канон, совет):'), 'attack block heading rendered for ambiguous');
-  assert.ok(ambiguousHtml.includes('Соперник обороняется высоко'), 'ambiguous candidate opp_high_defense listed');
-  assert.ok(ambiguousHtml.includes('Удерживаете счёт'), 'ambiguous candidate protect_lead listed');
+  assert.equal(ambiguousHtml.includes('Атака (канон, совет):'), false, 'no separate attack advisory block for ambiguous');
+  assert.equal(ambiguousHtml.includes('канон атаки'), false, 'ambiguous attack canon is not folded (no attackCanon provenance)');
+  assert.ok(ambiguousHtml.includes('атака ← пресет Emery_BalancedBase_v11'), 'ambiguous: attack provenance stays preset');
+  assert.equal(STATE.finalTacticRecommendation.vector.pass_risk, '2', 'ambiguous: attack keys unchanged (preset)');
 
-  // Escaped + visible even when the recommendation block is null.
+  // Null recommendation: a hand-stamped attackCanon alone renders nothing
+  // (the separate block is gone); the legacy row still shows.
   const bare = mkSnapshot({ home: 2, away: 1, diff: 1 });
   bare.ruleDecision = {
     action: { preset: 'X_v11', decision: 'hold_current', reason: 'r' },
@@ -324,13 +331,31 @@ const BUTTON_RE = /<button id="slf-final-tactic-apply-btn" type="button" data-to
       candidates: [], evidence: ['equal_start'], missingInputs: []
     }
   };
-  const escapedHtml = sandbox.RecommendationEngine.compactPlan({}, bare, '');
-  assert.ok(escapedHtml.includes('<b style="color:#75ff75;">Действие:</b>'), 'null recommendation → legacy row still rendered');
-  assert.ok(escapedHtml.includes('Атака (канон, совет):'), 'attack block visible with null recommendation');
-  assert.equal(escapedHtml.includes('<script>alert(1)</script>'), false, 'attack situation text is HTML-escaped');
-  assert.ok(escapedHtml.includes('&lt;script&gt;'), 'escaped attack text present');
-  assert.equal(escapedHtml.includes('<b>Средняя</b>'), false, 'attack setting word is HTML-escaped');
-  assert.equal(escapedHtml.includes('slf-final-tactic-apply-btn'), false, 'attack block carries no apply button');
+  const bareHtml = sandbox.RecommendationEngine.compactPlan({}, bare, '');
+  assert.ok(bareHtml.includes('<b style="color:#75ff75;">Действие:</b>'), 'null recommendation → legacy row still rendered');
+  assert.equal(bareHtml.includes('Атака (канон, совет):'), false, 'no separate attack block with null recommendation');
+  assert.equal(bareHtml.includes('<script>alert(1)</script>'), false, 'attack situation text not rendered raw');
+  assert.equal(bareHtml.includes('slf-final-tactic-apply-btn'), false, 'no apply button with null recommendation');
+
+  // Folded reference line is HTML-escaped inside the merged block, and the
+  // attackCanon provenance marker renders as «канон атаки <id>».
+  const stamped = mkSnapshot({ home: 2, away: 1, diff: 1 });
+  stamped.ruleDecision = {
+    action: { preset: 'Emery_BalancedBase_v11', decision: 'active_control', reason: 'r' },
+    candidates: [], confidence: { level: 'low' }, margin: 0,
+    finalTactic: {
+      schema: 'slf_final_tactic_v1', source: 'merged:etalon:d1+b1+presets:Emery_BalancedBase_v11',
+      base: 'preset:Emery_BalancedBase_v11', presetId: 'Emery_BalancedBase_v11', etalonIds: ['d1', 'b1'],
+      vector: { def_line: '2', press_line: '2', def_width: '2', press_intense: '2', build_type: '2', build_temp: '2', build_long: '2', build_fast: '2', style: '3', pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2', priority: [] },
+      overrides: { defense: 'preset', buildup: 'preset', style: 'preset', attack: 'attackCanon:equal_start', priority: 'preset' },
+      referenceLine: 'Атака «<script>alert(1)</script>»: острота Средняя',
+      notes: [], insufficientData: []
+    }
+  };
+  const stampedHtml = sandbox.RecommendationEngine.compactPlan({}, stamped, '');
+  assert.ok(stampedHtml.includes('атака ← канон атаки equal_start'), 'stamped attackCanon marker renders as канон атаки (not пресет)');
+  assert.equal(stampedHtml.includes('<script>alert(1)</script>'), false, 'folded attack reference text is HTML-escaped');
+  assert.ok(stampedHtml.includes('&lt;script&gt;'), 'escaped folded attack text present');
 }
 
 console.log('final tactic merged panel: «Рекомендация» block, grouped vector, Δ, provenance, reference line, ONE button states, legacy fallback, autoApply=false: OK');

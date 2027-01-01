@@ -46,12 +46,20 @@ Contours: VPS exporter (`vps/exporter-rag/**`), VPS ops (`vps/ops/**`) for Part 
   (non-empty, unique ids, `charCount > 0`, manifest/index/chunk count
   agreement, 11 mandatory ids ≥ 2000 chars, post-258 markers) so a bad
   export cannot pass deploy even if the exporter gate were bypassed.
-- **D8 — Part B consumes the refreshed canon, bounded and advisory.**
-  Attack-canon hints keep the #477 architecture: a structured canon
-  channel separate from the 20-line page coach-hint budget, bounded
-  fields, fail-closed on malformed references, advisory over the model's
-  answer. CO1 pins the exporter-side source (post 258 markdown markers);
-  the userscript derivation is the companion order's scope.
+- **D8 — Part B consumes the refreshed canon, folded into the final hint
+  (CO3/#521).** Attack-canon hints keep the #477 architecture: a structured
+  canon channel separate from the 20-line page coach-hint budget, bounded
+  fields, fail-closed on malformed references. CO1 pins the exporter-side
+  source (post 258 markdown markers). CO3 folds a matched
+  `slf_attack_canon_decision_v1` into `result.finalTactic.vector` inside
+  `computeFinalTactic`: the whole 5-key vector is validated (decimal strings
+  in domain) and applied once after branch selection, before
+  `deltaVsCurrent`, with `overrides.attack='attackCanon:<id>'` plus
+  referenceLine/notes mentions; schema/source/strong/priority unchanged.
+  The separate advisory UI block is removed — the final hint block shows
+  the merged attack values and «канон атаки <id>» provenance. Non-matched
+  or invalid vectors are ignored wholly; the canon-unresolved early return
+  (`vector: null`) is untouched.
 
 ## 2. Implementation algorithm
 
@@ -137,5 +145,13 @@ rollback-code.sh (exporter-rag):
   `wiki_id_removal_authorization.json` into both FILES lists) and
   `test_deploy_transport_contract.py`; `bash -n` on both scripts;
   `py_compile` on the exporter.
-- Part B (companion order): userscript tests for canon-hint derivation
-  from the refreshed post-258 canon, bounds, and fail-closed behaviour.
+- Part B (CO3/#521): `test-final-tactic-merge.mjs` pins the fold in all
+  three branches (canonMatched/canonAddition/legacy), non-matched statuses
+  unchanged, canon-unresolved → `vector: null`, invalid/incomplete vectors
+  rejected wholly, `overrides.attack` marker, reference/notes mentions,
+  schema/source/strong unchanged, delta computed after the fold;
+  `test-dave56-etalon-panel.mjs` pins no separate block, merged summary
+  values and «канон атаки <id>» provenance (never «пресет»);
+  `test-dave56-etalon-apply-contract.mjs` pins the folded FAVOURITE vector
+  (`pass_risk '3'`) reaching the apply bridge and the ambiguous LEAD
+  fixture unchanged.
