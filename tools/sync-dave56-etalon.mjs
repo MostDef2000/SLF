@@ -179,6 +179,44 @@ function validateInvariants(data, mapping) {
     }
   }
 
+  // Issue #518: attack-block hint canon (wiki id=258) — advisory sibling.
+  const attack = data.attackCanon || {};
+  const attackKeys = ['pass_risk', 'dribble', 'cross', 'corner', 'shot'];
+  const attackDomains = { pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3] };
+  const attackIds = ['equal_start', 'opp_high_defense', 'opp_bus', 'need_goal_late', 'protect_lead'];
+  if (attack.schema !== 'slf_attack_canon_manual_v1') errors.push(`attackCanon.schema must be 'slf_attack_canon_manual_v1', got '${attack.schema}'`);
+  if (attack.version !== 'slf_attack_canon_manual_v1_2026_12_23') errors.push(`attackCanon.version must be 'slf_attack_canon_manual_v1_2026_12_23', got '${attack.version}'`);
+  if (attack.sourcePostId !== '258') errors.push(`attackCanon.sourcePostId must be '258', got '${attack.sourcePostId}'`);
+  if ((attack.controlOrder || []).join(',') !== attackKeys.join(',')) {
+    errors.push(`attackCanon.controlOrder must be [${attackKeys.join(',')}], got [${(attack.controlOrder || []).join(',')}]`);
+  }
+  const attackSituations = Array.isArray(attack.situations) ? attack.situations : [];
+  if (attackSituations.map(item => item.id).join(',') !== attackIds.join(',')) {
+    errors.push(`attackCanon.situations must be exactly [${attackIds.join(',')}], got [${attackSituations.map(item => item.id).join(',')}]`);
+  }
+  for (const situation of attackSituations) {
+    if (!situation.situation) errors.push(`attackCanon.${situation.id}: missing situation`);
+    for (const key of attackKeys) {
+      const value = situation.vector?.[key];
+      if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+        errors.push(`attackCanon.${situation.id}.vector.${key}: must be a decimal-integer string, got ${JSON.stringify(value)}`);
+      } else if (Number(value) < attackDomains[key][0] || Number(value) > attackDomains[key][1]) {
+        errors.push(`attackCanon.${situation.id}.vector.${key}: '${value}' out of domain ${attackDomains[key].join('..')}`);
+      }
+      if (typeof situation.settingText?.[key] !== 'string' || !situation.settingText[key]) {
+        errors.push(`attackCanon.${situation.id}.settingText.${key}: missing setting word`);
+      }
+    }
+    for (const key of Object.keys(situation.vector || {})) {
+      if (!attackKeys.includes(key)) errors.push(`attackCanon.${situation.id}.vector: unknown key '${key}'`);
+    }
+    for (const key of Object.keys(situation.settingText || {})) {
+      if (!attackKeys.includes(key)) errors.push(`attackCanon.${situation.id}.settingText: unknown key '${key}'`);
+    }
+  }
+  if (attack.calibration?.qualitative !== true) errors.push('attackCanon.calibration.qualitative must be true');
+  if (attack.calibration?.sourcePostId !== '258') errors.push("attackCanon.calibration.sourcePostId must be '258'");
+
   // Provenance must be present.
   const provenance = data.provenance || {};
   for (const field of ['source', 'transcribedFrom', 'transcribedAt', 'controlDomainsVerifiedAt', 'provisional']) {
@@ -218,7 +256,8 @@ function buildMirror(data) {
       buildup: data.buildup,
       scenarios: data.scenarios,
       calibration: data.calibration
-    }
+    },
+    attackCanon: data.attackCanon
   };
 }
 

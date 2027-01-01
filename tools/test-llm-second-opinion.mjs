@@ -2081,4 +2081,82 @@ for (const mode of ['switch', 'adjust']) for (const outcome of ['confirmed', 'ro
     });
 }
 
+// #518: attack-canon reference — optional sibling field, matched/ambiguous only.
+{
+    const matchedAttack = {
+        schema: 'slf_attack_canon_decision_v1',
+        version: 'slf_attack_canon_manual_v1_2026_12_23',
+        sourcePostId: '258',
+        status: 'matched',
+        id: 'need_goal_late',
+        situationText: 'Нужен гол, времени мало',
+        settingText: { pass_risk: 'Высокая', dribble: 'Чаще', cross: 'Часто', corner: 'Навес (с ролями ПУ)', shot: 'Часто' },
+        vector: { pass_risk: '4', dribble: '3', cross: '3', corner: '1', shot: '3' },
+        candidates: [{ id: 'need_goal_late', situationText: 'Нужен гол, времени мало' }],
+        evidence: ['need_goal_late'],
+        missingInputs: []
+    };
+    const buildWith = (LLM, ruleDecision) => LLM.buildPayload({
+        snapshot: makeSnapshot(), ruleDecision, registry: makeRegistry()
+    });
+
+    test('#518 matched attackCanon rides as attackCanonReference', () => {
+        const { LLM } = loadModule();
+        const payload = buildWith(LLM, { ...makeRuleDecision(), attackCanon: matchedAttack });
+        assert.ok(payload.attackCanonReference, 'attackCanonReference present for matched');
+        assert.equal(payload.attackCanonReference.status, 'matched');
+        assert.equal(payload.attackCanonReference.id, 'need_goal_late');
+        assert.equal(payload.attackCanonReference.version, matchedAttack.version);
+        assert.equal(JSON.stringify(payload.attackCanonReference.vector), JSON.stringify(matchedAttack.vector));
+        assert.equal(JSON.stringify(payload.attackCanonReference.settingText), JSON.stringify(matchedAttack.settingText));
+        assert.equal(payload.attackCanonReference.situationText, 'Нужен гол, времени мало');
+        assert.equal('canonReference' in payload, false, 'no canon decision → no canonReference key');
+    });
+
+    test('#518 no_match attackCanon omits the key entirely (legacy bytes)', () => {
+        const { LLM } = loadModule();
+        const legacy = buildWith(LLM, makeRuleDecision());
+        const withNoMatch = buildWith(LLM, {
+            ...makeRuleDecision(),
+            attackCanon: { ...matchedAttack, status: 'no_match', id: null, situationText: null, settingText: null, vector: null, candidates: [], evidence: [], missingInputs: [] }
+        });
+        assert.equal('attackCanonReference' in withNoMatch, false, 'key absent for no_match');
+        assert.equal(JSON.stringify(withNoMatch), JSON.stringify(legacy), 'payload byte-identical to legacy');
+    });
+
+    test('#518 ambiguous attackCanon carries candidates, trimmed vector/id', () => {
+        const { LLM } = loadModule();
+        const payload = buildWith(LLM, {
+            ...makeRuleDecision(),
+            attackCanon: {
+                ...matchedAttack, status: 'ambiguous', id: null, situationText: null,
+                settingText: null, vector: null,
+                candidates: [
+                    { id: 'opp_high_defense', situationText: 'Соперник обороняется высоко' },
+                    { id: 'protect_lead', situationText: 'Удерживаете счёт' }
+                ],
+                evidence: ['opp_high_defense', 'protect_lead']
+            }
+        });
+        assert.ok(payload.attackCanonReference, 'attackCanonReference present for ambiguous');
+        assert.equal(payload.attackCanonReference.status, 'ambiguous');
+        assert.equal(JSON.stringify(payload.attackCanonReference.candidates.map(c => c.id)), JSON.stringify(['opp_high_defense', 'protect_lead']));
+        assert.equal('vector' in payload.attackCanonReference, false, 'empty vector trimmed');
+        assert.equal('id' in payload.attackCanonReference, false, 'null id trimmed');
+    });
+
+    test('#518 existing canon channel untouched by attackCanonReference', () => {
+        const { LLM } = loadModule();
+        const canonDecision = makeRow8CanonDecision();
+        const withoutAttack = buildWith(LLM, canonDecision);
+        const withAttack = buildWith(LLM, { ...canonDecision, attackCanon: matchedAttack });
+        assert.ok(withAttack.attackCanonReference, 'attack reference present alongside canon');
+        assert.equal(JSON.stringify(withAttack.canonReference), JSON.stringify(withoutAttack.canonReference), 'canonReference unchanged');
+        assert.equal(withAttack.canonReference.matchedId, 8);
+        assert.equal(JSON.stringify(Object.keys(withAttack.canonReference.vector).sort()),
+            JSON.stringify(['build_fast', 'build_long', 'build_temp', 'build_type', 'style']),
+            'canon vector stays the 5 buildup keys');
+    });
+}
+
 console.log('test-llm-second-opinion: inline assertions passed');

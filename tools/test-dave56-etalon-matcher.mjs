@@ -286,10 +286,11 @@ for (const testCase of CASES) {
   // THE hard invariant: result.action is byte-identical to the same chain
   // without the etalon trio (no mutation, no added keys, same shape).
   jeq(result.action, baseResult.action, `${testCase.name}: result.action untouched by the etalon layer`);
-  // #477: the canon matcher legitimately adds result.canon alongside etalon.
-  // Both are additive decision channels; neither may mutate the base result.
+  // #477/#518: the canon and attack-canon matchers legitimately add
+  // result.canon/result.attackCanon alongside etalon. All are additive
+  // decision channels; none may mutate the base result.
   jeq(
-    Object.keys(result).filter(key => key !== 'etalon' && key !== 'canon').sort(),
+    Object.keys(result).filter(key => key !== 'etalon' && key !== 'canon' && key !== 'attackCanon').sort(),
     Object.keys(baseResult).sort(),
     `${testCase.name}: etalon/canon layers add only additive decision keys`
   );
@@ -297,6 +298,173 @@ for (const testCase of CASES) {
   assert.notEqual(result.etalon.situationIds.buildup, 'b10', `${testCase.name}: b10 is never matched`);
   assert.ok(result.etalon.insufficientData.includes('b10_lane_play'), `${testCase.name}: b10 reported as insufficient data`);
   testCase.check(result.etalon);
+}
+
+// --- #518 attack-block hint canon (wiki id=258), advisory only --------------
+{
+  const runAttack = (snapshot, context) => engine.run(clone(snapshot), clone(context)).attackCanon;
+  const baseCtx = over => Object.assign({
+    tags: [], minute: 30, myBad: 10, myFouls: 1, myXg: 0.2, oppXg: 0.1,
+    myPossession: 45, oppPossession: 55, oppPressVector: 10, oppDefVector: 0,
+    strengthContext: { known: true, mode: 'advantage', bucket: 'clear_advantage', strengthGap: 300 }
+  }, over);
+  const snap = (score, over = {}) => mkSnapshot(score, over);
+
+  // equal_start: known-equal strength + draw + minute < 15.
+  {
+    const d = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 10 }),
+      baseCtx({ minute: 10, score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true }, strengthContext: { known: true, mode: 'equal', bucket: 'near_equal', strengthGap: 10 } }));
+    assert.equal(d.schema, 'slf_attack_canon_decision_v1');
+    assert.equal(d.version, 'slf_attack_canon_manual_v1_2026_12_23');
+    assert.equal(d.sourcePostId, '258');
+    assert.equal(d.status, 'matched');
+    assert.equal(d.id, 'equal_start');
+    jeq(d.vector, { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' });
+    assert.equal(d.settingText.pass_risk, 'Средняя');
+    jeq(d.evidence, ['equal_start']);
+  }
+  // Equality is never inferred from absent/unknown strength.
+  for (const strengthContext of [{ known: false, mode: 'equal' }, undefined]) {
+    const context = baseCtx({ minute: 10, score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true } });
+    if (strengthContext === undefined) delete context.strengthContext; else context.strengthContext = strengthContext;
+    const d = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 10 }), context);
+    assert.equal(d.status, 'no_match', `absent strength must not infer equal_start (${JSON.stringify(strengthContext)})`);
+    assert.equal(d.id, null);
+  }
+  // opp_high_defense: oppDef >= 20.
+  {
+    const d = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 30 }),
+      baseCtx({ score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true }, oppDefVector: 25 }));
+    assert.equal(d.status, 'matched');
+    assert.equal(d.id, 'opp_high_defense');
+    jeq(d.vector, { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' });
+  }
+  // opp_bus: oppDef <= -20 numeric only — the tag alone never triggers it.
+  {
+    const d = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 30 }),
+      baseCtx({ score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true }, oppDefVector: -25 }));
+    assert.equal(d.status, 'matched');
+    assert.equal(d.id, 'opp_bus');
+    jeq(d.vector, { pass_risk: '2', dribble: '3', cross: '3', corner: '1', shot: '2' });
+
+    const tagOnly = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 30 }),
+      baseCtx({ tags: ['opponent_low_block'], score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true }, oppDefVector: 10 }));
+    assert.equal(tagOnly.status, 'no_match', 'opponent_low_block tag alone must not trigger opp_bus');
+  }
+  // need_goal_late: losing + minute >= 80.
+  {
+    const d = runAttack(snap({ home: 0, away: 1, diff: -1 }, { minute: 85 }),
+      baseCtx({ minute: 85, score: { state: 'losing', diff: -1, myGoals: 0, oppGoals: 1, known: true } }));
+    assert.equal(d.status, 'matched');
+    assert.equal(d.id, 'need_goal_late');
+    jeq(d.vector, { pass_risk: '4', dribble: '3', cross: '3', corner: '1', shot: '3' });
+  }
+  // protect_lead: winning + minute >= 70.
+  {
+    const d = runAttack(snap({ home: 2, away: 1, diff: 1 }, { minute: 75 }),
+      baseCtx({ minute: 75, score: { state: 'winning', diff: 1, myGoals: 2, oppGoals: 1, known: true } }));
+    assert.equal(d.status, 'matched');
+    assert.equal(d.id, 'protect_lead');
+    jeq(d.vector, { pass_risk: '2', dribble: '1', cross: '1', corner: '2', shot: '1' });
+    assert.equal(d.settingText.corner, 'Розыгрыш');
+  }
+  // Ambiguous: >= 2 specific triggers.
+  {
+    const d = runAttack(snap({ home: 2, away: 1, diff: 1 }, { minute: 75 }),
+      baseCtx({ minute: 75, score: { state: 'winning', diff: 1, myGoals: 2, oppGoals: 1, known: true }, oppDefVector: 25 }));
+    assert.equal(d.status, 'ambiguous');
+    assert.equal(d.id, null);
+    assert.equal(d.vector, null);
+    assert.equal(d.settingText, null);
+    jeq(d.candidates.map(c => c.id), ['opp_high_defense', 'protect_lead']);
+    jeq(d.evidence, ['opp_high_defense', 'protect_lead']);
+    assert.ok(d.candidates.every(c => typeof c.situationText === 'string' && c.situationText.length > 0));
+  }
+  // Missing inputs: each required input reported by name.
+  {
+    const noScore = runAttack(snap(undefined, { minute: 30 }),
+      { tags: [], minute: 30, oppDefVector: 0, score: { state: 'unknown' } });
+    assert.equal(noScore.status, 'missing_inputs');
+    assert.ok(noScore.missingInputs.includes('score_state'), 'score_state reported missing');
+
+    const noMinuteSnap = snap({ home: 0, away: 0, diff: 0 }, { gameId: 'g-no-minute', minute: undefined });
+    // The inner engine stamps its own minute into result.moment, so exercise
+    // the matcher directly with an empty result for the minute-missing case.
+    const noMinuteCtx = baseCtx({ score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true } });
+    delete noMinuteCtx.minute;
+    full.window.SLFLastCoachHintContext = null; // collectContext falls back to its minute
+    const noMinute = full.window.SLFDave56EtalonLayer.computeAttackCanon(
+      clone(noMinuteSnap), clone(noMinuteCtx), {});
+    assert.equal(noMinute.status, 'missing_inputs');
+    assert.ok(noMinute.missingInputs.includes('minute'), 'minute reported missing');
+
+    const noOppSnap = mkSnapshot({ home: 0, away: 0, diff: 0 }, {
+      minute: 30,
+      stats: [
+        { teamId: 101, stats: { defVector: 5, pressVector: 10, xG: 0.2, possession: 45, badActionsPct: 10, fouls: 1, power: 5000 } },
+        { teamId: 202, stats: { pressVector: 10, xG: 0.1, possession: 55, power: 4900 } }
+      ]
+    });
+    const noOppCtx = baseCtx({ score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true } });
+    delete noOppCtx.oppDefVector;
+    const noOpp = runAttack(noOppSnap, noOppCtx);
+    assert.equal(noOpp.status, 'missing_inputs');
+    assert.ok(noOpp.missingInputs.includes('opp_def_vector'), 'opp_def_vector reported missing');
+  }
+  // No match: all inputs present, no trigger fires.
+  {
+    const d = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 30 }),
+      baseCtx({ score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true } }));
+    assert.equal(d.status, 'no_match');
+    assert.equal(d.id, null);
+    jeq(d.missingInputs, []);
+    jeq(d.candidates, []);
+  }
+  // Explicit canonEvidence is authoritative: strength/flags from the bundle,
+  // page tags never bleed into an explicit bundle.
+  {
+    const drawCtx = over => baseCtx(Object.assign({
+      minute: 10, score: { state: 'draw', diff: 0, myGoals: 0, oppGoals: 0, known: true },
+      strengthContext: { known: true, mode: 'equal', bucket: 'near_equal', strengthGap: 10 }
+    }, over));
+    const bundleAdvantage = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 10 }),
+      drawCtx({ canonEvidence: { strength: 'advantage' } }));
+    assert.equal(bundleAdvantage.status, 'no_match', 'explicit strength advantage overrides known-equal context');
+
+    const bundleEqual = runAttack(snap({ home: 0, away: 0, diff: 0 }, { minute: 10 }),
+      drawCtx({ strengthContext: { known: true, mode: 'advantage', bucket: 'clear_advantage', strengthGap: 300 }, canonEvidence: { strength: 'equal' } }));
+    assert.equal(bundleEqual.status, 'matched', 'explicit strength equal resolves equal_start');
+    assert.equal(bundleEqual.id, 'equal_start');
+
+    const losingCtx = over => baseCtx(Object.assign({
+      minute: 85, score: { state: 'losing', diff: -1, myGoals: 0, oppGoals: 1, known: true }
+    }, over));
+    const explicitFalse = runAttack(snap({ home: 0, away: 1, diff: -1 }, { minute: 85 }),
+      losingCtx({ tags: ['need_goal'], canonEvidence: { needGoal: false } }));
+    assert.equal(explicitFalse.status, 'no_match', 'explicit needGoal:false — need_goal tag must not bleed in');
+    const explicitTrue = runAttack(snap({ home: 0, away: 1, diff: -1 }, { minute: 85 }),
+      losingCtx({ canonEvidence: { needGoal: true } }));
+    assert.equal(explicitTrue.status, 'matched', 'explicit needGoal:true resolves need_goal_late');
+    assert.equal(explicitTrue.id, 'need_goal_late');
+
+    const winningCtx = over => baseCtx(Object.assign({
+      minute: 75, score: { state: 'winning', diff: 1, myGoals: 2, oppGoals: 1, known: true }
+    }, over));
+    const protectFalse = runAttack(snap({ home: 2, away: 1, diff: 1 }, { minute: 75 }),
+      winningCtx({ tags: ['late_protect_lead', 'protect_lead'], canonEvidence: { protectLead: false } }));
+    assert.equal(protectFalse.status, 'no_match', 'explicit protectLead:false — protect tags must not bleed in');
+    const protectTrue = runAttack(snap({ home: 2, away: 1, diff: 1 }, { minute: 75 }),
+      winningCtx({ canonEvidence: { protectLead: true } }));
+    assert.equal(protectTrue.status, 'matched', 'explicit protectLead:true resolves protect_lead');
+    assert.equal(protectTrue.id, 'protect_lead');
+  }
+  // Advisory invariant: attack decision never aliases/mutates the action.
+  {
+    const result = engine.run(clone(CASES[1].snapshot), clone(CASES[1].context));
+    assert.ok(result.attackCanon, 'attackCanon computed alongside etalon');
+    assert.notEqual(result.attackCanon, result.action);
+    assert.equal(result.attackCanon.action, undefined, 'attackCanon does not carry an action');
+  }
 }
 
 // The etalon object never aliases the action object (no shared mutation path).
