@@ -112,6 +112,52 @@ const LLMSecondOpinion = {
         return decision;
     },
 
+    // #523: bounded tactic-mismatch context from ruleDecision.tacticMismatch
+    // (CO1 classifier). Only the five bounded fields travel — never the
+    // message or paths. Anything partial/invalid yields null and the payload
+    // key is omitted entirely (legacy payload stays byte-identical).
+    cleanTacticMismatch(mismatch) {
+        if (!mismatch || typeof mismatch !== 'object' || Array.isArray(mismatch)) return null;
+        if (mismatch.schema !== 'slf_tactic_mismatch_v1') return null;
+        if (!['passive_opening', 'passive_chasing', 'reckless_protection'].includes(mismatch.reason)) return null;
+        if (!['equal', 'advantage', 'disadvantage', 'unknown'].includes(mismatch.strengthMode)) return null;
+        if (typeof mismatch.targetPresetId !== 'string' || !mismatch.targetPresetId.trim()
+            || mismatch.targetPresetId.length > 100) return null;
+        const rawVector = mismatch.targetVector;
+        if (!rawVector || typeof rawVector !== 'object' || Array.isArray(rawVector)) return null;
+        const targetVector = {};
+        for (const key of this.CONTROL_KEYS) {
+            const value = rawVector[key];
+            const text = typeof value === 'string' ? value.trim() : '';
+            if (!/^\d{1,2}$/.test(text)) return null;
+            const [low, high] = this.CONTROL_DOMAINS[key];
+            if (Number(text) < low || Number(text) > high) return null;
+            targetVector[key] = text;
+        }
+        if (!Array.isArray(rawVector.priority)) return null;
+        const priority = [];
+        for (const direction of rawVector.priority) {
+            if (!this.PRIORITY_DIRECTIONS.includes(direction) || priority.includes(direction)) return null;
+            priority.push(direction);
+        }
+        targetVector.priority = priority;
+        const changed = mismatch.changedControls;
+        if (!Array.isArray(changed) || !changed.length || changed.length > 15) return null;
+        const allowed = new Set([...this.CONTROL_KEYS, 'priority']);
+        const seen = new Set();
+        for (const key of changed) {
+            if (typeof key !== 'string' || !allowed.has(key) || seen.has(key)) return null;
+            seen.add(key);
+        }
+        return {
+            reason: mismatch.reason,
+            strengthMode: mismatch.strengthMode,
+            targetPresetId: mismatch.targetPresetId,
+            targetVector,
+            changedControls: changed.slice()
+        };
+    },
+
     buildAttackCanonReference(decision) {
         if (!decision) return null;
         const reference = {
@@ -363,6 +409,11 @@ const LLMSecondOpinion = {
         // and legacy requests stay byte-identical.
         const attackCanon = this.attackCanonDecisionFrom(ruleDecision);
         if (attackCanon) payload.attackCanonReference = this.buildAttackCanonReference(attackCanon);
+        // #523: the tactic-mismatch verdict rides in its own bounded field,
+        // appended only when the CO1 classifier produced a valid one. Legacy
+        // (no mismatch) requests keep the exact legacy payload bytes.
+        const tacticMismatch = this.cleanTacticMismatch(decision && decision.tacticMismatch);
+        if (tacticMismatch) payload.tacticMismatch = tacticMismatch;
         return payload;
     },
 
@@ -482,6 +533,25 @@ const LLMSecondOpinion = {
         const partialHtml = partial
             ? '<div style="opacity:.75;margin-bottom:4px;color:#e8c87a;">Предварительный совет на неполных данных (правила не дали решения)</div>'
             : '';
+        // #523: locally composed rule-apply section. The caller passes a
+        // valid ruleAction only for an owned actionable mismatch whose token
+        // is still idle; the model never supplies this button and it carries
+        // no advisor adviceId. Absent/invalid → no markup (legacy bytes).
+        const ruleAction = (options && options.ruleAction && typeof options.ruleAction === 'object')
+            ? options.ruleAction : null;
+        const ruleHtml = ruleAction
+            && typeof ruleAction.token === 'string' && ruleAction.token
+            && ruleAction.generation !== undefined && ruleAction.generation !== null && String(ruleAction.generation) !== ''
+            && typeof ruleAction.message === 'string' && ruleAction.message
+            ? `<div style="margin-top:6px;">🛠 Совет правил: ${this.escapeHtml(ruleAction.message)}<br>` +
+              `<button id="slf-rule-recommend-apply-btn" type="button" data-token="${this.escapeHtml(ruleAction.token)}" data-generation="${this.escapeHtml(ruleAction.generation)}"` +
+              ` style="padding:4px 10px;background:#345;color:#fff;border:1px solid #79a;border-radius:3px;cursor:pointer;font-size:12px;">Применить рекомендацию правил</button>` +
+              ` <span style="opacity:.55;">применение только по клику</span></div>`
+            : '';
+        // #523: the request generation rides on the model's own apply buttons
+        // only when the caller supplies it, so legacy renders stay identical.
+        const generationAttr = (options && options.generation !== undefined && options.generation !== null && String(options.generation) !== '')
+            ? ` data-generation="${this.escapeHtml(options.generation)}"` : '';
         const label = this.escapeHtml(answer.presetLabel || answer.preset || '');
         const confidence = this.escapeHtml(answer.confidence || '');
         const reasonEscaped = this.escapeHtml(answer.reason || '');
@@ -517,7 +587,7 @@ const LLMSecondOpinion = {
                     `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
                     `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                     `${reason}<br>` +
-                    `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
+                    `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${ruleHtml}</div>`;
             }
             const changeRows = adjustChanges
                 .filter(change => change && typeof change === 'object' && change.control != null)
@@ -527,7 +597,7 @@ const LLMSecondOpinion = {
             const adjustApplyHtml = adjustChanges.length
                 ? `<div style="margin-top:6px;"><button id="slf-llm-apply-adjust" type="button"` +
                   ` data-slf-llm-apply-changes="${this.escapeHtml(JSON.stringify(adjustChanges))}"` +
-                  ` data-slf-llm-apply-advice-id="${this.escapeHtml(adjustAdviceId)}"` +
+                  ` data-slf-llm-apply-advice-id="${this.escapeHtml(adjustAdviceId)}"${generationAttr}` +
                   ` style="padding:4px 10px;background:#2a4a2a;color:#cfc;border:1px solid #4a7;border-radius:3px;cursor:pointer;font-size:12px;">Применить изменения</button>` +
                   `<span style="opacity:.55;margin-left:6px;">применение только по клику</span></div>`
                 : '';
@@ -536,7 +606,7 @@ const LLMSecondOpinion = {
                 `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
                 `${changeRows ? `${changeRows}<br>` : ''}` +
                 `${reason}<br>` +
-                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${adjustApplyHtml}</div>`;
+                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${adjustApplyHtml}${ruleHtml}</div>`;
         }
         // Ф2a (#441): one-click apply. The button only carries data; the
         // click handler lives in the ui-extension (event delegation) and
@@ -555,12 +625,12 @@ const LLMSecondOpinion = {
                 `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Смена пресета</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
                 `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                 `${reason}<br>` +
-                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
+                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${ruleHtml}</div>`;
         }
         const applyHtml = presetId
             ? `<div style="margin-top:6px;"><button id="slf-llm-apply-btn" type="button"` +
               ` data-slf-llm-apply-preset="${this.escapeHtml(presetId)}"` +
-              ` data-slf-llm-apply-advice-id="${this.escapeHtml(adviceId)}"` +
+              ` data-slf-llm-apply-advice-id="${this.escapeHtml(adviceId)}"${generationAttr}` +
               ` style="padding:4px 10px;background:#2a4a2a;color:#cfc;border:1px solid #4a7;border-radius:3px;cursor:pointer;font-size:12px;">Применить пресет</button>` +
               `<span style="opacity:.55;margin-left:6px;">применение только по клику</span></div>`
             : '';
@@ -568,7 +638,7 @@ const LLMSecondOpinion = {
             partialHtml +
             `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>${label}</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
             `${reason}<br>` +
-            `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${applyHtml}</div>`;
+            `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${applyHtml}${ruleHtml}</div>`;
     },
 
     // Mount the answer inside the recommendation panel; a fresh hint render

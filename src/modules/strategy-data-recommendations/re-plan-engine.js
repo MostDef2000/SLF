@@ -261,6 +261,8 @@ if (typeof RecommendationEngine !== 'undefined' && RecommendationEngine) {
     selectPreset(snapshot, my, opp, playerSignals, plan, state) {
         const urgency = state.urgency || TacticalUrgencyModel.classify(snapshot, state);
         if (!urgency.allowPreset) {
+            // #523: a stale mismatch must never survive where no preset is issued.
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
             plan.preset.push(urgency.reason || 'На этом этапе новая большая рекомендация не выдаётся.');
             return null;
         }
@@ -281,9 +283,50 @@ if (typeof RecommendationEngine !== 'undefined' && RecommendationEngine) {
         const name = guarded?.name || raw?.name || null;
         // v9: no implicit preset fallback — без валидного пресета держим текущую тактику.
         if (!name) {
+            // #523: hold path — a stale mismatch must never survive.
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
             plan.primaryPresetName = null;
             plan.preset.push('Нет безопасной рекомендации — оставить текущую тактику');
             return null;
+        }
+
+        // #523: guard-ordered finalTactic recompute. The progression guard may
+        // have changed the preset after the engine stamped finalTactic (the
+        // guard already stamped ruleDecision.action.preset = guarded name);
+        // recompute the merged tactic for the guarded preset WITHOUT calling
+        // the engine again. A recompute failure leaves the existing
+        // finalTactic untouched (safe degrade).
+        if (snapshot?.ruleDecision
+            && (!snapshot.ruleDecision.finalTactic || snapshot.ruleDecision.finalTactic.presetId !== name)) {
+            try {
+                const mergeLayer = typeof window !== 'undefined' ? window.SLFFinalTacticMergeLayer : null;
+                if (mergeLayer && typeof mergeLayer.computeFinalTactic === 'function') {
+                    const recomputed = mergeLayer.computeFinalTactic(snapshot, state, snapshot.ruleDecision);
+                    if (recomputed) snapshot.ruleDecision.finalTactic = recomputed;
+                }
+            } catch (_) { /* leave existing finalTactic */ }
+        }
+
+        // #523: attach (or clear) the tactic-mismatch verdict for the guarded
+        // decision. Pure classifier; null deletes any stale property.
+        try {
+            const mismatchModel = typeof window !== 'undefined' ? window.SLFTacticMismatchModel : null;
+            if (snapshot?.ruleDecision && mismatchModel && typeof mismatchModel.computeTacticMismatch === 'function') {
+                const mismatch = mismatchModel.computeTacticMismatch({
+                    snapshot,
+                    state,
+                    ruleDecision: snapshot.ruleDecision,
+                    finalTactic: snapshot.ruleDecision.finalTactic,
+                    situation: snapshot.ruleDecision.classifiedSituation || snapshot.ruleDecision.situationKey || null,
+                    currentVector: snapshot.currentTactic
+                });
+                if (mismatch) snapshot.ruleDecision.tacticMismatch = mismatch;
+                else delete snapshot.ruleDecision.tacticMismatch;
+            } else if (snapshot?.ruleDecision) {
+                delete snapshot.ruleDecision.tacticMismatch;
+            }
+        } catch (_) {
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
         }
         const title = this.getPresetTitle(name);
         const reason = guarded?.reason || raw?.reason || 'лучший текущий baseline по live-данным';

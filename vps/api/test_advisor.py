@@ -3840,5 +3840,109 @@ class AdvisorCanonReferenceTestCase(unittest.TestCase):
                 self.assertIsNone(payload["presetLabel"])
 
 
+    # -- #523 live tactic-mismatch channel ---------------------------------
+
+    def valid_tactic_mismatch(self):
+        return {
+            "reason": "passive_opening",
+            "strengthMode": "equal",
+            "targetPresetId": "Emery_BalancedBase_v11",
+            "targetVector": {
+                "def_line": "2", "press_line": "2", "def_width": "2", "press_intense": "2",
+                "build_type": "2", "build_temp": "2", "build_long": "2", "build_fast": "2",
+                "style": "3", "pass_risk": "3", "dribble": "2", "cross": "2",
+                "corner": "1", "shot": "2", "priority": [],
+            },
+            "changedControls": ["def_width", "pass_risk"],
+        }
+
+    def test_tactic_mismatch_cleaner_accepts_valid_object_and_none(self):
+        raw = self.valid_tactic_mismatch()
+        raw["targetPresetId"] = "  Emery_BalancedBase_v11  "
+        cleaned = self.advisor._clean_tactic_mismatch(raw)
+        self.assertEqual(set(cleaned), set(self.advisor.TACTIC_MISMATCH_KEYS))
+        self.assertEqual(cleaned["reason"], "passive_opening")
+        self.assertEqual(cleaned["strengthMode"], "equal")
+        self.assertEqual(cleaned["targetPresetId"], "Emery_BalancedBase_v11")
+        self.assertEqual(cleaned["targetVector"]["priority"], [])
+        self.assertEqual(cleaned["changedControls"], ["def_width", "pass_risk"])
+        self.assertEqual(len(cleaned["targetVector"]), 15)
+        self.assertIsNone(self.advisor._clean_tactic_mismatch(None))
+
+    def test_tactic_mismatch_cleaner_rejects_malformed_objects(self):
+        valid = self.valid_tactic_mismatch()
+        vector = valid["targetVector"]
+        cases = {
+            "not_a_dict": "not an object",
+            "unknown_extra_key": dict(valid, unexpected=True),
+            "missing_key": {key: value for key, value in valid.items() if key != "reason"},
+            "bad_reason": dict(valid, reason="other"),
+            "bad_strength_mode": dict(valid, strengthMode="extreme"),
+            "preset_empty": dict(valid, targetPresetId=""),
+            "preset_whitespace": dict(valid, targetPresetId=" \t "),
+            "preset_too_long": dict(valid, targetPresetId="x" * 101),
+            "preset_newline": dict(valid, targetPresetId="bad\nid"),
+            "preset_delete": dict(valid, targetPresetId="bad\x7fid"),
+            "vector_missing_control": dict(valid, targetVector={
+                key: value for key, value in vector.items() if key != "shot"
+            }),
+            "vector_unknown_key": dict(valid, targetVector=dict(vector, unknown="1")),
+            "vector_out_of_domain": dict(valid, targetVector=dict(vector, build_temp="9")),
+            "vector_non_numeric": dict(valid, targetVector=dict(vector, shot="x")),
+            "priority_bad_member": dict(valid, targetVector=dict(vector, priority=["middle"])),
+            "priority_duplicate": dict(valid, targetVector=dict(vector, priority=["left", "left"])),
+            "changed_empty": dict(valid, changedControls=[]),
+            "changed_too_many": dict(valid, changedControls=["def_line"] * 16),
+            "changed_unknown": dict(valid, changedControls=["unknown"]),
+            "changed_duplicate": dict(valid, changedControls=["def_line", "def_line"]),
+            "changed_non_string": dict(valid, changedControls=[1]),
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(self.advisor.AdvisorValidationError):
+                    self.advisor._clean_tactic_mismatch(raw)
+
+    def test_tactic_mismatch_context_and_prompt_are_additive(self):
+        # Absent channel: same cleaned None and byte-identical legacy prompt.
+        legacy_context = self.wire_context(self.valid_body())
+        self.assertIsNone(legacy_context["tacticMismatch"])
+        legacy_messages = self.advisor.build_messages(legacy_context)
+        self.assertEqual(legacy_messages, [
+            {"role": "system", "content": self.advisor.SYSTEM_PROMPT},
+            {"role": "user", "content": self.base_user_content(legacy_context)},
+        ])
+        legacy_user = self.user_content(legacy_messages)
+        self.assertNotIn("Замечание правил к текущей тактике (tacticMismatch):", legacy_user)
+
+        # Present channel: JSON request context carries the cleaned five fields.
+        body = self.valid_body()
+        body["tacticMismatch"] = self.valid_tactic_mismatch()
+        context = self.wire_context(body)
+        cleaned = context["tacticMismatch"]
+        self.assertEqual(set(cleaned), set(self.advisor.TACTIC_MISMATCH_KEYS))
+        self.assertEqual(cleaned["targetVector"]["priority"], [])
+        self.assertEqual(cleaned["changedControls"], ["def_width", "pass_risk"])
+        section = self.advisor._render_tactic_mismatch(cleaned)
+        self.assertTrue(section)
+        self.assertIn("passive_opening", section)
+        self.assertIn("Emery_BalancedBase_v11", section)
+        self.assertIn("def_width", section)
+        self.assertIn("pass_risk", section)
+        with_user = self.user_content(self.advisor.build_messages(context))
+        self.assertIn("Замечание правил к текущей тактике (tacticMismatch):", with_user)
+        # The only prompt change is the new section immediately before catalog.
+        self.assertEqual(
+            with_user,
+            legacy_user.replace("Каталог пресетов:\n", section + "Каталог пресетов:\n", 1),
+        )
+
+    def test_render_tactic_mismatch_none_is_empty(self):
+        self.assertEqual(self.advisor._render_tactic_mismatch(None), "")
+        section = self.advisor._render_tactic_mismatch(self.valid_tactic_mismatch())
+        self.assertIn("Причина: passive_opening", section)
+        self.assertIn("Целевой пресет правил: Emery_BalancedBase_v11", section)
+        self.assertIn("Изменяемые ползунки: def_width, pass_risk", section)
+
+
 if __name__ == "__main__":
     unittest.main()
