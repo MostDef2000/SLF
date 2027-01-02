@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLF Tactics Helper (+VPS Sync + Match Telemetry)
 // @namespace    http://tampermonkey.net/
-// @version      4.4.404
+// @version      4.4.414
 // @description  Modular SLF helper: tactics, manual match telemetry, TM + SLF transfer analyzer
 // @author       You
 // @match        https://slf.fm/
@@ -37,15 +37,15 @@
 
     // BEGIN SLF RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.414',
+        scriptVersion: '4.4.414',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.414',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF RUNTIME VERSION EXPORT
@@ -105,7 +105,6 @@ const CONFIG = {
         PRESET_EFFECTS: "preset_effects_v2",
 
         PLAYER_OBSERVATIONS: "player_observations",
-        TRANSFER_HISTORY: "transfer_history",
         PLAYER_STATUS_CACHE: "player_status_cache"
     },
 
@@ -966,7 +965,6 @@ const DomUtils = {
             events: CONFIG.COLLECTIONS.PRESET_EVENTS,
             effects: CONFIG.COLLECTIONS.PRESET_EFFECTS,
             players: CONFIG.COLLECTIONS.PLAYER_OBSERVATIONS,
-            transfers: CONFIG.COLLECTIONS.TRANSFER_HISTORY,
             tactics: CONFIG.COLLECTIONS.TACTICS
         };
 
@@ -3379,14 +3377,17 @@ const DomUtils = {
     // Tactical Lab v1 is installed after the synchronous bundle has defined
     // match parsing, telemetry and the production recommendation stack.
     (function scheduleTacticalLabV1() {
+        const LEGACY_P01_VERSION = 'slf_tactical_lab_561_p01';
         const LEGACY_P02_VERSION = 'slf_tactical_lab_561_p02';
         const LEGACY_P02_CODE = 'P02';
         const LEGACY_P03_VERSION = 'slf_tactical_lab_561_p03';
         const LEGACY_P03_CODE = 'P03';
-        const POPULATION_VERSION = 'slf_tactical_lab_561_p04';
-        const POPULATION_CODE = 'P04';
+        const LEGACY_P04_VERSION = 'slf_tactical_lab_561_p04';
+        const LEGACY_P04_CODE = 'P04';
+        const POPULATION_VERSION = 'slf_tactical_lab_561_p05';
+        const POPULATION_CODE = 'P05';
         const GENOME_VERSION = 'slf_tactical_genome_v1';
-        const POPULATION_SIZE = 6;
+        const POPULATION_SIZE = 2;
         const P03_SELECTION = [
             {parentExperimentId:'EXP-561-P02-0012',weight:35},
             {parentExperimentId:'EXP-561-P02-0018',weight:35},
@@ -3421,6 +3422,14 @@ const DomUtils = {
             {code:'center_pass_risk',weight:10,vary:{pass_risk:'3'}},
             {code:'control_base_a',weight:5,vary:null},
             {code:'control_base_b',weight:5,vary:null}
+        ];
+        // P05 season population (issue #512): two equally weighted arms over the
+        // frozen P04 base vector. The baseline arm is the exact P04_BASE repeat;
+        // the challenger varies press_line only, so the season comparison stays
+        // one-factor-at-a-time against an unchanged historical baseline.
+        const P05_SELECTION = [
+            {code:'frozen_baseline',weight:50,vary:null},
+            {code:'press_line_challenger',weight:50,vary:{press_line:'3'}}
         ];
         const PANEL_ID = 'slf-tactical-lab-panel';
         const BUTTON_ID = 'slf-tactical-lab-apply';
@@ -3459,6 +3468,12 @@ const DomUtils = {
         let population = null;
         let legacyP02Population = null;
         let legacyP03Population = null;
+        let legacyP04Population = null;
+        // Every population version this build can still resolve. P01 is identity-
+        // only: its stored assignment is preserved verbatim but no controls are
+        // invented for it (no P01 builder exists). Anything outside this set is an
+        // unknown historical version and fails closed.
+        const KNOWN_POPULATION_VERSIONS = new Set([LEGACY_P01_VERSION, LEGACY_P02_VERSION, LEGACY_P03_VERSION, LEGACY_P04_VERSION]);
         let cachedState = null;
         let cachedGameId = '';
         let flushPromise = null;
@@ -3618,12 +3633,28 @@ const DomUtils = {
             });
         }
 
-        function buildPopulation() {
+        // P04 is FROZEN legacy (issue #512): historical identity, generation,
+        // weights and genomes are passed explicitly, exactly as shipped, so a
+        // future selection change can never rewrite in-flight P04 assignments.
+        function buildP04Population() {
             return P04_SELECTION.map((selection, index) => {
                 const controls = clone(P04_BASE);
                 if (selection.vary) Object.assign(controls, selection.vary);
                 return makeExperiment(index, `hypothesis_factor:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    populationCode:LEGACY_P04_CODE,
+                    populationVersion:LEGACY_P04_VERSION,
                     generation:3,
+                    selectionWeightPct:selection.weight
+                });
+            });
+        }
+
+        function buildPopulation() {
+            return P05_SELECTION.map((selection, index) => {
+                const controls = clone(P04_BASE);
+                if (selection.vary) Object.assign(controls, selection.vary);
+                return makeExperiment(index, `season_arm:${selection.code}`, controls, null, mutationDistance(P04_BASE, controls), {
+                    generation:4,
                     selectionWeightPct:selection.weight
                 });
             });
@@ -3718,15 +3749,24 @@ const DomUtils = {
             }
             return items[items.length - 1];
         }
+        function assignmentPopulationVersion(state) {
+            return String(state?.assignment?.populationVersion || state?.populationVersion || '');
+        }
         function preserveLegacyAssignment(state) {
-            const version = String(state?.assignment?.populationVersion || state?.populationVersion || '');
-            return !!state?.assignment && (version === LEGACY_P02_VERSION || version === LEGACY_P03_VERSION);
+            return !!state?.assignment && KNOWN_POPULATION_VERSIONS.has(assignmentPopulationVersion(state));
+        }
+        function isUnknownHistoricalAssignment(state) {
+            const version = assignmentPopulationVersion(state);
+            return !!state?.assignment && !!version && version !== POPULATION_VERSION && !KNOWN_POPULATION_VERSIONS.has(version);
         }
         function ensureAssignment(snapshot) {
             const gameId = getGameId(snapshot);
             const state = loadState(gameId);
             if (!state) return null;
-            const assignmentVersion = String(state.assignment?.populationVersion || state.populationVersion || '');
+            // Unknown historical population: fail closed. Never reset the
+            // assignment, activation or completed record and never reassign.
+            if (isUnknownHistoricalAssignment(state)) return state;
+            const assignmentVersion = assignmentPopulationVersion(state);
             if (!state.assignment || (assignmentVersion !== POPULATION_VERSION && !preserveLegacyAssignment(state))) {
                 const selected = selectExperiment(gameId);
                 state.populationVersion = POPULATION_VERSION;
@@ -3747,13 +3787,19 @@ const DomUtils = {
             return state;
         }
         function experimentFor(state) {
-            const assignmentVersion = String(state?.assignment?.populationVersion || state?.populationVersion || '');
+            const assignmentVersion = assignmentPopulationVersion(state);
             const items = assignmentVersion === LEGACY_P02_VERSION
                 ? (legacyP02Population || (legacyP02Population = buildP02Population()))
                 : assignmentVersion === LEGACY_P03_VERSION
                     ? (legacyP03Population || (legacyP03Population = buildP03Population()))
-                    : (population || (population = buildPopulation()));
-            return items.find(item => item.experimentId === state?.assignment?.experimentId) || null;
+                    : assignmentVersion === LEGACY_P04_VERSION
+                        ? (legacyP04Population || (legacyP04Population = buildP04Population()))
+                        : (assignmentVersion === POPULATION_VERSION || !assignmentVersion)
+                            ? (population || (population = buildPopulation()))
+                            // P01 (identity-only) and unknown versions have no
+                            // resolver: never invent controls for them.
+                            : null;
+            return items ? items.find(item => item.experimentId === state?.assignment?.experimentId) || null : null;
         }
         function isOwnedLive(snapshot) {
             // Foreign-normalized snapshots alias myTeam to the analyzed side
@@ -3823,7 +3869,12 @@ const DomUtils = {
                 confidence:clone(decision?.confidence || compact.confidence || null),
                 runnerUp:runnerUp?{preset:runnerUp.preset||null,score:Number(runnerUp.score||0)}:null,
                 margin:Number(decision?.margin ?? compact.margin ?? 0),
-                riskAppetite:compact.riskAppetite || null
+                riskAppetite:compact.riskAppetite || null,
+                // data-linkage v1 (additive): the selected preset's score and the
+                // veto information the production advisor already computed. Raw
+                // values only; nothing is re-scored here.
+                score:Number(compact.action?.score || 0),
+                vetoedPresets:clone(decision?.vetoedPresets || compact.vetoedPresets || {})
             };
             // data-linkage v1: decision linkage metadata (additive). Only
             // decisions captured through captureActivationProductionDecision
@@ -3836,7 +3887,22 @@ const DomUtils = {
                 recommendation.decisionSource = decision.decisionSource === 'persisted' ? 'persisted' : 'live';
                 recommendation.decisionAgeMinutes = decidedAt != null ? Math.round((Date.now() - decidedAt) / 60000) : null;
             }
+            // data-linkage v1 (additive): decision-time score state forwarded
+            // verbatim from the durable record. It is never substituted with the
+            // activation-time score, and absence stays explicit null.
+            if (decision.decidedScoreState !== undefined) {
+                recommendation.decidedScoreState = decision.decidedScoreState != null ? clone(decision.decidedScoreState) : null;
+            }
             return recommendation;
+        }
+        // data-linkage v1: a decision is usable only when its compacted action
+        // carries a non-empty preset. An empty action object is truthy, so
+        // `!decision.action` alone would let it become a recommendation with
+        // presetId null and no absence reason.
+        function usableRuleDecision(decision) {
+            const compact = EventTracker.compactRuleDecision?.(decision) || null;
+            const preset = compact?.action?.preset;
+            return preset != null && String(preset).trim() !== '' ? compact : null;
         }
         // data-linkage v1 (telemetry only): the durable last-production-decision
         // record persisted by EventTracker.recordLastRuleDecision in the manual
@@ -3844,21 +3910,46 @@ const DomUtils = {
         // exact snapshot nor the live advisor yields a decision (e.g. activation
         // after a page reload, where STATE.lastRuleDecision is gone).
         function persistedLastRuleDecisionRecord(gameId) {
-            if (gameId == null || gameId === '') return null;
+            const diagnostic = {record:null,reason:null};
+            if (gameId == null || gameId === '') {
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
+            }
             try {
-                if (typeof SnapshotEngine?.loadManualState !== 'function') return null;
+                if (typeof SnapshotEngine?.loadManualState !== 'function') {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
                 const record = SnapshotEngine.loadManualState(gameId)?.lastRuleDecisionRecord || null;
-                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) return null;
-                if (String(record.gameId || '') !== String(gameId)) return null;
-                return record?.decision?.action ? record : null;
+                if (!record || record.schema !== EventTracker.lastRuleDecisionRecordSchema) {
+                    diagnostic.reason = 'record_unavailable';
+                    return diagnostic;
+                }
+                if (String(record.gameId || '') !== String(gameId)) {
+                    diagnostic.reason = 'game_identity_rejected';
+                    return diagnostic;
+                }
+                if (!usableRuleDecision(record?.decision)) {
+                    diagnostic.reason = 'decision_missing_action';
+                    return diagnostic;
+                }
+                diagnostic.record = record;
+                return diagnostic;
             } catch (_) {
-                return null;
+                diagnostic.reason = 'record_unavailable';
+                return diagnostic;
             }
         }
+        // Returns {decision, absence, persistedAbsence}. Absence is explicit and
+        // reason-coded: the recommendation itself stays null (never fabricated),
+        // and the activation entry context records why. persistedAbsence covers
+        // the durable-record fallback chain independently, so an unavailable
+        // record is distinguishable from a rejected game identity.
         function captureActivationProductionDecision(snapshot) {
             const advisor = document.defaultView?.SLFCurrentActionHintEngine || null;
+            const advisorAvailable = !!(advisor && typeof advisor.run === 'function');
             let decision = null;
-            if (!snapshot || !advisor || typeof advisor.run !== 'function') {
+            if (!advisorAvailable) {
                 decision = snapshot?.ruleDecision || null;
             } else {
                 try {
@@ -3870,21 +3961,37 @@ const DomUtils = {
                 }
             }
             if (decision) {
+                if (!usableRuleDecision(decision)) return {decision:null,absence:'decision_missing_action',persistedAbsence:null};
                 // Live decision: linkage metadata travels on a clone so the
                 // engine's decision object and the snapshot are never mutated.
-                return Object.assign(clone(decision) || {}, {
-                    decisionSource:'live',
-                    decidedAt:Number(decision.generatedAt) || null,
-                    decidedMinute:minuteOrNull(decision.moment?.minute)
-                });
+                return {
+                    decision:Object.assign(clone(decision) || {}, {
+                        decisionSource:'live',
+                        decidedAt:Number(decision.generatedAt) || null,
+                        decidedMinute:minuteOrNull(decision.moment?.minute)
+                    }),
+                    absence:null,
+                    persistedAbsence:null
+                };
             }
-            const record = persistedLastRuleDecisionRecord(getGameId(snapshot));
-            if (!record) return null;
-            return Object.assign(clone(record.decision) || {}, {
+            const persisted = persistedLastRuleDecisionRecord(getGameId(snapshot));
+            if (!persisted.record) {
+                return {
+                    decision:null,
+                    absence:advisorAvailable ? 'no_valid_decision' : 'advisor_unavailable',
+                    persistedAbsence:persisted.reason || 'record_unavailable'
+                };
+            }
+            const record = persisted.record;
+            const forwarded = Object.assign(clone(record.decision) || {}, {
                 decisionSource:'persisted',
                 decidedAt:Number(record.decidedAt) || null,
                 decidedMinute:record.decidedMinute != null ? minuteOrNull(record.decidedMinute) : null
             });
+            // Decision-time score state forwarded verbatim from the durable record
+            // (never the activation-time score). Absence stays explicit null.
+            forwarded.decidedScoreState = record.decidedScoreState != null ? clone(record.decidedScoreState) : null;
+            return {decision:forwarded,absence:null,persistedAbsence:null};
         }
         function buildContext(snapshot, decision = STATE.lastRuleDecision || null) {
             const my = teamStats(snapshot, true) || {};
@@ -4048,8 +4155,14 @@ const DomUtils = {
             if (!experiment || !bridge) return {ok:false,reason:'Механизм применения тактики ещё не готов.'};
             if (!controlsAvailable(experiment.controls)) return {ok:false,reason:'Точные native controls эксперимента ещё недоступны на странице.'};
 
-            const entryDecision = captureActivationProductionDecision(snapshot);
-            const entryContext = buildContext(snapshot, entryDecision);
+            const capturedDecision = captureActivationProductionDecision(snapshot);
+            const entryContext = buildContext(snapshot, capturedDecision.decision);
+            if (!entryContext.productionRecommendation) {
+                // Explicit absence stays explicit (null recommendation); the
+                // reasons distinguish the live chain from the persisted chain.
+                entryContext.productionRecommendationAbsence = capturedDecision.absence || null;
+                entryContext.persistedDecisionAbsence = capturedDecision.persistedAbsence || null;
+            }
             const baselineMetrics = metrics(snapshot);
             const beforeTactic = getCurrentTactic();
             const applied = await bridge.applyTacticObject(experiment.controls,{source:`tactical_lab:${experiment.experimentId}`,strict:true});
@@ -4140,6 +4253,9 @@ const DomUtils = {
         function markIndeterminate(reason, failure = null) {
             const state = loadState(String(MatchStateParser.getGameId() || ''));
             if (!state?.activation || state.activation.status !== 'active') return null;
+            // Unknown historical population: fail closed, the stored state
+            // stays byte-identical (never mutate an unresolvable assignment).
+            if (isUnknownHistoricalAssignment(state)) return null;
             state.activation.status = 'indeterminate';
             state.activation.indeterminateReason = reason || 'apply_unverified';
             state.activation.indeterminateAtTs = Date.now();
@@ -4154,6 +4270,12 @@ const DomUtils = {
             if (!state?.assignment) return {active:false,completed:null};
             if (state.outbox?.length) void flushOutbox(state);
             if (state?.activation?.status === 'indeterminate') {
+                // Unknown historical population: fail closed, never persist a
+                // mutation to an unresolvable assignment.
+                if (isUnknownHistoricalAssignment(state)) {
+                    renderUI();
+                    return {active:false,indeterminate:true,completed:clone(state.completed || null)};
+                }
                 // An unconfirmed apply stays indeterminate: record the observed
                 // fingerprint honestly instead of fabricating a tactic_changed
                 // completion the exit telemetry could not confirm.
@@ -4326,7 +4448,14 @@ const DomUtils = {
                 schema:'slf_tactical_lab_runtime_v1',
                 populationVersion:POPULATION_VERSION,
                 populationSize:POPULATION_SIZE,
-                getPopulation(){return clone(population);},
+                getPopulation(populationVersion){
+                    const version = populationVersion == null ? '' : String(populationVersion);
+                    if (!version || version === POPULATION_VERSION) return clone(population || (population = buildPopulation()));
+                    if (version === LEGACY_P04_VERSION) return clone(legacyP04Population || (legacyP04Population = buildP04Population()));
+                    if (version === LEGACY_P03_VERSION) return clone(legacyP03Population || (legacyP03Population = buildP03Population()));
+                    if (version === LEGACY_P02_VERSION) return clone(legacyP02Population || (legacyP02Population = buildP02Population()));
+                    return null;
+                },
                 getAssignment(gameId){return clone(loadState(String(gameId||MatchStateParser.getGameId()||''))?.assignment||null);},
                 assignForGame(gameId){const experiment=selectExperiment(String(gameId||''));return {experimentId:experiment.experimentId,genomeFingerprint:experiment.genomeFingerprint,parentExperimentId:experiment.parentExperimentId,selectionWeightPct:experiment.selectionWeightPct};},
                 activate,closeActive,checkpoint,isActive,markIndeterminate,mountUI,
@@ -4477,12 +4606,25 @@ const DomUtils = {
             return new URLSearchParams(location.search).get('id');
         },
 
+        // Markerless live pages render the clock in `.current_minute` (e.g. "63")
+        // with no textual status markers. Only a trimmed, complete decimal integer
+        // in 1..120 is a real clock; anything else means "no clock".
+        readDomClockMinute() {
+            const element = document.querySelector('.current_minute');
+            if (!element) return null;
+            const text = String(element.textContent ?? '').trim();
+            if (!/^\d{1,3}$/.test(text)) return null;
+            const minute = Number(text);
+            return minute >= 1 && minute <= 120 ? minute : null;
+        },
+
         getStatus() {
             const text = (document.body.innerText || '').toLowerCase();
 
             if (/матч\s+окончен|финальный\s+свисток|звучит\s+финальный\s+свисток|игра\s+окончена/i.test(text)) return 'finished';
             if (/ид[её]т\s+'?\d{1,3}(?:\+\d{1,2})?\s*мин/i.test(text)) return 'live';
             if (/перерыв|между\s+таймами|первый\s+тайм\s+заверш|команды\s+ушли\s+на\s+перерыв/i.test(text)) return 'halftime';
+            if (this.readDomClockMinute() != null) return 'live';
 
             return 'unknown';
         },
@@ -4524,9 +4666,12 @@ const DomUtils = {
         readMinuteInfo() {
             const text = document.body.innerText || '';
             const m = text.match(/ид[её]т\s+'?(\d{1,3})(?:\+(\d{1,2}))?\s*мин/i);
-            if (!m) return this.minuteInfoFromParts(null);
+            if (m) return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
 
-            return this.minuteInfoFromParts(Number(m[1]), m[2] ? Number(m[2]) : 0);
+            const domMinute = this.readDomClockMinute();
+            if (domMinute != null) return this.minuteInfoFromParts(domMinute);
+
+            return this.minuteInfoFromParts(null);
         },
 
         readMinute() {
@@ -8321,6 +8466,384 @@ if (typeof RecommendationEngine !== 'undefined' && RecommendationEngine) {
 // <<< src/modules/strategy-data-recommendations/re-preset-family.js
 
 
+// >>> src/modules/strategy-data-recommendations/tactic-mismatch-model.js
+// Tactic Mismatch Model (issue #523, CO1)
+// ============================================================
+// Pure classifier for the live «Подсказка» tactic-mismatch rule. Given the
+// fresh snapshot (current tactic), the classified state, the guarded rule
+// decision and the merged final tactic, it decides whether the tactic the
+// user is actually playing contradicts the situation badly enough to warn:
+//   - passive_opening:    passive buildup+attack in the opening window at
+//                         equal (or slight-advantage) strength, 0:0-ish draw;
+//   - passive_chasing:    losing while still playing passive buildup+attack,
+//                         and the guarded target is materially more progressive;
+//   - reckless_protection: winning late (>=70') with a reckless style/pass_risk
+//                         while the guarded target is protective.
+// The result is attached as ruleDecision.tacticMismatch by re-plan-engine;
+// nothing is applied automatically (CO2 renders the hint + apply button).
+// This module is pure: no DOM, no engine calls, no mutation of its inputs.
+
+(function tacticMismatchModel() {
+    'use strict';
+
+    const SCHEMA = 'slf_tactic_mismatch_v1';
+
+    // The 14 tactic controls (same order as TACTIC_CONTROL_KEYS /
+    // NativeTemplateMapping.CONTROL_KEYS; duplicated locally so this pure
+    // module has no load-time dependency on config.js).
+    const CONTROL_KEYS = [
+        'def_line', 'press_line', 'def_width', 'press_intense',
+        'build_type', 'build_temp', 'build_long', 'build_fast',
+        'style', 'pass_risk', 'dribble', 'cross', 'corner', 'shot'
+    ];
+
+    // Control domains, mirroring NativeTemplateMapping.CONTROL_DOMAINS.
+    // Used only as a fallback when the bridge is not loaded in this context;
+    // when the bridge is present its verdict is authoritative.
+    const CONTROL_DOMAINS = {
+        def_line: [1, 3], press_line: [1, 3], def_width: [1, 3], press_intense: [1, 5],
+        build_type: [1, 3], build_temp: [1, 3], build_long: [1, 3], build_fast: [1, 3],
+        style: [1, 5], pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3],
+        corner: [1, 2], shot: [1, 3]
+    };
+
+    const PROGRESS_KEYS = ['pass_risk', 'dribble', 'cross', 'shot', 'build_temp', 'build_fast', 'build_long', 'style'];
+    const ATTACK_KEYS = ['pass_risk', 'dribble', 'cross', 'shot'];
+    const LEGACY_SCENARIO_IDS = ['s1', 's2', 's3', 's4', 's5', 's6'];
+
+    function finiteNumber(value) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : NaN;
+    }
+
+    function str(value) {
+        return value === undefined || value === null ? null : String(value);
+    }
+
+    // --- predicates over a 14-key vector (string ordinals) -----------------
+
+    function passiveBuildup(vector) {
+        if (!vector || typeof vector !== 'object') return false;
+        return str(vector.build_temp) === '1' && str(vector.build_long) === '1' && str(vector.build_fast) === '1';
+    }
+
+    function passiveAttack(vector) {
+        if (!vector || typeof vector !== 'object') return false;
+        return finiteNumber(vector.pass_risk) <= 2
+            && str(vector.dribble) === '1'
+            && (str(vector.cross) === '1' || str(vector.shot) === '1');
+    }
+
+    function passiveOpening(vector) {
+        if (!vector || typeof vector !== 'object') return false;
+        return passiveBuildup(vector) && passiveAttack(vector) && finiteNumber(vector.style) <= 3;
+    }
+
+    // --- vector normalization / validation ---------------------------------
+
+    // Normalize a raw vector to the 14 string ordinals + priority array.
+    // Returns null when any of the 14 controls is missing. `hasPriority`
+    // records whether a priority array was actually present (a missing
+    // priority is normalized to [] for validation but must not by itself
+    // count as a changed control).
+    function normalizeVector(raw) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const out = {};
+        for (const key of CONTROL_KEYS) {
+            const value = str(raw[key]);
+            if (value === null || value === '') return null;
+            out[key] = value;
+        }
+        const hasPriority = Array.isArray(raw.priority);
+        out.priority = hasPriority ? raw.priority.map(String) : [];
+        return { vector: out, hasPriority };
+    }
+
+    function resolveMapping() {
+        try {
+            if (typeof NativeTemplateMapping !== 'undefined' && NativeTemplateMapping
+                && typeof NativeTemplateMapping.pluginVectorToSiteData === 'function') {
+                return NativeTemplateMapping;
+            }
+        } catch (_) { /* fall through to window/globalThis */ }
+        try {
+            if (typeof window !== 'undefined' && window && window.NativeTemplateMapping
+                && typeof window.NativeTemplateMapping.pluginVectorToSiteData === 'function') {
+                return window.NativeTemplateMapping;
+            }
+        } catch (_) { /* fall through */ }
+        try {
+            if (typeof globalThis !== 'undefined' && globalThis.NativeTemplateMapping
+                && typeof globalThis.NativeTemplateMapping.pluginVectorToSiteData === 'function') {
+                return globalThis.NativeTemplateMapping;
+            }
+        } catch (_) { /* no bridge in this context */ }
+        return null;
+    }
+
+    // Strict completeness+domain validation via the canonical bridge
+    // (pluginVectorToSiteData requires every control and a priority array).
+    // When the bridge is absent from the context, the identical local domain
+    // check is used so the classifier stays pure and fail-closed.
+    function isValidVector(vector) {
+        if (!vector || typeof vector !== 'object') return false;
+        const mapping = resolveMapping();
+        if (mapping) {
+            try {
+                return mapping.pluginVectorToSiteData(vector).ok === true;
+            } catch (_) {
+                return false;
+            }
+        }
+        if (!Array.isArray(vector.priority)) return false;
+        const seen = Object.create(null);
+        for (const member of vector.priority) {
+            if (!['left', 'center', 'right'].includes(member) || seen[member]) return false;
+            seen[member] = true;
+        }
+        for (const key of CONTROL_KEYS) {
+            const value = finiteNumber(vector[key]);
+            const [min, max] = CONTROL_DOMAINS[key];
+            if (!Number.isInteger(value) || value < min || value > max) return false;
+        }
+        return true;
+    }
+
+    function currentVectorOf(snapshot, currentVector) {
+        const raw = currentVector !== undefined && currentVector !== null
+            ? currentVector
+            : (snapshot && typeof snapshot === 'object' ? snapshot.currentTactic : null);
+        return normalizeVector(raw);
+    }
+
+    function scoreStateOf(state) {
+        if (!state || typeof state !== 'object') return 'unknown';
+        return state.score?.state || state.scoreState || 'unknown';
+    }
+
+    function scoreLineOf(state) {
+        const score = state && typeof state === 'object' ? state.score : null;
+        if (score && Number.isFinite(Number(score.myGoals)) && Number.isFinite(Number(score.oppGoals))) {
+            return `${Number(score.myGoals)}:${Number(score.oppGoals)}`;
+        }
+        return null;
+    }
+
+    function strengthModeOf(state) {
+        const ctx = state && typeof state === 'object' ? state.strengthContext : null;
+        if (!ctx || ctx.known !== true) return 'unknown';
+        return ['equal', 'advantage', 'disadvantage'].includes(ctx.mode) ? ctx.mode : 'unknown';
+    }
+
+    function isOwnedLive(snapshot) {
+        return !!snapshot && typeof snapshot === 'object'
+            && snapshot.matchOwnership !== 'foreign'
+            && snapshot.status !== 'finished';
+    }
+
+    // --- opening eligibility ------------------------------------------------
+
+    // True only for a passive opening on an owned live snapshot: draw,
+    // minute 10–14 inclusive, known strength equal or slight advantage, and
+    // the current tactic satisfying PASSIVE_OPENING.
+    function openingEligibility(snapshot, state) {
+        if (!isOwnedLive(snapshot)) return false;
+        if (!state || typeof state !== 'object') return false;
+        if (scoreStateOf(state) !== 'draw') return false;
+        const minute = finiteNumber(state.minute);
+        if (!Number.isFinite(minute) || minute < 10 || minute > 14) return false;
+        const ctx = state.strengthContext;
+        if (!ctx || ctx.known !== true) return false;
+        const strengthOk = ctx.mode === 'equal'
+            || (ctx.mode === 'advantage' && ctx.bucket === 'slight_advantage');
+        if (!strengthOk) return false;
+        const current = currentVectorOf(snapshot, undefined);
+        if (!current) return false;
+        return passiveOpening(current.vector);
+    }
+
+    // The ONLY flag that may skip the numeric-gap classification fallback in
+    // tactic-preset-direction-policy: equal strength (never slight advantage)
+    // plus full opening eligibility.
+    function equalGapException(snapshot, state) {
+        return openingEligibility(snapshot, state)
+            && !!state && typeof state === 'object'
+            && state.strengthContext?.mode === 'equal';
+    }
+
+    // --- legacy etalon scenario detection -----------------------------------
+    // computeEtalon (dave56-etalon-layer) exposes active scenarios as
+    // etalon.scenarios=[{id:'s1'..'s6'}], etalon.situationIds.scenarios and
+    // etalon.ids (defense/buildup ids + scenario ids). The merge layer mirrors
+    // them as finalTactic.etalonIds and finalTactic.strong.scenario (first
+    // scenario id). Any of these signals means a legacy scenario is active.
+    function hasLegacyEtalonScenario(ruleDecision, finalTactic) {
+        const etalon = ruleDecision && typeof ruleDecision === 'object' ? ruleDecision.etalon : null;
+        const scenarioLists = [
+            Array.isArray(etalon?.scenarios) ? etalon.scenarios.map(item => item && (item.id || item.slug)) : [],
+            Array.isArray(etalon?.situationIds?.scenarios) ? etalon.situationIds.scenarios : [],
+            Array.isArray(etalon?.ids) ? etalon.ids : [],
+            Array.isArray(finalTactic?.etalonIds) ? finalTactic.etalonIds : []
+        ];
+        for (const list of scenarioLists) {
+            for (const id of list) {
+                if (LEGACY_SCENARIO_IDS.includes(String(id || ''))) return true;
+            }
+        }
+        const strongScenario = finalTactic?.strong?.scenario;
+        if (strongScenario && LEGACY_SCENARIO_IDS.includes(String(strongScenario))) return true;
+        return false;
+    }
+
+    // --- mismatch computation ------------------------------------------------
+
+    function progressOf(vector) {
+        let sum = 0;
+        for (const key of PROGRESS_KEYS) sum += finiteNumber(vector[key]);
+        return sum;
+    }
+
+    function changedControlsOf(current, target) {
+        const changed = [];
+        for (const key of CONTROL_KEYS) {
+            if (String(current[key]) !== String(target[key])) changed.push(key);
+        }
+        const norm = value => (Array.isArray(value) ? value : []).map(String).slice().sort().join(',');
+        if (norm(current.priority) !== norm(target.priority)) changed.push('priority');
+        return changed;
+    }
+
+    function situationOf(ruleDecision, situation) {
+        if (situation) return String(situation);
+        const rd = ruleDecision && typeof ruleDecision === 'object' ? ruleDecision : null;
+        return rd?.classifiedSituation || rd?.situationKey || rd?.action?.decision || null;
+    }
+
+    function buildMessage(reason, facts) {
+        const { scoreLine, minute, strengthMode } = facts;
+        const scoreText = scoreLine ? `, ${scoreLine}` : '';
+        if (reason === 'passive_opening') {
+            const lead = strengthMode === 'advantage'
+                ? `Вы немного сильнее${scoreText}, ${minute}-я минута.`
+                : `Силы примерно равны${scoreText}, ${minute}-я минута.`;
+            return `${lead} Сейчас низкий темп и почти нет обострения — перейдите к сбалансированному построению и средней остроте передач.`;
+        }
+        if (reason === 'passive_chasing') {
+            const lead = scoreLine ? `Проигрываем ${scoreLine} на ${minute}-й минуте` : `Идёт погоня на ${minute}-й минуте`;
+            return `${lead}, а тактика по-прежнему пассивная — перейдите к более активному построению и остроте передач.`;
+        }
+        // reckless_protection
+        const lead = scoreLine ? `Ведёте ${scoreLine} на ${minute}-й минуте` : `Ведёте счёт на ${minute}-й минуте`;
+        return `${lead}, а тактика слишком рискованная — перейдите к более осторожному построению и снижению остроты передач.`;
+    }
+
+    // computeTacticMismatch({ snapshot, state, ruleDecision, finalTactic,
+    //                         situation, currentVector }) -> null | object
+    // Pure: reads only its arguments (plus the optional bridge validator).
+    function computeTacticMismatch(input) {
+        const args = input && typeof input === 'object' ? input : {};
+        const { snapshot, state, ruleDecision, finalTactic } = args;
+
+        if (!isOwnedLive(snapshot)) return null;
+        if (!state || typeof state !== 'object') return null;
+        if (!finalTactic || typeof finalTactic !== 'object') return null;
+        if (finalTactic.schema !== 'slf_final_tactic_v1') return null;
+        if (!finalTactic.presetId || typeof finalTactic.presetId !== 'string') return null;
+        // Guard result must be valid (not hold): a present ruleDecision whose
+        // action preset is null is a hold_current and never warns.
+        if (ruleDecision && typeof ruleDecision === 'object' && ruleDecision.action
+            && (ruleDecision.action.preset === null || ruleDecision.action.preset === undefined)) {
+            return null;
+        }
+
+        const targetNorm = normalizeVector(finalTactic.vector);
+        if (!targetNorm || !targetNorm.hasPriority) return null;
+        const targetVector = targetNorm.vector;
+        if (!isValidVector(targetVector)) return null;
+
+        const currentNorm = currentVectorOf(snapshot, args.currentVector);
+        if (!currentNorm) return null;
+        const currentVector = currentNorm.vector;
+        if (!isValidVector(currentVector)) return null;
+
+        const changedControls = changedControlsOf(currentVector, targetVector);
+        if (!changedControls.length) return null;
+
+        const scoreState = scoreStateOf(state);
+        const minute = finiteNumber(state.minute);
+        const situation = situationOf(ruleDecision, args.situation);
+        const strengthMode = strengthModeOf(state);
+
+        let reason = null;
+
+        if (openingEligibility(snapshot, state)
+            && passiveOpening(currentVector)
+            && situation === 'default_start'
+            && !(ruleDecision && typeof ruleDecision === 'object' && ruleDecision.canon != null)
+            && !(finalTactic.canon != null)
+            && !hasLegacyEtalonScenario(ruleDecision, finalTactic)) {
+            reason = 'passive_opening';
+        } else if (scoreState === 'losing'
+            && ['controlled_chase', 'late_high_pressure', 'positional_siege'].includes(situation)
+            && passiveAttack(currentVector)
+            && passiveBuildup(currentVector)
+            && progressOf(targetVector) >= progressOf(currentVector) + 3
+            && ATTACK_KEYS.every(key => finiteNumber(targetVector[key]) >= finiteNumber(currentVector[key]))) {
+            reason = 'passive_chasing';
+        } else if (scoreState === 'winning'
+            && Number.isFinite(minute) && minute >= 70
+            && finiteNumber(currentVector.style) >= 4
+            && finiteNumber(currentVector.pass_risk) >= 4
+            && ['protect_lead', 'protect_lead_with_outlet', 'emergency_lock', 'lead_press_hold'].includes(situation)
+            && (finiteNumber(targetVector.style) < finiteNumber(currentVector.style)
+                || finiteNumber(targetVector.pass_risk) < finiteNumber(currentVector.pass_risk))
+            && (finiteNumber(targetVector.style) <= 3 || finiteNumber(targetVector.pass_risk) <= 3)) {
+            reason = 'reckless_protection';
+        }
+
+        if (!reason) return null;
+
+        return {
+            schema: SCHEMA,
+            reason,
+            strengthMode,
+            minute: Number.isFinite(minute) ? minute : null,
+            scoreState,
+            targetPresetId: finalTactic.presetId,
+            targetVector,
+            changedControls,
+            message: buildMessage(reason, {
+                scoreLine: scoreLineOf(state),
+                minute: Number.isFinite(minute) ? minute : '?',
+                strengthMode
+            })
+        };
+    }
+
+    const api = {
+        schema: SCHEMA,
+        CONTROL_KEYS: CONTROL_KEYS.slice(),
+        passiveOpening,
+        isPassiveOpening: passiveOpening,
+        passiveBuildup,
+        isPassiveBuildup: passiveBuildup,
+        passiveAttack,
+        isPassiveAttack: passiveAttack,
+        openingEligibility,
+        equalGapException,
+        computeTacticMismatch,
+        normalizeVector,
+        isValidVector,
+        hasLegacyEtalonScenario
+    };
+
+    if (typeof window !== 'undefined' && window) {
+        window.SLFTacticMismatchModel = api;
+    }
+})();
+// <<< src/modules/strategy-data-recommendations/tactic-mismatch-model.js
+
+
 // >>> src/modules/strategy-data-recommendations/re-plan-engine.js
 // Re Plan Engine
 // Extracted verbatim from recommendation-engine.js (stage 4 refactor).
@@ -8585,6 +9108,8 @@ if (typeof RecommendationEngine !== 'undefined' && RecommendationEngine) {
     selectPreset(snapshot, my, opp, playerSignals, plan, state) {
         const urgency = state.urgency || TacticalUrgencyModel.classify(snapshot, state);
         if (!urgency.allowPreset) {
+            // #523: a stale mismatch must never survive where no preset is issued.
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
             plan.preset.push(urgency.reason || 'На этом этапе новая большая рекомендация не выдаётся.');
             return null;
         }
@@ -8605,9 +9130,50 @@ if (typeof RecommendationEngine !== 'undefined' && RecommendationEngine) {
         const name = guarded?.name || raw?.name || null;
         // v9: no implicit preset fallback — без валидного пресета держим текущую тактику.
         if (!name) {
+            // #523: hold path — a stale mismatch must never survive.
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
             plan.primaryPresetName = null;
             plan.preset.push('Нет безопасной рекомендации — оставить текущую тактику');
             return null;
+        }
+
+        // #523: guard-ordered finalTactic recompute. The progression guard may
+        // have changed the preset after the engine stamped finalTactic (the
+        // guard already stamped ruleDecision.action.preset = guarded name);
+        // recompute the merged tactic for the guarded preset WITHOUT calling
+        // the engine again. A recompute failure leaves the existing
+        // finalTactic untouched (safe degrade).
+        if (snapshot?.ruleDecision
+            && (!snapshot.ruleDecision.finalTactic || snapshot.ruleDecision.finalTactic.presetId !== name)) {
+            try {
+                const mergeLayer = typeof window !== 'undefined' ? window.SLFFinalTacticMergeLayer : null;
+                if (mergeLayer && typeof mergeLayer.computeFinalTactic === 'function') {
+                    const recomputed = mergeLayer.computeFinalTactic(snapshot, state, snapshot.ruleDecision);
+                    if (recomputed) snapshot.ruleDecision.finalTactic = recomputed;
+                }
+            } catch (_) { /* leave existing finalTactic */ }
+        }
+
+        // #523: attach (or clear) the tactic-mismatch verdict for the guarded
+        // decision. Pure classifier; null deletes any stale property.
+        try {
+            const mismatchModel = typeof window !== 'undefined' ? window.SLFTacticMismatchModel : null;
+            if (snapshot?.ruleDecision && mismatchModel && typeof mismatchModel.computeTacticMismatch === 'function') {
+                const mismatch = mismatchModel.computeTacticMismatch({
+                    snapshot,
+                    state,
+                    ruleDecision: snapshot.ruleDecision,
+                    finalTactic: snapshot.ruleDecision.finalTactic,
+                    situation: snapshot.ruleDecision.classifiedSituation || snapshot.ruleDecision.situationKey || null,
+                    currentVector: snapshot.currentTactic
+                });
+                if (mismatch) snapshot.ruleDecision.tacticMismatch = mismatch;
+                else delete snapshot.ruleDecision.tacticMismatch;
+            } else if (snapshot?.ruleDecision) {
+                delete snapshot.ruleDecision.tacticMismatch;
+            }
+        } catch (_) {
+            if (snapshot?.ruleDecision) delete snapshot.ruleDecision.tacticMismatch;
         }
         const title = this.getPresetTitle(name);
         const reason = guarded?.reason || raw?.reason || 'лучший текущий baseline по live-данным';
@@ -10684,7 +11250,7 @@ TacticalKnowledgePack.init();
         if ((c.scoreState === 'losing' && c.minute >= 45) || c.attackNeed >= 38) return win('controlled_chase');
         blocked('controlled_chase', 'погоня не подтверждена (счёт/минута/потребность в голе)');
         const strengthGap = Number(c.strengthGap ?? c.myStrengthGap ?? 0);
-        if (c.transitionThreat || (Number.isFinite(strengthGap) && strengthGap <= -8) || has(c, 'opponent_stronger')) return win('pressure_escape');
+        if (c.transitionThreat || (Number.isFinite(strengthGap) && strengthGap <= -8 && c.openingMismatchCandidate !== true) || has(c, 'opponent_stronger')) return win('pressure_escape');
         blocked('pressure_escape', 'угроза переходов или силовое отставание не подтверждены');
         return win('default_start');
     }
@@ -10869,6 +11435,17 @@ TacticalKnowledgePack.init();
     engine.run = function runTacticalSuiteV11(snapshot, context = {}) {
         const result = originalRun(snapshot, context) || {};
         const mergedContext = Object.assign({}, result?.moment?.context || {}, context);
+        // #523: equal-strength passive opening candidate — the ONLY context
+        // allowed to skip the numeric-gap pressure_escape fallback below and
+        // reach default_start. Computed by the shared pure helper (no
+        // duplicated logic); slight advantage never sets the flag.
+        try {
+            const mismatchModel = typeof window !== 'undefined' ? window.SLFTacticMismatchModel : null;
+            if (mismatchModel && typeof mismatchModel.equalGapException === 'function'
+                && mismatchModel.equalGapException(snapshot, mergedContext)) {
+                mergedContext.openingMismatchCandidate = true;
+            }
+        } catch (_) { /* the flag is advisory for classification only */ }
         const selected = choose(mergedContext, snapshot);
         result.schema = SCHEMA;
         result.situationKey = selected.situation;
@@ -11711,6 +12288,46 @@ TacticalKnowledgePack.init();
             ]
         },
 
+        // Issue #518 — attack-block hint canon («Тактика: атака», live wiki
+        // manual id=258, refreshed 23.12.2026). ADVISORY ONLY: this block is a
+        // sibling of `canon` above and never changes applied tactics or the
+        // existing canon/etalon/calibration. Corner ordinal provenance:
+        // 1=«навес», 2=«розыгрыш» (verified from wiki 258 UI screenshot:
+        // options left→right навес, розыгрыш, default «навес»; all presets
+        // use corner '1').
+        attackCanon: {
+            schema: 'slf_attack_canon_manual_v1',
+            version: 'slf_attack_canon_manual_v1_2026_12_23',
+            sourcePostId: '258',
+            sourceUrl: 'https://slf.fm/wiki.php?action=showpost&id=258',
+            title: 'Тактические настройки: блок «атака» — шпаргалка',
+            controlOrder: ['pass_risk', 'dribble', 'cross', 'corner', 'shot'],
+            situations: [
+                { id: 'equal_start', situation: 'Начало матча, силы равны', vector: { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' }, settingText: { pass_risk: 'Средняя', dribble: 'Умеренно', cross: 'Умеренно', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'opp_high_defense', situation: 'Соперник обороняется высоко', vector: { pass_risk: '3', dribble: '2', cross: '2', corner: '1', shot: '2' }, settingText: { pass_risk: 'Средняя / высокая', dribble: 'Умеренно', cross: 'Умеренно', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'opp_bus', situation: 'Соперник сел в «автобус»', vector: { pass_risk: '2', dribble: '3', cross: '3', corner: '1', shot: '2' }, settingText: { pass_risk: 'Низкая', dribble: 'Чаще (или роль Др)', cross: 'Часто (при «головастике» в атаке)', corner: 'Навес (с ролями ПУ)', shot: 'Умеренно' } },
+                { id: 'need_goal_late', situation: 'Нужен гол, времени мало', vector: { pass_risk: '4', dribble: '3', cross: '3', corner: '1', shot: '3' }, settingText: { pass_risk: 'Высокая', dribble: 'Чаще', cross: 'Часто', corner: 'Навес (с ролями ПУ)', shot: 'Часто' } },
+                { id: 'protect_lead', situation: 'Удерживаете счёт', vector: { pass_risk: '2', dribble: '1', cross: '1', corner: '2', shot: '1' }, settingText: { pass_risk: 'Низкая', dribble: 'Мин', cross: 'Редко', corner: 'Розыгрыш', shot: 'Редко' } }
+            ],
+            calibration: {
+                qualitative: true,
+                sourcePostId: '258',
+                approximate: { dribbleSuccessRatio: '~2/3', crossReachRatio: '~1/3', technicalDribbleSharePct: 45 },
+                notes: [
+                    'Настройка меняет выбор, а не мастерство',
+                    'Острота и дриблинг работают на чужой половине поля',
+                    'Обводки удаются примерно 2 из 3',
+                    'До адресата навеса доходит примерно треть',
+                    'Техничных обводок обычно ~45%',
+                    'Острота выше → больше перехватов и реже мяч у нас',
+                    'Дриблинг мин→умеренно: разница небольшая; макс → больше обводок и отборов против нас',
+                    'Навесы: с каждым шагом заметно больше навесов',
+                    'Дальний удар чаще → больше ударов, слабее в среднем, общий xG почти не менялся',
+                    'Значения, которое всегда лучше, нет'
+                ]
+            }
+        },
+
         // Score-play scenarios: deltas applied over the matched base
         // situations when the conditions hold. Deltas are numeric shifts
         // clamped to the domain of each control; override scenarios replace
@@ -12357,6 +12974,89 @@ TacticalKnowledgePack.init();
         }));
     }
 
+    // =====================================================================
+    // Issue #518 — attack-block hint canon (wiki manual id=258).
+    // Independent advisory decision: never touches result.etalon,
+    // result.action or finalTactic, and never applies anything.
+    // =====================================================================
+    const ATTACK_CANON = data.attackCanon && data.attackCanon.schema === 'slf_attack_canon_manual_v1'
+        ? data.attackCanon : null;
+    const ATTACK_KEYS = ['pass_risk', 'dribble', 'cross', 'corner', 'shot'];
+
+    function attackDecision(status, fields) {
+        return Object.assign({
+            schema: 'slf_attack_canon_decision_v1',
+            version: ATTACK_CANON ? ATTACK_CANON.version : null,
+            sourcePostId: '258',
+            status,
+            id: null,
+            situationText: null,
+            settingText: null,
+            vector: null,
+            candidates: [],
+            evidence: [],
+            missingInputs: []
+        }, fields || {});
+    }
+
+    function computeAttackCanon(snapshot, context, result) {
+        if (!ATTACK_CANON) return null;
+        const ctx = collectContext(snapshot, context, result);
+        const obs = canonObservations(ctx, context);
+        const explicit = !!(context && context.canonEvidence && typeof context.canonEvidence === 'object');
+        // Strength equality is never inferred from absent data. With an
+        // explicit canonEvidence bundle the strength comes from it alone
+        // (same authority rule as canonObservations); otherwise the known
+        // strength context decides.
+        const strengthEqual = explicit
+            ? obs.strength === 'equal'
+            : (ctx.strengthKnown && ctx.strengthMode === 'equal');
+        // With an explicit canonEvidence bundle its flags are authoritative
+        // (no page-tag bleed, no state fallback overriding an explicit
+        // false); without one, the score state itself is evidence.
+        const needGoalEvidence = explicit ? obs.needGoal : (obs.needGoal || ctx.scoreState === 'losing');
+        const protectEvidence = explicit ? obs.protectLead : (obs.protectLead || ctx.scoreState === 'winning');
+
+        const specific = [];
+        const add = id => {
+            const row = (ATTACK_CANON.situations || []).find(item => item.id === id);
+            if (row) specific.push(row);
+        };
+        if (strengthEqual && ctx.scoreState === 'draw' && ctx.minute !== null && ctx.minute < 15) add('equal_start');
+        if (ctx.oppDef !== null && ctx.oppDef >= 20) add('opp_high_defense');
+        // opp_bus keys off the numeric vector only: the opponent_low_block
+        // tag alone is unreliable (also emitted for positive values).
+        if (ctx.oppDef !== null && ctx.oppDef <= -20) add('opp_bus');
+        if (ctx.scoreState === 'losing' && ctx.minute !== null && ctx.minute >= 80 && needGoalEvidence) add('need_goal_late');
+        if (ctx.scoreState === 'winning' && ctx.minute !== null && ctx.minute >= 70 && protectEvidence) add('protect_lead');
+
+        if (specific.length > 1) {
+            return attackDecision('ambiguous', {
+                candidates: specific.map(row => ({ id: row.id, situationText: row.situation })),
+                evidence: specific.map(row => row.id)
+            });
+        }
+        if (specific.length === 1) {
+            const row = specific[0];
+            const vector = {};
+            for (const key of ATTACK_KEYS) vector[key] = String(row.vector[key]);
+            return attackDecision('matched', {
+                id: row.id,
+                situationText: row.situation,
+                settingText: Object.assign({}, row.settingText),
+                vector,
+                candidates: [{ id: row.id, situationText: row.situation }],
+                evidence: [row.id]
+            });
+        }
+        const missingInputs = [];
+        if (!ctx.scoreState) missingInputs.push('score_state');
+        if (ctx.minute === null) missingInputs.push('minute');
+        if (ctx.oppDef === null) missingInputs.push('opp_def_vector');
+        if (missingInputs.length) return attackDecision('missing_inputs', { missingInputs });
+        return attackDecision('no_match', {});
+    }
+
     // League-relative starting recommendation (#477 R9). The classification
     // rule is documented in data.canon.leagueRule: the strength zone decides,
     // the points-rank zone only confirms. Missing/incomparable/wrong-season
@@ -12618,6 +13318,11 @@ TacticalKnowledgePack.init();
         } catch (error) {
             result.canon = CANON ? canonDecision('no_match', { evidence: ['exception'] }) : null;
         }
+        try {
+            result.attackCanon = computeAttackCanon(snapshot, context, result);
+        } catch (error) {
+            result.attackCanon = ATTACK_CANON ? attackDecision('no_match', { evidence: ['exception'] }) : null;
+        }
         // #477 R9: expose the club's own-league starting baseline alongside the
         // live match decision. It never overrides a matched live situation; it
         // is the documented starting row for this club in its own division.
@@ -12649,6 +13354,8 @@ TacticalKnowledgePack.init();
             autoApply: false,
             computeEtalon,
             computeCanon,
+            computeAttackCanon,
+            attackCanonVersion: ATTACK_CANON ? ATTACK_CANON.version : null,
             leagueStartingRecommendation,
             canonVersion: CANON ? CANON.version : null
         };
@@ -12974,6 +13681,53 @@ TacticalKnowledgePack.init();
         return notes;
     }
 
+    // Issue #521 (CO3) — attack-block canon (wiki 258) folded into the final
+    // hint: a matched slf_attack_canon_decision_v1 overrides the 5 attack
+    // keys of the merged vector. The vector is validated as a whole (all 5
+    // keys present as decimal strings in domain); an invalid/incomplete
+    // vector is ignored entirely, never partially applied.
+    const ATTACK_DOMAINS = {
+        pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3]
+    };
+    const ATTACK_LABELS = {
+        pass_risk: 'острота', dribble: 'дриблинг', cross: 'навесы', corner: 'стандарты', shot: 'дальний удар'
+    };
+
+    function applicableAttackVector(attack) {
+        if (!attack || attack.schema !== 'slf_attack_canon_decision_v1'
+            || attack.status !== 'matched' || !attack.vector || typeof attack.vector !== 'object') {
+            return null;
+        }
+        const out = {};
+        for (const key of ATTACK_KEYS) {
+            const value = attack.vector[key];
+            if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+            const attackOrdinal = Number(value);
+            const [min, max] = ATTACK_DOMAINS[key];
+            if (!Number.isInteger(attackOrdinal) || attackOrdinal < min || attackOrdinal > max) return null;
+            out[key] = value;
+        }
+        return out;
+    }
+
+    function attackSettingWord(attack, key, fallback) {
+        const text = attack && attack.settingText && typeof attack.settingText === 'object' ? attack.settingText : null;
+        return text && text[key] ? text[key] : fallback;
+    }
+
+    function attackReferenceSegment(attack, attackVector) {
+        const situation = attack.situationText || attack.id || '';
+        return `Атака «${situation}»: острота ${attackSettingWord(attack, 'pass_risk', attackVector.pass_risk)}`
+            + ` · дриблинг ${attackSettingWord(attack, 'dribble', attackVector.dribble)}`
+            + ` · навесы ${attackSettingWord(attack, 'cross', attackVector.cross)}`
+            + ` · стандарты ${attackSettingWord(attack, 'corner', attackVector.corner)}`
+            + ` · дальний удар ${attackSettingWord(attack, 'shot', attackVector.shot)}`;
+    }
+
+    function attackSettingNotes(attack, attackVector) {
+        return ATTACK_KEYS.map(key => `Атака — ${ATTACK_LABELS[key]}: ${attackSettingWord(attack, key, attackVector[key])}`);
+    }
+
     function applyCanon(vector, canon, overrides) {
         for (const key of CANON_MANUAL_KEYS) {
             if (canon.vector[key] !== undefined && canon.vector[key] !== null) {
@@ -13097,6 +13851,20 @@ TacticalKnowledgePack.init();
             source = baseInfo.fromCurrent
                 ? `merged:current:${etalonIds.join('+')}`
                 : `merged:etalon:${etalonIds.join('+')}+presets:${baseInfo.presetId}`;
+        }
+
+        // #521 CO3: fold a matched attack canon into the merged vector ONCE,
+        // after branch selection and before deltaVsCurrent. The canon-
+        // unresolved early return above never reaches here (vector stays
+        // null). Schema/source/strong/priority are unchanged.
+        const attack = result?.attackCanon;
+        const attackVector = applicableAttackVector(attack);
+        if (attackVector) {
+            for (const key of ATTACK_KEYS) vector[key] = attackVector[key];
+            overrides.attack = 'attackCanon:' + attack.id;
+            const segment = attackReferenceSegment(attack, attackVector);
+            referenceLine = referenceLine ? `${referenceLine} · ${segment}` : segment;
+            notes = notes.concat(attackSettingNotes(attack, attackVector));
         }
 
         return {
@@ -13259,7 +14027,7 @@ TacticalKnowledgePack.init();
                         };
                         const prefix = status.status === 'ok' ? 'API OK v2' : 'API WARN';
                         this.addParserLog(
-                            `${prefix} | games:${status.games} snapshots:${fmt('snapshots')} results:${fmt('results')} events:${fmt('events')} effects:${fmt('effects')} players:${fmt('players')} transfers:${fmt('transfers')} tactics:${fmt('tactics')}`
+                            `${prefix} | games:${status.games} snapshots:${fmt('snapshots')} results:${fmt('results')} events:${fmt('events')} effects:${fmt('effects')} players:${fmt('players')} tactics:${fmt('tactics')}`
                         );
                         // #441: the configured LLM model/service goes on its own
                         // short line so the API status line keeps fitting the log.
@@ -14295,37 +15063,29 @@ html[data-slf-design="fm2026"] #slf-match-parser-panel>div:first-child,html[data
 html[data-slf-design="fm2026"] #slf-parser-status,html[data-slf-design="fm2026"] #slf-parser-log{color:var(--slf-accent2)!important}
 html[data-slf-design="fm2026"] #slf-parser-recommendation{width:100%!important;max-width:none!important;color:var(--slf-text)!important}
 html[data-slf-design="fm2026"] #slf-parser-recommendation>div,html[data-slf-design="fm2026"] [data-slf-rec-priority]{color:var(--slf-text)!important;background:var(--slf-bg2)!important;border:1px solid var(--slf-border)!important;border-radius:10px!important}
-html[data-slf-design="fm2026"] #slf-match-parser-panel button,html[data-slf-design="fm2026"] #slf-tactics-dropdown button,html[data-slf-design="fm2026"] #slf-save-dialog button,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel button{min-height:30px!important;padding:6px 10px!important;color:var(--slf-text)!important;background:var(--slf-bg3)!important;border:1px solid var(--slf-border)!important;border-radius:8px!important;font:600 12px var(--slf-font)!important;cursor:pointer!important}
-html[data-slf-design="fm2026"] #slf-match-parser-panel button:hover,html[data-slf-design="fm2026"] #slf-tactics-dropdown button:hover,html[data-slf-design="fm2026"] #slf-save-dialog button:hover,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button:hover,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button:hover,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel button:hover{color:var(--slf-accent2)!important;border-color:var(--slf-accent)!important;background:rgba(43,217,124,.10)!important}
-html[data-slf-design="fm2026"] #slf-transfer-analyze-visible,html[data-slf-design="fm2026"] #slf-candidate-scan,html[data-slf-design="fm2026"] #slf-purchase-forecast-calc{color:#07130c!important;background:linear-gradient(180deg,var(--slf-accent2),#1fb863)!important;border-color:transparent!important}
+html[data-slf-design="fm2026"] #slf-match-parser-panel button,html[data-slf-design="fm2026"] #slf-tactics-dropdown button,html[data-slf-design="fm2026"] #slf-save-dialog button,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button{min-height:30px!important;padding:6px 10px!important;color:var(--slf-text)!important;background:var(--slf-bg3)!important;border:1px solid var(--slf-border)!important;border-radius:8px!important;font:600 12px var(--slf-font)!important;cursor:pointer!important}
+html[data-slf-design="fm2026"] #slf-match-parser-panel button:hover,html[data-slf-design="fm2026"] #slf-tactics-dropdown button:hover,html[data-slf-design="fm2026"] #slf-save-dialog button:hover,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button:hover,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button:hover{color:var(--slf-accent2)!important;border-color:var(--slf-accent)!important;background:rgba(43,217,124,.10)!important}
+html[data-slf-design="fm2026"] #slf-transfer-analyze-visible,html[data-slf-design="fm2026"] #slf-candidate-scan{color:#07130c!important;background:linear-gradient(180deg,var(--slf-accent2),#1fb863)!important;border-color:transparent!important}
 html[data-slf-design="fm2026"] #slf-tactics-dropdown.slf-panel{width:100%!important;max-width:100%!important;margin:4px 0 12px!important;padding:10px 12px!important;color:var(--slf-text)!important;font-size:12.5px!important}
-html[data-slf-design="fm2026"] #slf-tactics-dropdown select,html[data-slf-design="fm2026"] #slf-foreign-match-target,html[data-slf-design="fm2026"] #slf-save-dialog select,html[data-slf-design="fm2026"] #slf-save-dialog input,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel input,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel input,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel select{min-height:32px!important;padding:6px 9px!important;color:var(--slf-text)!important;background:var(--slf-bg2)!important;border:1px solid var(--slf-border)!important;border-radius:8px!important;font:500 12px var(--slf-font)!important;outline:none!important}
-html[data-slf-design="fm2026"] #slf-tactics-dropdown select:focus,html[data-slf-design="fm2026"] #slf-foreign-match-target:focus,html[data-slf-design="fm2026"] #slf-save-dialog select:focus,html[data-slf-design="fm2026"] #slf-save-dialog input:focus,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel input:focus,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel input:focus,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel select:focus{border-color:var(--slf-accent)!important;box-shadow:0 0 0 3px rgba(43,217,124,.14)!important}
+html[data-slf-design="fm2026"] #slf-tactics-dropdown select,html[data-slf-design="fm2026"] #slf-foreign-match-target,html[data-slf-design="fm2026"] #slf-save-dialog select,html[data-slf-design="fm2026"] #slf-save-dialog input,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel input{min-height:32px!important;padding:6px 9px!important;color:var(--slf-text)!important;background:var(--slf-bg2)!important;border:1px solid var(--slf-border)!important;border-radius:8px!important;font:500 12px var(--slf-font)!important;outline:none!important}
+html[data-slf-design="fm2026"] #slf-tactics-dropdown select:focus,html[data-slf-design="fm2026"] #slf-foreign-match-target:focus,html[data-slf-design="fm2026"] #slf-save-dialog select:focus,html[data-slf-design="fm2026"] #slf-save-dialog input:focus,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel input:focus{border-color:var(--slf-accent)!important;box-shadow:0 0 0 3px rgba(43,217,124,.14)!important}
 html[data-slf-design="fm2026"] #slf-tactics-scheme-label{color:#eaac41!important}
 html[data-slf-design="fm2026"] #slf-save-dialog{background:rgba(5,7,13,.78)!important;backdrop-filter:blur(5px)}
 html[data-slf-design="fm2026"] #slf-save-dialog>div{min-width:min(420px,calc(100vw - 32px))!important;padding:20px!important;color:var(--slf-text)!important;background:var(--slf-bg)!important;border:1px solid var(--slf-border)!important;border-radius:var(--slf-radius)!important;box-shadow:0 24px 64px rgba(0,0,0,.55)!important;font-family:var(--slf-font)!important}
 html[data-slf-design="fm2026"] #slf-save-dialog h3{margin:0 0 14px!important;color:var(--slf-text)!important;font-weight:500!important}
-html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-panel,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel.slf-panel,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-panel{width:100%!important;max-width:100%!important;margin:0 0 14px!important;padding:12px 14px!important;font-size:12px!important}
+html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-panel,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel.slf-panel{width:100%!important;max-width:100%!important;margin:0 0 14px!important;padding:12px 14px!important;font-size:12px!important}
 html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar{display:flex!important;align-items:center!important;gap:7px!important;flex-wrap:wrap!important}
-html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar>b,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel b,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel>div:first-child{color:var(--slf-accent2)!important}
-html[data-slf-design="fm2026"] #slf-transfer-status,html[data-slf-design="fm2026"] #slf-candidate-status,html[data-slf-design="fm2026"] #slf-candidate-progress,html[data-slf-design="fm2026"] #slf-purchase-forecast-note{color:var(--slf-muted)!important}
+html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar>b,html[data-slf-design="fm2026"] #slf-transfer-candidate-panel b{color:var(--slf-accent2)!important}
+html[data-slf-design="fm2026"] #slf-transfer-status,html[data-slf-design="fm2026"] #slf-candidate-status,html[data-slf-design="fm2026"] #slf-candidate-progress{color:var(--slf-muted)!important}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel>div:first-child{display:flex!important;align-items:center!important;gap:8px!important;flex-wrap:wrap!important}
 html[data-slf-design="fm2026"] #slf-candidate-results{max-width:100%!important;overflow:auto!important;border-color:var(--slf-border)!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-row{display:grid!important;grid-template-columns:minmax(0,1.65fr) minmax(340px,.85fr)!important;align-items:start!important;gap:14px!important;width:100%!important;max-width:100%!important;margin:0 0 16px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-row>*{min-width:0!important;max-width:100%!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel{min-width:0!important;flex:none!important;margin:0!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel>div:nth-child(2),html[data-slf-design="fm2026"] #slf-purchase-forecast-panel>div:nth-child(3){grid-template-columns:repeat(auto-fit,minmax(82px,1fr))!important;gap:8px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel>div:nth-child(4){grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:8px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-count-card,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel>div:nth-child(4)>div{background:var(--slf-bg2)!important;border-color:var(--slf-border)!important;border-radius:10px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-list{max-width:100%!important;border-color:var(--slf-border)!important;color:var(--slf-text)!important}
 html[data-slf-design="fm2026"] .slf-transfer-analysis-header{color:var(--slf-accent2)!important;background:var(--slf-bg2)!important;border-color:var(--slf-border)!important}
 html[data-slf-design="fm2026"] .slf-transfer-analysis-badge{color:var(--slf-text)!important;background:rgba(23,27,41,.72)!important;border-color:var(--slf-border)!important}
 html[data-slf-design="fm2026"] .slf-transfer-analysis-chip,html[data-slf-design="fm2026"] .slf-transfer-verdict-chip,html[data-slf-design="fm2026"] .slf-transfer-decision-details-trigger{font-family:var(--slf-font)!important;border-radius:999px!important}
 html[data-slf-design="fm2026"] .slf-transfer-html-tooltip-portal{color:var(--slf-text)!important;background:var(--slf-bg)!important;border:1px solid var(--slf-border)!important;border-radius:12px!important;box-shadow:0 18px 48px rgba(0,0,0,.48)!important;font-family:var(--slf-font)!important}
-html[data-slf-design="fm2026"] .slf-transfer-table{max-width:100%!important}
 html[data-slf-design="fm2026"] #slf-version-inline-badge{display:inline-flex!important;align-items:center!important;flex:0 0 auto!important;margin-left:8px!important;padding:2px 8px!important;color:var(--slf-accent2)!important;background:rgba(43,217,124,.10)!important;border:1px solid rgba(43,217,124,.28)!important;border-radius:999px!important;font:700 9px var(--slf-font)!important;line-height:1.4!important;letter-spacing:.04em!important;white-space:nowrap!important;text-shadow:none!important;visibility:visible!important;opacity:1!important}
 html[data-slf-design="fm2026"] #fm-dbg-res{display:none!important}
-@media (max-width:1050px){html[data-slf-design="fm2026"] #slf-purchase-forecast-row{grid-template-columns:minmax(0,1fr)!important}html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button{flex:1 1 auto!important}html[data-slf-design="fm2026"] #slf-transfer-status{width:100%!important}}
+@media (max-width:1050px){html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button{flex:1 1 auto!important}html[data-slf-design="fm2026"] #slf-transfer-status{width:100%!important}}
             `;
             (document.head || document.documentElement).appendChild(style);
         });
@@ -14366,19 +15126,7 @@ html[data-slf-design="fm2026"] #fm-dbg-res{display:none!important}
             markContentMount(candidatePanel, 'fm2026-transfer-content');
         }
 
-        const forecastRow = safe(() => document.getElementById('slf-purchase-forecast-row'));
-        if (forecastRow) {
-            decorate(forecastRow);
-            markContentMount(forecastRow, 'fm2026-transfer-content');
-        }
-
-        const forecastPanel = safe(() => document.getElementById('slf-purchase-forecast-panel'));
-        if (forecastPanel) decorate(forecastPanel, 'panel');
-
         safe(() => {
-            document.querySelectorAll('table.trans_market_offers, table[data-slf-transfer-table], tr[data-slf-player-id]').forEach(node => {
-                if (node.tagName === 'TABLE') node.classList.add('slf-transfer-table');
-            });
             document.querySelectorAll('.slf-transfer-analysis-header,.slf-transfer-analysis-badge').forEach(node => {
                 node.classList.add('slf-ui');
             });
@@ -14494,7 +15242,7 @@ html[data-slf-design="fm2026"] #fm-dbg-res{display:none!important}
 
 const LLMSecondOpinion = {
     ENDPOINT_COLLECTION: 'advisor',
-    REQUEST_TIMEOUT_MS: 35000,
+    REQUEST_TIMEOUT_MS: 60000,
     MAX_HINTS: 20,
     MAX_HINT_CHARS: 300,
     MAX_CATALOG_ENTRIES: 40,
@@ -14513,10 +15261,6 @@ const LLMSecondOpinion = {
     // #461: partial-data mode. On an early match the rules engine has no
     // decision yet; the payload then says so honestly instead of refusing.
     PARTIAL_DATA_NOTE: 'Правила не дали решения на текущих данных матча',
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // exact payload that produced it. WeakMap keeps the payloads collectable
-    // and lets a late answer validate against ITS request, not a mutable slot.
-    __payloadCanon: new WeakMap(),
 
     // Compact whitelist of decision-context signals sent to the advisor.
     // Everything else in the moment context stays local (payload budget).
@@ -14590,6 +15334,100 @@ const LLMSecondOpinion = {
         return canon;
     },
 
+    // #518: attack-block hint canon (wiki id=258). Advisory only — sent as
+    // its own optional sibling field, never mixed into canonReference.
+    attackCanonDecisionFrom(ruleDecision) {
+        const direct = ruleDecision && ruleDecision.attackCanon ? ruleDecision.attackCanon : null;
+        const nested = ruleDecision && ruleDecision.finalTactic
+            ? ruleDecision.finalTactic.attackCanon : null;
+        const decision = direct || nested || null;
+        if (!decision || typeof decision !== 'object' || decision.schema !== 'slf_attack_canon_decision_v1') return null;
+        if (decision.status !== 'matched' && decision.status !== 'ambiguous') return null;
+        return decision;
+    },
+
+    // #523: bounded tactic-mismatch context from ruleDecision.tacticMismatch
+    // (CO1 classifier). Only the five bounded fields travel — never the
+    // message or paths. Anything partial/invalid yields null and the payload
+    // key is omitted entirely (legacy payload stays byte-identical).
+    cleanTacticMismatch(mismatch) {
+        if (!mismatch || typeof mismatch !== 'object' || Array.isArray(mismatch)) return null;
+        if (mismatch.schema !== 'slf_tactic_mismatch_v1') return null;
+        if (!['passive_opening', 'passive_chasing', 'reckless_protection'].includes(mismatch.reason)) return null;
+        if (!['equal', 'advantage', 'disadvantage', 'unknown'].includes(mismatch.strengthMode)) return null;
+        if (typeof mismatch.targetPresetId !== 'string' || !mismatch.targetPresetId.trim()
+            || mismatch.targetPresetId.length > 100) return null;
+        const rawVector = mismatch.targetVector;
+        if (!rawVector || typeof rawVector !== 'object' || Array.isArray(rawVector)) return null;
+        const targetVector = {};
+        for (const key of this.CONTROL_KEYS) {
+            const value = rawVector[key];
+            const text = typeof value === 'string' ? value.trim() : '';
+            if (!/^\d{1,2}$/.test(text)) return null;
+            const [low, high] = this.CONTROL_DOMAINS[key];
+            if (Number(text) < low || Number(text) > high) return null;
+            targetVector[key] = text;
+        }
+        if (!Array.isArray(rawVector.priority)) return null;
+        const priority = [];
+        for (const direction of rawVector.priority) {
+            if (!this.PRIORITY_DIRECTIONS.includes(direction) || priority.includes(direction)) return null;
+            priority.push(direction);
+        }
+        targetVector.priority = priority;
+        const changed = mismatch.changedControls;
+        if (!Array.isArray(changed) || !changed.length || changed.length > 15) return null;
+        const allowed = new Set([...this.CONTROL_KEYS, 'priority']);
+        const seen = new Set();
+        for (const key of changed) {
+            if (typeof key !== 'string' || !allowed.has(key) || seen.has(key)) return null;
+            seen.add(key);
+        }
+        return {
+            reason: mismatch.reason,
+            strengthMode: mismatch.strengthMode,
+            targetPresetId: mismatch.targetPresetId,
+            targetVector,
+            changedControls: changed.slice()
+        };
+    },
+
+    buildAttackCanonReference(decision) {
+        if (!decision) return null;
+        const reference = {
+            version: typeof decision.version === 'string' ? decision.version : null,
+            status: decision.status,
+            id: decision.id == null ? null : decision.id,
+            situationText: typeof decision.situationText === 'string' ? decision.situationText : null,
+            settingText: decision.settingText && typeof decision.settingText === 'object'
+                ? Object.assign({}, decision.settingText) : null,
+            vector: decision.vector && typeof decision.vector === 'object'
+                ? Object.assign({}, decision.vector) : null,
+            candidates: Array.isArray(decision.candidates) ? decision.candidates
+                .filter(item => item && typeof item === 'object' && item.id != null)
+                .slice(0, 5)
+                .map(item => ({
+                    id: item.id,
+                    situationText: typeof item.situationText === 'string' ? item.situationText : null
+                })) : [],
+            evidence: Array.isArray(decision.evidence)
+                ? decision.evidence.filter(item => typeof item === 'string').slice(0, 20) : [],
+            missingInputs: Array.isArray(decision.missingInputs)
+                ? decision.missingInputs.filter(item => typeof item === 'string').slice(0, 10) : []
+        };
+        // Trim empty arrays/objects and nulls to the minimal shape; version
+        // and status always ride along.
+        for (const key of Object.keys(reference)) {
+            if (key === 'version' || key === 'status') continue;
+            const value = reference[key];
+            if (value === null || (Array.isArray(value) && !value.length)
+                || (value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length)) {
+                delete reference[key];
+            }
+        }
+        return reference;
+    },
+
     buildCanonReference(canon) {
         if (!canon) return null;
         const vector = canon.vector && typeof canon.vector === 'object' ? canon.vector : null;
@@ -14608,48 +15446,9 @@ const LLMSecondOpinion = {
                     : null
             })) : [];
         const evidence = Array.isArray(canon.evidence) ? canon.evidence.filter(item => typeof item === 'string').slice(0, 20) : [];
-        // #493: for a matched row the reference channel states the exact-switch
-        // eligibility computed from the SAME role contracts the switch
-        // validator reads, so the advisor knows whether ANY preset may realize
-        // the row (and is told to propose adjust when none can). A missing
-        // registry or canon.id adds no note: the legacy payload stays
-        // byte-identical.
-        if (canon.status === 'matched' && canon.id != null) {
-            const registry = this.__lastRegistry
-                || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
-                || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-            const contracts = registry && typeof registry.roleContracts === 'object' && registry.roleContracts
-                ? registry.roleContracts
-                : null;
-            if (contracts) {
-                const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-                const lanes = Array.isArray(canon.priorityLanes) ? canon.priorityLanes : [];
-                const exactIds = Object.keys(contracts)
-                    .filter(id => {
-                        const mapping = contracts[id] && contracts[id].canon;
-                        if (!mapping || typeof mapping !== 'object' || mapping.exact !== true) return false;
-                        if (Number(mapping.row) !== Number(canon.id)) return false;
-                        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) return false;
-                        // #493: mirror validateSwitchAgainstCanon's stale-mapping
-                        // guards so a drifted exact mapping is never advertised as
-                        // exact: the declared preset controls must still equal the
-                        // selected manual vector and the priority lanes must match.
-                        const controls = registry.presets && registry.presets[id];
-                        if (!controls || !vector) return false;
-                        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-                            if (String(controls[key]) !== String(vector[key])) return false;
-                        }
-                        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-                        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) return false;
-                        return true;
-                    })
-                    .sort();
-                const note = exactIds.length
-                    ? `Точный switch для строки ${canon.id}: ${exactIds.join(', ')}.`
-                    : `Точного switch для строки ${canon.id} нет — переключение запрещено, предлагай adjust.`;
-                evidence.unshift(note.slice(0, 120));
-            }
-        }
+        // #510: the canon is advisory context only. The reference carries the
+        // matcher's factual decision (row, vector, legend, evidence, bounded
+        // alternatives); eligibility/prohibition notes are not injected here.
         return {
             version: typeof canon.version === 'string' ? canon.version : null,
             title: 'Шпаргалка: построение атаки',
@@ -14672,36 +15471,19 @@ const LLMSecondOpinion = {
         };
     },
 
-    // #477 P1-3: the canon that constrains a rendered answer belongs to the
-    // REQUEST that produced it, not to a mutable slot that a later request can
-    // overwrite. options.payload binding wins; the legacy single slot is the
-    // fallback for callers that do not pass the payload.
-    resolveCanonFor(options) {
-        const payload = options && options.payload;
-        if (payload && this.__payloadCanon && this.__payloadCanon.has(payload)) {
-            return this.__payloadCanon.get(payload) || null;
-        }
-        return this.__lastCanonDecision || null;
-    },
-
-    // Client-boundary validation for «adjust» (#477 R8/R10). A matched row
-    // makes its six manual settings authoritative: a change to one of those
-    // fields must move TO the selected value. Valid changes on other
-    // controls are allowed; any contradiction rejects the whole proposal
-    // (never apply the valid half of a mixed answer).
+    // Client-boundary structural validation for «adjust» (#510). Independent
+    // of any canon decision: 1..3 changes, known sliders, no duplicates,
+    // in-domain decimal string values. A mixed proposal is rejected whole
+    // (never apply the valid half of an invalid answer).
     CONTROL_DOMAINS: {
         def_line: [1, 3], press_line: [1, 3], def_width: [1, 3], press_intense: [1, 5],
         build_type: [1, 3], build_temp: [1, 3], build_long: [1, 3], build_fast: [1, 3],
         style: [1, 5], pass_risk: [1, 5], dribble: [1, 5], cross: [1, 3], corner: [1, 2], shot: [1, 3]
     },
 
-    validateAdjustAgainstCanon(changes, canon) {
-        // Legacy path (no canon decision): preserve the pre-#477 rendering contract.
-        if (!canon) return { ok: true, legacy: true, changes };
+    validateAdjustChanges(changes) {
         if (!Array.isArray(changes) || !changes.length) return { ok: false, reason: 'пустой список изменений' };
         if (changes.length > 3) return { ok: false, reason: 'больше 3 изменений за раз' };
-        const matched = canon && canon.status === 'matched' && canon.vector && typeof canon.vector === 'object' ? canon : null;
-        const manualKeys = ['build_type', 'build_temp', 'build_long', 'build_fast', 'style'];
         const seen = new Set();
         for (const change of changes) {
             if (!change || typeof change !== 'object') return { ok: false, reason: 'изменение не объект' };
@@ -14716,68 +15498,45 @@ const LLMSecondOpinion = {
             if (!/^\d{1,2}$/.test(text)) return { ok: false, reason: `значение ${control} вне диапазона` };
             const [low, high] = this.CONTROL_DOMAINS[control];
             if (Number(text) < low || Number(text) > high) return { ok: false, reason: `значение ${control} вне диапазона` };
-            if (matched && manualKeys.includes(control) && String(text) !== String(matched.vector[control])) {
-                return {
-                    ok: false,
-                    reason: `противоречит строке ${matched.id} канона: ${control} должно быть ${matched.vector[control]}, предложено ${text}`
-                };
-            }
         }
         return { ok: true, changes };
     },
 
-    // Client-boundary validation for «switch» (#477 R8/R10). When a manual
-    // row is matched, only an eligible preset mapped to that exact row AND
-    // variant may be offered. A coach name, catalog id or a different
-    // variant is never enough. Without a canon decision the legacy behaviour
-    // is preserved; with an unresolved canon decision no canon switch is
-    // offered at all.
-    validateSwitchAgainstCanon(preset, canon) {
-        if (!canon) return { ok: true, legacy: true };
-        // #477 NEW-P1-1/P1-2: an actionable addition is switchable ONLY
-        // through its eligible role preset. Any other preset is refused.
-        if (canon.status === 'addition') {
-            if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-            const eligible = typeof canon.eligibleRole === 'string' && canon.eligibleRole
-                ? canon.eligibleRole
-                : (Array.isArray(canon.eligibleRoles)
-                    ? canon.eligibleRoles.find(item => typeof item === 'string' && item)
-                    : null);
-            if (eligible && preset === eligible) return { ok: true };
-            return { ok: false, reason: `пресет ${preset} не реализует дополнение канона` };
+    // #510: the catalog of the request that produced the answer. options.payload
+    // is the originating request when the caller has it; otherwise the last
+    // built payload (the apply button only exists for the newest answer).
+    // Falls back to the active registry so an isolated click still checks
+    // against a real catalog.
+    resolveCatalogIds(options = {}) {
+        const payload = options && options.payload;
+        if (payload && Array.isArray(payload.presetCatalog)) {
+            return new Set(payload.presetCatalog.map(entry => entry && entry.id).filter(Boolean));
         }
-        // Any other non-matched decision (ambiguous/missing_inputs/no_match)
-        // is authoritative in the negative: no canon switch is offered.
-        if (canon.status !== 'matched') {
-            return { ok: false, reason: `канон не сопоставлен (${canon.status}) — переключение не предлагается` };
-        }
-        const registry = this.__lastRegistry
+        if (this.__lastCatalogIds) return this.__lastCatalogIds;
+        const registry = this.resolveRegistry(options);
+        const active = registry && Array.isArray(registry.active) ? registry.active : null;
+        return active ? new Set(active) : null;
+    },
+
+    resolveRegistry(options = {}) {
+        return (options && options.registry)
+            || this.__lastRegistry
             || (typeof window !== 'undefined' && window.SLFActivePresetRegistry ? window.SLFActivePresetRegistry : null)
             || (typeof SLFActivePresetRegistry !== 'undefined' ? SLFActivePresetRegistry : null);
-        if (!registry || typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресетах' };
-        const contract = registry.roleContracts && registry.roleContracts[preset];
-        const mapping = contract && contract.canon;
-        if (!mapping || mapping.exact !== true || Number(mapping.row) !== Number(canon.id)) {
-            return { ok: false, reason: `пресет ${preset} не реализует строку ${canon.id} канона точно` };
-        }
-        const expectedVariant = canon.variant == null ? 'default' : String(canon.variant);
-        if (String(mapping.variant == null ? 'default' : mapping.variant) !== expectedVariant) {
-            return { ok: false, reason: `пресет ${preset} реализует другой вариант строки ${canon.id}` };
-        }
-        // Guard against a stale mapping: the declared preset controls must
-        // still equal the selected manual vector.
-        const controls = registry.presets && registry.presets[preset];
-        if (!controls) return { ok: false, reason: `нет настроек пресета ${preset}` };
-        for (const key of ['build_type', 'build_temp', 'build_long', 'build_fast', 'style']) {
-            if (String(controls[key]) !== String(canon.vector[key])) {
-                return { ok: false, reason: `настройки пресета ${preset} не совпадают со строкой ${canon.id}` };
-            }
-        }
-        const lanes = canon.priorityLanes || [];
-        const presetPriority = Array.isArray(controls.priority) ? controls.priority.map(String) : [];
-        if (presetPriority.slice().sort().join(',') !== lanes.slice().map(String).sort().join(',')) {
-            return { ok: false, reason: `приоритеты пресета ${preset} не совпадают со строкой ${canon.id}` };
-        }
+    },
+
+    // Client-boundary structural validation for «switch» (#510). The preset
+    // must be a member of the originating request's catalog AND available in
+    // the active registry. Canon agreement is not checked: canon is advice.
+    validateSwitchPreset(preset, options = {}) {
+        if (typeof preset !== 'string' || !preset) return { ok: false, reason: 'нет данных о пресете' };
+        const registry = this.resolveRegistry(options);
+        if (!registry) return { ok: false, reason: 'нет данных о пресетах' };
+        const catalogIds = this.resolveCatalogIds(options);
+        if (!catalogIds) return { ok: false, reason: 'нет данных о каталоге запроса' };
+        if (!catalogIds.has(preset)) return { ok: false, reason: 'пресет отсутствует в каталоге запроса' };
+        const active = Array.isArray(registry.active) ? registry.active : [];
+        if (!active.includes(preset)) return { ok: false, reason: 'пресет недоступен в активном реестре' };
         return { ok: true };
     },
 
@@ -14871,22 +15630,24 @@ const LLMSecondOpinion = {
         // cleaning, so a caller without it keeps the exact legacy bytes.
         const controls = this.cleanCurrentControls(currentControls);
         if (controls) payload.currentControls = controls;
-        // #477: the canon reference + deterministic decision ride in their own
-        // field, appended only when the local matcher produced one. Legacy
-        // (no canon) requests keep the exact legacy payload bytes.
+        // #477: the canon reference rides in its own field, appended only when
+        // the local matcher produced one. Legacy (no canon) requests keep the
+        // exact legacy payload bytes. #510: the canon is advisory context for
+        // the model, not a constraint on its answer.
         const canon = this.canonDecisionFrom(ruleDecision);
-        // #477 P1-3: bind the decision to the payload that carries it, so the
-        // render validates against its OWN request instead of a shared slot.
-        this.__payloadCanon.set(payload, canon || null);
-        // #477: an absent canon clears the legacy slot so a stale row never
-        // constrains a canon-less request. A decision that resolves no row
-        // (ambiguous/missing_inputs) cannot constrain an answer either, so it
-        // leaves the last constraining decision in place for legacy callers
-        // that do not pass the payload. An actionable addition IS constraining
-        // (only its eligible role is switchable), so it is stored too.
-        if (!canon || canon.status === 'matched' || canon.status === 'addition') this.__lastCanonDecision = canon || null;
         this.__lastRegistry = registry;
+        this.__lastCatalogIds = new Set(catalog.map(entry => entry.id));
         if (canon) payload.canonReference = this.buildCanonReference(canon);
+        // #518: the attack-canon reference is appended only for a matched or
+        // ambiguous attack decision; otherwise the key is omitted entirely
+        // and legacy requests stay byte-identical.
+        const attackCanon = this.attackCanonDecisionFrom(ruleDecision);
+        if (attackCanon) payload.attackCanonReference = this.buildAttackCanonReference(attackCanon);
+        // #523: the tactic-mismatch verdict rides in its own bounded field,
+        // appended only when the CO1 classifier produced a valid one. Legacy
+        // (no mismatch) requests keep the exact legacy payload bytes.
+        const tacticMismatch = this.cleanTacticMismatch(decision && decision.tacticMismatch);
+        if (tacticMismatch) payload.tacticMismatch = tacticMismatch;
         return payload;
     },
 
@@ -14913,22 +15674,13 @@ const LLMSecondOpinion = {
         return true;
     },
 
-    malformedChange(change) {
-        if (!change || typeof change !== 'object') return true;
-        const control = change.control;
-        if (typeof control !== 'string' || !Object.prototype.hasOwnProperty.call(this.CONTROL_DOMAINS, control)) return true;
-        const text = typeof change.value === 'string' ? change.value.trim() : '';
-        if (!/^\d{1,2}$/.test(text)) return true;
-        const [low, high] = this.CONTROL_DOMAINS[control];
-        return Number(text) < low || Number(text) > high;
-    },
-
     localSituationLabel(ruleDecision, canon) {
         try {
             if (canon && typeof canon.situationText === 'string' && canon.situationText.trim()) {
                 return canon.situationText.trim();
             }
-            if (canon && canon.id != null) return `строка ${canon.id}`;
+            const canonId = canon && canon.id != null ? canon.id : (canon && canon.matchedId);
+            if (canonId != null && canonId !== '') return `строка ${canonId}`;
             if (ruleDecision && ruleDecision.action
                 && typeof ruleDecision.action.decision === 'string' && ruleDecision.action.decision) {
                 return ruleDecision.action.decision;
@@ -14945,45 +15697,32 @@ const LLMSecondOpinion = {
 
     composeLocalExplanation(answer, options = {}) {
         const ruleDecision = options.ruleDecision || null;
-        const canon = this.resolveCanonFor(options);
+        // #510: the canon reference is context for the wording only; it no
+        // longer decides whether an action is allowed.
+        const canon = (options.payload && options.payload.canonReference) || null;
         const situation = this.localSituationLabel(ruleDecision, canon);
         const situationText = situation ? ` ситуации «${situation}»` : '';
         const changes = Array.isArray(answer.changes) ? answer.changes : [];
         const preset = typeof answer.preset === 'string' ? answer.preset : '';
         const mode = typeof answer.mode === 'string' ? answer.mode : '';
         const nonActionableChange = { actionable: false, reason: 'Локальная оценка: модель предложила недопустимое изменение, совет не применён.' };
-        // #492: a canon-rejected switch must still explain itself with the
-        // mandated non-actionable wording («Не применено» + «канона»), naming
-        // the canon row when one is known and never echoing the rejected
-        // preset id/label or any model prose.
-        const canonRow = canon && canon.id != null && canon.id !== '' ? String(canon.id) : '';
-        const nonActionablePreset = {
-            actionable: false,
-            reason: canonRow
-                ? `Локальная оценка: Не применено — выбранный пресет не реализует строку ${canonRow} канона точно.`
-                : 'Локальная оценка: Не применено — выбранный пресет не реализует строку канона точно.'
-        };
+        // A structurally unusable switch is explained locally; the rejected
+        // preset id/label and any model prose are never echoed.
+        const nonActionablePreset = { actionable: false, reason: 'Локальная оценка: Не применено — выбранный пресет недоступен в текущем каталоге.' };
         if (mode === 'adjust' || changes.length) {
-            if (!changes.length || changes.length > 3 || changes.some(change => this.malformedChange(change))) {
-                return nonActionableChange;
-            }
-            if (!this.validateAdjustAgainstCanon(changes, canon).ok) return nonActionableChange;
+            if (!this.validateAdjustChanges(changes).ok) return nonActionableChange;
             const rows = changes
                 .map(change => `${change.control}: ${String(change.value).trim()}`)
                 .join(', ');
             return { actionable: true, reason: `Локальная оценка${situationText}: точечная подстройка ${rows}.` };
         }
         if (mode === 'switch' || preset) {
-            if (!preset || !this.validateSwitchAgainstCanon(preset, canon).ok) {
-                // #493: a canon-rejected switch to the APPLIED preset is a no-op,
-                // not a rejection: the model agrees with what is already applied,
-                // so say so instead of blaming the preset. The applied preset is
-                // payload.currentPreset (telemetry.currentPreset at runtime); the
-                // recommendation (ruleDecision.action.preset) is NEVER used here —
-                // falling back to it would suppress a real change when the
-                // recommendation differs from the applied preset. A missing applied
-                // preset keeps the canon rejection. A valid switch (no canon or an
-                // exact match) never reaches this check.
+            if (!preset || !this.validateSwitchPreset(preset, options).ok) {
+                // A structurally unusable switch to the APPLIED preset is a
+                // no-op, not a rejection: the model agrees with what is
+                // already applied. The applied preset is payload.currentPreset;
+                // the recommendation (ruleDecision.action.preset) is NEVER used
+                // here. A valid switch never reaches this check.
                 const current = (options.payload && typeof options.payload.currentPreset === 'string' && options.payload.currentPreset)
                     || '';
                 if (preset && preset === current) {
@@ -15028,6 +15767,25 @@ const LLMSecondOpinion = {
         const partialHtml = partial
             ? '<div style="opacity:.75;margin-bottom:4px;color:#e8c87a;">Предварительный совет на неполных данных (правила не дали решения)</div>'
             : '';
+        // #523: locally composed rule-apply section. The caller passes a
+        // valid ruleAction only for an owned actionable mismatch whose token
+        // is still idle; the model never supplies this button and it carries
+        // no advisor adviceId. Absent/invalid → no markup (legacy bytes).
+        const ruleAction = (options && options.ruleAction && typeof options.ruleAction === 'object')
+            ? options.ruleAction : null;
+        const ruleHtml = ruleAction
+            && typeof ruleAction.token === 'string' && ruleAction.token
+            && ruleAction.generation !== undefined && ruleAction.generation !== null && String(ruleAction.generation) !== ''
+            && typeof ruleAction.message === 'string' && ruleAction.message
+            ? `<div style="margin-top:6px;">🛠 Совет правил: ${this.escapeHtml(ruleAction.message)}<br>` +
+              `<button id="slf-rule-recommend-apply-btn" type="button" data-token="${this.escapeHtml(ruleAction.token)}" data-generation="${this.escapeHtml(ruleAction.generation)}"` +
+              ` style="padding:4px 10px;background:#345;color:#fff;border:1px solid #79a;border-radius:3px;cursor:pointer;font-size:12px;">Применить рекомендацию правил</button>` +
+              ` <span style="opacity:.55;">применение только по клику</span></div>`
+            : '';
+        // #523: the request generation rides on the model's own apply buttons
+        // only when the caller supplies it, so legacy renders stay identical.
+        const generationAttr = (options && options.generation !== undefined && options.generation !== null && String(options.generation) !== '')
+            ? ` data-generation="${this.escapeHtml(options.generation)}"` : '';
         const label = this.escapeHtml(answer.presetLabel || answer.preset || '');
         const confidence = this.escapeHtml(answer.confidence || '');
         const reasonEscaped = this.escapeHtml(answer.reason || '');
@@ -15052,15 +15810,18 @@ const LLMSecondOpinion = {
         // JSON data attribute.
         const adjustChanges = Array.isArray(answer.changes) ? answer.changes : [];
         if (answer.mode === 'adjust' || adjustChanges.length) {
-            const check = this.validateAdjustAgainstCanon(adjustChanges, this.resolveCanonFor(options));
+            // #510: structural fail-closed gate before rendering an apply
+            // control (domains, uniqueness, 1..3 changes). The canon is not
+            // consulted: it no longer decides whether the advice is allowed.
+            const check = this.validateAdjustChanges(adjustChanges);
             if (!check.ok) {
-                const blocked = this.escapeHtml(check.reason || 'предложение не соответствует канону');
-                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+                const rejected = this.escapeHtml(check.reason || 'предложение не прошло структурную проверку');
+                return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                     partialHtml +
                     `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                    `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                    `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                     `${reason}<br>` +
-                    `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
+                    `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${ruleHtml}</div>`;
             }
             const changeRows = adjustChanges
                 .filter(change => change && typeof change === 'object' && change.control != null)
@@ -15070,7 +15831,7 @@ const LLMSecondOpinion = {
             const adjustApplyHtml = adjustChanges.length
                 ? `<div style="margin-top:6px;"><button id="slf-llm-apply-adjust" type="button"` +
                   ` data-slf-llm-apply-changes="${this.escapeHtml(JSON.stringify(adjustChanges))}"` +
-                  ` data-slf-llm-apply-advice-id="${this.escapeHtml(adjustAdviceId)}"` +
+                  ` data-slf-llm-apply-advice-id="${this.escapeHtml(adjustAdviceId)}"${generationAttr}` +
                   ` style="padding:4px 10px;background:#2a4a2a;color:#cfc;border:1px solid #4a7;border-radius:3px;cursor:pointer;font-size:12px;">Применить изменения</button>` +
                   `<span style="opacity:.55;margin-left:6px;">применение только по клику</span></div>`
                 : '';
@@ -15079,30 +15840,31 @@ const LLMSecondOpinion = {
                 `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Точечная подстройка</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
                 `${changeRows ? `${changeRows}<br>` : ''}` +
                 `${reason}<br>` +
-                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${adjustApplyHtml}</div>`;
+                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${adjustApplyHtml}${ruleHtml}</div>`;
         }
         // Ф2a (#441): one-click apply. The button only carries data; the
         // click handler lives in the ui-extension (event delegation) and
         // applies strictly on explicit click — never auto.
         const presetId = typeof answer.preset === 'string' ? answer.preset : '';
         const adviceId = typeof answer.adviceId === 'string' ? answer.adviceId : '';
-        // #477 R8: a «switch» is actionable only for an eligible preset that
-        // exactly realizes the matched canon row AND variant. Without a canon
-        // decision (legacy/old API) the pre-existing switch path is preserved.
-        const switchCheck = presetId ? this.validateSwitchAgainstCanon(presetId, this.resolveCanonFor(options)) : { ok: true };
+        // #510: the switch is structurally checked against the originating
+        // request's catalog and the active registry; canon agreement is not
+        // checked. Without payload/registry data the check falls back to the
+        // last built request (fail-closed when nothing is known).
+        const switchCheck = presetId ? this.validateSwitchPreset(presetId, options) : { ok: true };
         if (presetId && !switchCheck.ok) {
-            const blocked = this.escapeHtml(switchCheck.reason || 'предложение не соответствует канону');
-            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#1a1414;border:1px solid #5a3a3a;border-radius:5px;color:#dcc;padding:7px 9px;font-size:12px;line-height:1.45;">` +
+            const rejected = this.escapeHtml(switchCheck.reason || 'предложение не прошло структурную проверку');
+            return `<div id="slf-llm-second-opinion-answer" style="margin:5px 0;background:#181818;border:1px dashed #555;border-radius:5px;color:#bbb;padding:7px 9px;font-size:12px;line-height:1.45;">` +
                 partialHtml +
-                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>${label}</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
-                `<span style="color:#e8c87a;">Не применено: ${blocked}</span><br>` +
+                `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>Смена пресета</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
+                `<span style="color:#e8c87a;">Совет не применён: ${rejected}</span><br>` +
                 `${reason}<br>` +
-                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span></div>`;
+                `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${ruleHtml}</div>`;
         }
         const applyHtml = presetId
             ? `<div style="margin-top:6px;"><button id="slf-llm-apply-btn" type="button"` +
               ` data-slf-llm-apply-preset="${this.escapeHtml(presetId)}"` +
-              ` data-slf-llm-apply-advice-id="${this.escapeHtml(adviceId)}"` +
+              ` data-slf-llm-apply-advice-id="${this.escapeHtml(adviceId)}"${generationAttr}` +
               ` style="padding:4px 10px;background:#2a4a2a;color:#cfc;border:1px solid #4a7;border-radius:3px;cursor:pointer;font-size:12px;">Применить пресет</button>` +
               `<span style="opacity:.55;margin-left:6px;">применение только по клику</span></div>`
             : '';
@@ -15110,7 +15872,7 @@ const LLMSecondOpinion = {
             partialHtml +
             `<b style="color:#8fd3ff;">🤖 Второе мнение (LLM):</b> <b>${label}</b> <span style="opacity:.7;">(уверенность: ${confidence})</span><br>` +
             `${reason}<br>` +
-            `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${applyHtml}</div>`;
+            `<span style="opacity:.55;">${meta} · только совет, тактика не применена</span>${applyHtml}${ruleHtml}</div>`;
     },
 
     // Mount the answer inside the recommendation panel; a fresh hint render
@@ -15500,6 +16262,7 @@ if (typeof window !== 'undefined') {
         const presetText = `пресет ${rec?.presetId || '?'}`;
         const render = value => {
             if (typeof value === 'string' && value.startsWith('etalon')) return etalonText;
+            if (typeof value === 'string' && value.startsWith('attackCanon:')) return `канон атаки ${value.slice('attackCanon:'.length)}`;
             if (typeof value === 'string' && value.startsWith('canon:')) return `канон ${value.slice(6)}`;
             if (value === 'current') return 'текущая тактика';
             return presetText;
@@ -15561,6 +16324,226 @@ if (typeof window !== 'undefined') {
         return delta.map(item => `${FINAL_CONTROL_LABELS[item.key] || item.key} ${item.from ?? '?'}→${item.to}`).join(' · ');
     }
 
+    // #523: shared request generation. Every fresh advisor request bumps it
+    // and invalidates the previous generation's actions (rule slot + all
+    // apply buttons); a late response whose generation no longer matches is
+    // dropped instead of resurrecting an apply control.
+    function ensureRecommendationGeneration() {
+        if (typeof STATE === 'undefined' || !STATE) return 0;
+        if (typeof STATE.recommendationGeneration !== 'number' || !Number.isFinite(STATE.recommendationGeneration)) {
+            STATE.recommendationGeneration = 0;
+        }
+        return STATE.recommendationGeneration;
+    }
+
+    // #523: token-wide button collection. Both rule surfaces share
+    // data-token; every lifecycle transition updates ALL same-token buttons.
+    // The clicked button is always included (test harnesses use detached
+    // fake buttons that querySelectorAll cannot see).
+    function recommendationButtonsForToken(token, extraBtn) {
+        const out = [];
+        const seen = new Set();
+        const push = btn => { if (btn && !seen.has(btn)) { seen.add(btn); out.push(btn); } };
+        if (extraBtn) push(extraBtn);
+        if (typeof document !== 'undefined' && document) {
+            for (const id of ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn']) {
+                try { push(document.getElementById(id)); } catch (_) { /* stub DOM */ }
+            }
+            try {
+                if (token && typeof document.querySelectorAll === 'function') {
+                    const safeToken = String(token).replace(/["\\]/g, '');
+                    document.querySelectorAll(`[data-token="${safeToken}"]`).forEach(push);
+                }
+            } catch (_) { /* stub DOM */ }
+        }
+        if (!token) return out;
+        return out.filter(btn => !btn.dataset || !btn.dataset.token || String(btn.dataset.token) === String(token));
+    }
+
+    function setRecommendationButtonsState(token, text, disabled, extraBtn) {
+        for (const btn of recommendationButtonsForToken(token, extraBtn)) {
+            if (text !== null && text !== undefined) btn.textContent = text;
+            if (disabled !== null && disabled !== undefined) btn.disabled = disabled;
+        }
+    }
+
+    function disableLlmAnswerButtons() {
+        if (typeof document === 'undefined' || !document) return;
+        for (const id of ['slf-llm-apply-btn', 'slf-llm-apply-adjust']) {
+            try { const node = document.getElementById(id); if (node) node.disabled = true; } catch (_) { /* stub DOM */ }
+        }
+        try {
+            if (typeof document.querySelectorAll === 'function') {
+                document.querySelectorAll('#slf-llm-apply-btn, #slf-llm-apply-adjust')
+                    .forEach(node => { node.disabled = true; });
+            }
+        } catch (_) { /* stub DOM */ }
+    }
+
+    function findRuleRecommendationSlot(panel) {
+        if (typeof document !== 'undefined' && document) {
+            try {
+                const node = document.getElementById('slf-rule-recommendation-slot');
+                if (node) return node;
+            } catch (_) { /* stub DOM */ }
+        }
+        let host = panel || null;
+        if (!host && typeof document !== 'undefined' && document) {
+            try { host = document.getElementById('slf-parser-recommendation'); } catch (_) { host = null; }
+        }
+        const children = host && host.children ? Array.from(host.children) : [];
+        return children.find(node => node && node.id === 'slf-rule-recommendation-slot') || null;
+    }
+
+    function clearRuleRecommendationSlot() {
+        try {
+            const slot = findRuleRecommendationSlot();
+            if (slot && typeof slot.remove === 'function') slot.remove();
+        } catch (_) { /* slot cleanup is best-effort */ }
+    }
+
+    // #523 A1: mount the preflight-built rule hint into its own slot sibling
+    // inside #slf-parser-recommendation. Only the slot node is replaced —
+    // answer/chat nodes are never touched.
+    function mountRuleRecommendationSlot(html) {
+        if (typeof document === 'undefined' || !document || !html) return false;
+        const panel = document.getElementById('slf-parser-recommendation');
+        if (!panel) return false;
+        const slot = document.createElement('div');
+        slot.id = 'slf-rule-recommendation-slot';
+        slot.innerHTML = html;
+        const existing = findRuleRecommendationSlot(panel);
+        // #523 CO5 (F1): RecommendationEngine.update() can leave a block with
+        // #slf-final-tactic-apply-btn as a direct panel child; mounting the
+        // slot (same block html) would duplicate that id. Remove any other
+        // direct child carrying the final apply button, preserving the LLM
+        // answer/chat/lab nodes and the old slot (handled below).
+        try {
+            const preservedIds = ['slf-llm-second-opinion-answer', 'slf-llm-chat', 'slf-tactical-lab-panel'];
+            const children = panel.children ? Array.from(panel.children) : [];
+            for (const child of children) {
+                if (!child || child === existing || child === slot) continue;
+                if (preservedIds.includes(child.id)) continue;
+                let carriesFinalButton = child.id === 'slf-final-tactic-apply-btn';
+                if (!carriesFinalButton) {
+                    try {
+                        carriesFinalButton = !!(child.querySelector
+                            && child.querySelector('#slf-final-tactic-apply-btn'));
+                    } catch (_) { carriesFinalButton = false; }
+                }
+                if (!carriesFinalButton) {
+                    try {
+                        carriesFinalButton = String(child.innerHTML || child.html || '')
+                            .includes('slf-final-tactic-apply-btn');
+                    } catch (_) { carriesFinalButton = false; }
+                }
+                if (!carriesFinalButton) continue;
+                try {
+                    if (typeof child.remove === 'function') child.remove();
+                    else if (typeof panel.removeChild === 'function') panel.removeChild(child);
+                } catch (_) { /* defensive: stub DOMs may lack removal */ }
+            }
+        } catch (_) { /* defensive: never block the slot mount */ }
+        try {
+            if (existing && existing !== slot && typeof panel.replaceChild === 'function'
+                && existing.parentElement === panel) {
+                panel.replaceChild(slot, existing);
+            } else if (existing && typeof existing.remove === 'function') {
+                existing.remove();
+                panel.appendChild(slot);
+            } else {
+                panel.appendChild(slot);
+            }
+        } catch (_) {
+            try { panel.appendChild(slot); } catch (__) { return false; }
+        }
+        return true;
+    }
+
+    function disablePreviousRecommendationActions() {
+        clearRuleRecommendationSlot();
+        if (typeof document === 'undefined' || !document) return;
+        const ids = ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn', 'slf-llm-apply-btn', 'slf-llm-apply-adjust'];
+        for (const id of ids) {
+            try { const node = document.getElementById(id); if (node) node.disabled = true; } catch (_) { /* stub DOM */ }
+        }
+        try {
+            if (typeof document.querySelectorAll === 'function') {
+                document.querySelectorAll('#slf-final-tactic-apply-btn, #slf-rule-recommend-apply-btn, #slf-llm-apply-btn, #slf-llm-apply-adjust')
+                    .forEach(node => { node.disabled = true; });
+            }
+        } catch (_) { /* stub DOM */ }
+    }
+
+    // #523: cheap reliable ownership recheck at apply/mount time. A freshly
+    // built snapshot is authoritative when available; otherwise fall back to
+    // the stored last snapshot, then to the ownership recorded on the
+    // recommendation itself. A null build is not evidence of foreignness.
+    function snapshotIsForeignForRec(rec) {
+        try {
+            if (typeof SnapshotEngine !== 'undefined' && SnapshotEngine && typeof SnapshotEngine.build === 'function') {
+                const fresh = normalizeForeignSnapshot(SnapshotEngine.build());
+                if (fresh && typeof fresh === 'object') return fresh.matchOwnership === 'foreign';
+            }
+        } catch (_) { /* fall through to stored snapshot */ }
+        const stored = (typeof STATE !== 'undefined' && STATE && STATE.lastRecommendationSnapshot) || null;
+        if (stored && typeof stored === 'object') return stored.matchOwnership === 'foreign';
+        return !!(rec && rec.foreign === true);
+    }
+
+    // #523 A3: fail-closed stale check before ANY rule apply. Returns a
+    // reason string, or null when the apply may proceed.
+    function finalTacticStaleReason(btn, rec) {
+        if (!rec || !btn || !btn.dataset || btn.dataset.token !== rec.token) return 'token';
+        const generation = ensureRecommendationGeneration();
+        if (String(rec.generation) !== String(generation)) return 'generation';
+        if (btn.dataset.generation !== undefined && btn.dataset.generation !== null
+            && String(btn.dataset.generation) !== String(generation)) return 'generation';
+        if (rec.gameId && currentMatchId() !== String(rec.gameId)) return 'game';
+        if (rec.controlsSignature !== undefined && rec.controlsSignature !== null
+            && llmControlsSignature(safeGetCurrentTactic()) !== rec.controlsSignature) return 'controls';
+        if (snapshotIsForeignForRec(rec)) return 'foreign';
+        if (typeof STATE !== 'undefined' && STATE && STATE.finalTacticApplyToken === rec.token
+            && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'failed_unverified')) {
+            return 'status';
+        }
+        return null;
+    }
+
+    // #523 A2: the ruleAction for the LLM answer's local apply button — only
+    // for an owned actionable mismatch whose token is still idle/valid.
+    function buildRuleAction(snapshot) {
+        if (typeof STATE === 'undefined' || !STATE) return null;
+        const rec = STATE.finalTacticRecommendation;
+        const mismatch = snapshot && snapshot.ruleDecision ? snapshot.ruleDecision.tacticMismatch : null;
+        if (!rec || !mismatch || typeof mismatch.message !== 'string' || !mismatch.message) return null;
+        if (snapshot.matchOwnership === 'foreign') return null;
+        if (String(rec.generation) !== String(ensureRecommendationGeneration())) return null;
+        if (STATE.finalTacticApplyToken === rec.token
+            && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'applying'
+                || STATE.finalTacticApplyStatus === 'failed_unverified')) return null;
+        if (rec.gameId && currentMatchId() && currentMatchId() !== String(rec.gameId)) return null;
+        if (rec.controlsSignature !== undefined && rec.controlsSignature !== null
+            && llmControlsSignature(safeGetCurrentTactic()) !== rec.controlsSignature) return null;
+        if (snapshotIsForeignForRec(rec)) return null;
+        return { token: rec.token, generation: rec.generation, message: mismatch.message };
+    }
+
+    function invalidateRuleRecommendationButtons() {
+        const rec = (typeof STATE !== 'undefined' && STATE) ? STATE.finalTacticRecommendation : null;
+        if (rec && rec.token) {
+            setRecommendationButtonsState(rec.token, 'Применено ✓', true, null);
+            return;
+        }
+        if (typeof document === 'undefined' || !document) return;
+        for (const id of ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn']) {
+            try {
+                const node = document.getElementById(id);
+                if (node) { node.disabled = true; node.textContent = 'Применено ✓'; }
+            } catch (_) { /* stub DOM */ }
+        }
+    }
+
     function finalTacticRenderState(snapshot, rec) {
         const vector = finalTacticApplyVector(rec);
         if (!vector) return null;
@@ -15578,6 +16561,13 @@ if (typeof window !== 'undefined') {
         if (typeof STATE !== 'undefined' && STATE?.tacticControlBridgeApplyInProgress) {
             return { status: 'idle', label: 'Применить', disabled: true, title: 'Идёт применение тактики — подождите' };
         }
+        // #523: an unverified-rollback lock for THIS token keeps the rebuilt
+        // button disabled; a fresh token (new render) replaces the lock.
+        if (typeof STATE !== 'undefined' && STATE && STATE.finalTacticApplyStatus === 'failed_unverified'
+            && STATE.finalTacticApplyToken && STATE.finalTacticRecommendation
+            && STATE.finalTacticApplyToken === STATE.finalTacticRecommendation.token) {
+            return { status: 'failed_unverified', label: '⚠ Откат не подтверждён', disabled: true, title: 'Откат не подтверждён — обновите подсказку' };
+        }
         return { status: 'idle', label: 'Применить', disabled: false, title: 'Применить итоговую рекомендацию одним кликом' };
     }
 
@@ -15593,7 +16583,10 @@ if (typeof window !== 'undefined') {
             vector,
             source: String(rec.source || ''),
             ids: Array.isArray(rec.etalonIds) ? rec.etalonIds.filter(Boolean).slice() : [],
-            gameId: snapshot?.gameId ?? null,
+            gameId: String(snapshot?.gameId || ''),
+            generation: ensureRecommendationGeneration(),
+            controlsSignature: llmControlsSignature(safeGetCurrentTactic()),
+            foreign: snapshot?.matchOwnership === 'foreign',
             minute: snapshot?.minute ?? snapshot?.effectiveMinute ?? null,
             ts: Date.now()
         };
@@ -15729,7 +16722,12 @@ if (typeof window !== 'undefined') {
 
             const state = finalTacticRenderState(snapshot, rec);
             if (typeof STATE !== 'undefined' && STATE) {
-                STATE.finalTacticApplyStatus = state?.status === 'already_applied' ? 'already_applied' : 'idle';
+                STATE.finalTacticApplyStatus = state?.status === 'already_applied'
+                    ? 'already_applied'
+                    : (state?.status === 'failed_unverified' ? 'failed_unverified' : 'idle');
+                if (STATE.finalTacticApplyStatus !== 'failed_unverified') {
+                    STATE.finalTacticApplyToken = recommendation.token;
+                }
             }
 
             const title = '<b style="color:#75ff75;">Рекомендация:</b> ';
@@ -15743,7 +16741,7 @@ if (typeof window !== 'undefined') {
             const btnStyle = 'padding:4px 8px;background:#345;color:#fff;border:1px solid #79a;'
                 + 'border-radius:3px;cursor:pointer;margin-top:5px;'
                 + (state?.disabled ? 'opacity:.55;cursor:not-allowed;' : '');
-            const button = `<button id="slf-final-tactic-apply-btn" type="button" data-token="${etalonEscape(recommendation.token)}"`
+            const button = `<button id="slf-final-tactic-apply-btn" type="button" data-token="${etalonEscape(recommendation.token)}" data-generation="${etalonEscape(recommendation.generation)}"`
                 + ` title="${etalonEscape(state?.title || '')}"`
                 + `${state?.disabled ? ' disabled' : ''} style="${btnStyle}">${etalonEscape(state?.label || 'Применить')}</button>`;
 
@@ -15758,8 +16756,14 @@ if (typeof window !== 'undefined') {
                 + `${extras.decisionHtml || ''}${extras.candidateHtml || ''}`
                 + finalTacticHintsHtml(snapshot, rec);
 
+            // #523: the mismatch verdict rides ABOVE the Δ line, prominent.
+            // No mismatch → empty string, markup stays byte-identical.
+            const mismatchMessage = (typeof snapshot?.ruleDecision?.tacticMismatch?.message === 'string'
+                && snapshot.ruleDecision.tacticMismatch.message)
+                ? snapshot.ruleDecision.tacticMismatch.message : '';
             return `<div style="line-height:1.4;margin-top:5px;border-top:1px solid #333;padding-top:5px;">`
                 + `${title}${etalonEscape(buildFinalTacticTitle(rec))}`
+                + `${mismatchMessage ? `<div style="color:#ffd76a;font-weight:bold;">${etalonEscape(mismatchMessage)}</div>` : ''}`
                 + `${delta ? `<div>Δ: ${etalonEscape(delta)}</div>` : ''}`
                 + `${button}${finalTacticMoreDetailsHtml(moreRows)}</div>`;
         } catch (_) {
@@ -15771,7 +16775,10 @@ if (typeof window !== 'undefined') {
         if (typeof STATE === 'undefined' || !STATE) return;
         const rec = STATE.finalTacticRecommendation;
 
-        if (!rec || !btn || btn.dataset.token !== rec.token) {
+        // #523 A3/A4: fail-closed stale recheck (token, generation, game,
+        // controls incl. priority, ownership, terminal status) before ANY
+        // bridge call. The clicked button is disabled and logged honestly.
+        if (finalTacticStaleReason(btn, rec)) {
             if (btn) {
                 btn.disabled = true;
                 btn.textContent = 'Данные устарели — ↻ Подсказка';
@@ -15786,10 +16793,11 @@ if (typeof window !== 'undefined') {
 
         // The merged vector carries all 14 controls + priority; the source
         // names the etalon ids and the base preset/current tactic.
+        const token = rec.token;
         const source = rec.source;
         STATE.finalTacticApplyStatus = 'applying';
-        btn.disabled = true;
-        btn.textContent = 'Применяю…';
+        STATE.finalTacticApplyToken = token;
+        setRecommendationButtonsState(token, 'Применяю…', true, btn);
 
         let result = null;
         try {
@@ -15800,20 +16808,22 @@ if (typeof window !== 'undefined') {
         }
 
         const reenableAfterRollbackNote = () => {
-            // Keep the rollback notice visible for 5s, then restore the idle button.
+            // Keep the rollback notice visible for 5s, then restore the idle
+            // buttons token-wide if this token is still the current one.
             setTimeout(() => {
-                if (STATE.finalTacticApplyStatus === 'failed_rolled_back' && btn.isConnected
-                    && btn.dataset.token === (STATE.finalTacticRecommendation?.token || null)) {
-                    btn.disabled = false;
-                    btn.textContent = 'Применить';
+                if (STATE.finalTacticApplyStatus === 'failed_rolled_back'
+                    && STATE.finalTacticRecommendation?.token === token) {
+                    setRecommendationButtonsState(token, 'Применить', false, btn);
                 }
             }, 5000);
         };
 
         if (result?.ok && !result.failures?.length && !result.mismatches?.length) {
             STATE.finalTacticApplyStatus = 'applied';
-            btn.textContent = 'Применено ✓';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применено ✓', true, btn);
+            // #523: the sibling LLM action is invalidated by a rule apply.
+            disableLlmAnswerButtons();
             UI.addParserLog('Рекомендация применена (readback подтверждён)');
             UI.updateParserStatus('Рекомендация применена (readback подтверждён)');
             return;
@@ -15826,8 +16836,8 @@ if (typeof window !== 'undefined') {
         if (reason === 'preflight_failed') {
             // Nothing was changed — allow an immediate retry.
             STATE.finalTacticApplyStatus = 'failed_rolled_back';
-            btn.disabled = false;
-            btn.textContent = 'Применить';
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применить', false, btn);
             UI.addParserLog(`Не удалось: нет элементов ${failureKeys || '?'} — ничего не менялось`);
             UI.updateParserStatus('Рекомендация: предпроверка не пройдена, ничего не менялось');
             return;
@@ -15836,8 +16846,8 @@ if (typeof window !== 'undefined') {
         if (reason === 'post_apply_rolled_back' || reason === 'exception_rolled_back'
             || applicationStatus === 'apply_failed_rolled_back') {
             STATE.finalTacticApplyStatus = 'failed_rolled_back';
-            btn.textContent = 'Отклонено — откачено';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Отклонено — откачено', true, btn);
             UI.addParserLog('Изменение отклонено страницей, тактика откачена');
             UI.updateParserStatus('Изменение отклонено страницей, тактика откачена');
             reenableAfterRollbackNote();
@@ -15845,10 +16855,11 @@ if (typeof window !== 'undefined') {
         }
 
         if (reason === 'rollback_unverified' || applicationStatus === 'apply_failed_unverified') {
-            // Unsafe state: keep the button disabled until a fresh hint render.
+            // Unsafe state: keep ALL same-token buttons disabled until a
+            // fresh recommendation generation/token replaces them.
             STATE.finalTacticApplyStatus = 'failed_unverified';
-            btn.textContent = '⚠ Откат не подтверждён';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, '⚠ Откат не подтверждён', true, btn);
             UI.addParserLog('⚠ Откат не подтверждён — проверьте тактику вручную');
             UI.updateParserStatus('⚠ Откат не подтверждён — проверьте тактику вручную');
             return;
@@ -15856,15 +16867,15 @@ if (typeof window !== 'undefined') {
 
         if (reason === 'apply_in_progress') {
             STATE.finalTacticApplyStatus = 'idle';
-            btn.disabled = false;
-            btn.textContent = 'Применить';
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применить', false, btn);
             UI.addParserLog('Рекомендация: применение тактики уже выполняется — попробуйте ещё раз');
             return;
         }
 
         STATE.finalTacticApplyStatus = 'failed_rolled_back';
-        btn.disabled = false;
-        btn.textContent = 'Применить';
+        STATE.finalTacticApplyToken = token;
+        setRecommendationButtonsState(token, 'Применить', false, btn);
         UI.addParserLog(`Рекомендация: применение не подтверждено (${reason})`);
         UI.updateParserStatus('Рекомендация: применение не подтверждено');
     }
@@ -15874,8 +16885,15 @@ if (typeof window !== 'undefined') {
         document.__slfFinalTacticApplyDelegation = true;
         document.addEventListener('click', event => {
             const btn = event?.target?.closest ? event.target.closest('#slf-final-tactic-apply-btn') : null;
-            if (!btn) return;
-            void applyFinalTactic(btn);
+            if (btn) {
+                void applyFinalTactic(btn);
+                return;
+            }
+            // #523 A2: the LLM answer's local rule button reuses the same
+            // token-bound apply path. Separate closest() call — harnesses
+            // mock exact selectors.
+            const ruleBtn = event?.target?.closest ? event.target.closest('#slf-rule-recommend-apply-btn') : null;
+            if (ruleBtn) void applyFinalTactic(ruleBtn);
         });
     }
 
@@ -16139,6 +17157,20 @@ if (typeof window !== 'undefined') {
         const partial = settings.partial === true;
         // #471: the chat path marks its failures with a «Повторить» control.
         const chat = settings.chat === true;
+        // #523 A3: generation captured for this request (the fresh path bumps
+        // it before preflight and passes it down; direct callers capture the
+        // current generation). A late response whose generation moved on —
+        // or whose rule token was applied/applying/unverified-locked while
+        // the advisor was in flight — is dropped, never mounted.
+        const requestGeneration = (settings.generation !== undefined && settings.generation !== null)
+            ? settings.generation : ensureRecommendationGeneration();
+        const isLateAnswer = () => {
+            if (String(requestGeneration) !== String(ensureRecommendationGeneration())) return true;
+            const recNow = (typeof STATE !== 'undefined' && STATE) ? STATE.finalTacticRecommendation : null;
+            return !!(recNow && STATE.finalTacticApplyToken === recNow.token
+                && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'applying'
+                    || STATE.finalTacticApplyStatus === 'failed_unverified'));
+        };
         const snapshot = freshSnapshot
             || (typeof STATE !== 'undefined' && STATE.lastRecommendationSnapshot)
             || null;
@@ -16174,9 +17206,24 @@ if (typeof window !== 'undefined') {
                 payload,
                 partial
             });
-            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload }));
+            if (isLateAnswer()) {
+                UI.addParserLog('Совет LLM: ответ пришёл поздно (данные устарели) — не показан');
+                return null;
+            }
+            // #523 A2: local rule-apply button only for an owned actionable
+            // mismatch whose token is still idle/valid at mount time.
+            let ruleAction = buildRuleAction(snapshot);
+            if (!ruleAction && ruleDecision && ruleDecision.tacticMismatch) {
+                ruleAction = buildRuleAction(Object.assign({}, snapshot || {}, { ruleDecision }));
+            }
+            if (typeof STATE !== 'undefined' && STATE) STATE.llmAnswerGeneration = requestGeneration;
+            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload, ruleAction, generation: requestGeneration }));
             return answer || null;
         } catch (error) {
+            if (isLateAnswer()) {
+                UI.addParserLog('Совет LLM: ответ пришёл поздно (данные устарели) — не показан');
+                return null;
+            }
             console.error('[SLF] LLM second opinion request failed', error);
             const errorHtml = LLMSecondOpinion.renderAnswer({
                 available: false,
@@ -16363,7 +17410,7 @@ if (typeof window !== 'undefined') {
         // Rules run on the fresh snapshot; the payload then reads the live
         // controls. If controls or the selected foreign side moved across the
         // checkpoint, rules and payload would describe different tactics/sides.
-        buildManualRecommendationHtml(snapshot);
+        const recommendationHtml = buildManualRecommendationHtml(snapshot);
         const partial = !snapshot.ruleDecision;
 
         const controlsAfter = llmControlsSignature(safeGetCurrentTactic());
@@ -16371,7 +17418,7 @@ if (typeof window !== 'undefined') {
         if (controlsAfter !== controlsBefore || targetAfter !== targetBefore) {
             throw slfMatchRefreshError('stale_tactic', 'tactics changed during refresh');
         }
-        return { snapshot, partial };
+        return { snapshot, partial, recommendationHtml };
     }
 
     let llmRefreshBusy = false;
@@ -16401,6 +17448,11 @@ if (typeof window !== 'undefined') {
 
         llmRefreshBusy = true;
         llmChatBusy = true;
+        // #523 A3: bump the shared generation BEFORE preflight and invalidate
+        // the previous generation's actions (rule slot + all apply buttons).
+        const requestGeneration = ensureRecommendationGeneration() + 1;
+        if (typeof STATE !== 'undefined' && STATE) STATE.recommendationGeneration = requestGeneration;
+        disablePreviousRecommendationActions();
         setLlmControlsBusy(true);
         renderLlmChatWindow(gameId);
         try {
@@ -16413,11 +17465,25 @@ if (typeof window !== 'undefined') {
                 return null;
             }
 
+            // #523 A1: mount the preflight-built rule hint into its slot
+            // right after preflight success (visible even if the advisor
+            // request later fails). Only for an owned actionable mismatch;
+            // otherwise ensure no stale slot remains. No second
+            // make/preflight/checkpoint/telemetry run.
+            if (preflight.snapshot?.ruleDecision?.tacticMismatch
+                && preflight.snapshot.ruleDecision.finalTactic?.vector
+                && preflight.snapshot.matchOwnership !== 'foreign') {
+                mountRuleRecommendationSlot(preflight.recommendationHtml);
+            } else {
+                clearRuleRecommendationSlot();
+            }
+
             // Separate stage: the advisor's own error classification (inside
             // requestLlmSecondOpinion) is preserved unchanged.
             const answer = await requestLlmSecondOpinion(preflight.snapshot, dialog, {
                 partial: preflight.partial,
-                chat
+                chat,
+                generation: requestGeneration
             });
             if (chat && answer && answer.available === true) {
                 const summary = typeof answer.reason === 'string' && answer.reason.trim()
@@ -16483,6 +17549,17 @@ if (typeof window !== 'undefined') {
         return requestLlmSecondOpinionFresh({ mode: 'retry', gameId, dialog });
     }
 
+    // #523 A3: an LLM answer button carries the generation of the request
+    // that mounted it. If the shared generation has moved on, the answer is
+    // stale — disable and log, never apply. Buttons without a generation
+    // (legacy/direct mounts) skip the check.
+    function llmBtnGenerationStale(btn) {
+        const gen = btn && btn.dataset ? btn.dataset.generation : undefined;
+        if (gen === undefined || gen === null || String(gen) === '') return false;
+        if (typeof STATE === 'undefined' || !STATE || typeof STATE.recommendationGeneration !== 'number') return false;
+        return String(gen) !== String(STATE.recommendationGeneration);
+    }
+
     // Ф2a (#441): one-click apply of the suggested preset. Runs ONLY on an
     // explicit click (event delegation below) — no timers, no auto-apply,
     // no auto-retry. Success = UI readback confirmed by applyPresetAsync;
@@ -16491,6 +17568,23 @@ if (typeof window !== 'undefined') {
         const presetId = (btn && btn.dataset && btn.dataset.slfLlmApplyPreset) || '';
         if (!presetId || typeof applyPresetAsync !== 'function') return;
         if (btn.dataset.slfApplyInFlight === '1') return;
+        if (llmBtnGenerationStale(btn)) {
+            btn.disabled = true;
+            UI.addParserLog('Данные устарели — обновите подсказку');
+            return;
+        }
+        // #510: independent structural re-check at the click boundary (the
+        // button data is not trusted on its own): the preset must belong to
+        // the originating request's catalog and the active registry. A
+        // missing validator fails closed.
+        const switchCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateSwitchPreset === 'function'
+            ? LLMSecondOpinion.validateSwitchPreset(presetId)
+            : null;
+        if (!switchCheck || !switchCheck.ok) {
+            UI.addParserLog('Совет LLM: пресет не прошёл структурную проверку — ничего не применено');
+            return;
+        }
         btn.dataset.slfApplyInFlight = '1';
         btn.disabled = true;
         btn.textContent = 'Применяю…';
@@ -16511,6 +17605,8 @@ if (typeof window !== 'undefined') {
         if (applied) {
             btn.disabled = true;
             btn.textContent = 'Применено ✓ (подтверждено в интерфейсе)';
+            // #523: the sibling rule recommendation is invalidated.
+            invalidateRuleRecommendationButtons();
             UI.addParserLog('Пресет из совета LLM применён (readback подтверждён)');
             if (adviceId) void reportLlmApplyEvent(adviceId, true);
             return;
@@ -16570,9 +17666,26 @@ if (typeof window !== 'undefined') {
     // and final-tactic applies use. Honest failure reporting, never success.
     async function applyLlmSuggestedAdjust(btn) {
         if (!btn || btn.dataset?.slfApplyInFlight === '1') return;
+        if (llmBtnGenerationStale(btn)) {
+            btn.disabled = true;
+            UI.addParserLog('Данные устарели — обновите подсказку');
+            return;
+        }
         const changes = parseLlmAdjustChanges(btn);
         if (!changes || !changes.length) {
             UI.addParserLog('Совет LLM: список изменений не прочитан — ничего не применено');
+            return;
+        }
+        // #510: independent structural re-check at the click boundary. The
+        // button data is reconstructed from the DOM, so it is validated again
+        // (known controls, no duplicates, 1..3 changes, in-domain values)
+        // before any bridge call. A missing validator fails closed.
+        const changesCheck = typeof LLMSecondOpinion !== 'undefined'
+            && typeof LLMSecondOpinion.validateAdjustChanges === 'function'
+            ? LLMSecondOpinion.validateAdjustChanges(changes)
+            : null;
+        if (!changesCheck || !changesCheck.ok) {
+            UI.addParserLog('Совет LLM: изменения не прошли структурную проверку — ничего не применено');
             return;
         }
         const current = safeGetCurrentTactic();
@@ -16603,6 +17716,8 @@ if (typeof window !== 'undefined') {
         if (result?.ok && !result.failures?.length && !result.mismatches?.length) {
             btn.disabled = true;
             btn.textContent = 'Применено ✓ (подтверждено в интерфейсе)';
+            // #523: the sibling rule recommendation is invalidated.
+            invalidateRuleRecommendationButtons();
             UI.addParserLog('Точечная подстройка из совета LLM применена (readback подтверждён)');
             if (adviceId) void reportLlmApplyEvent(adviceId, true);
             return;
@@ -16696,7 +17811,17 @@ if (typeof window !== 'undefined') {
             retryLlmChatTurn,
             llmDialogForGame,
             rememberLlmDialogTurn,
-            llmRefreshErrorText
+            llmRefreshErrorText,
+            // #523: lifecycle internals for the test harness (same seam).
+            applyFinalTactic,
+            finalTacticStaleReason,
+            buildRuleAction,
+            mountRuleRecommendationSlot,
+            clearRuleRecommendationSlot,
+            setRecommendationButtonsState,
+            invalidateRuleRecommendationButtons,
+            disablePreviousRecommendationActions,
+            ensureRecommendationGeneration
         };
     }
 })();
@@ -17694,6 +18819,16 @@ if (typeof window !== 'undefined') {
         return payload;
     }
 
+    const RESULT_RETRY_DELAY_MS = 1000;
+
+    function isRetryableTransportError(error) {
+        return !!error && (error.kind === 'network' || error.kind === 'timeout');
+    }
+
+    function waitResultRetryDelay() {
+        return new Promise(resolve => setTimeout(resolve, RESULT_RETRY_DELAY_MS));
+    }
+
     Api.postAppend = function postAppendWithTelemetryOutbox(collection, payload, label) {
         const tracked = [
             CONFIG.COLLECTIONS.MATCH_SNAPSHOTS,
@@ -17705,6 +18840,37 @@ if (typeof window !== 'undefined') {
         const transportPayload = compactTransportRecord(collection, payload);
         const gameId = String(transportPayload?.gameId || transportPayload?.telemetryContext?.gameId || resolveGameId());
         const key = outboxKey(collection, transportPayload);
+        if (collection === CONFIG.COLLECTIONS.MATCH_RESULTS) {
+            // Bounded transport retry for finished match results: one fixed
+            // 1000ms backoff and exactly one retry on network/timeout errors.
+            // The prepared payload is detached ONCE so both attempts and any
+            // terminal outbox entry carry byte-identical data even if the
+            // source snapshot keeps mutating. Detach failure surfaces as a
+            // rejection (never a null/{} submission).
+            let detachedPayload;
+            try {
+                detachedPayload = JSON.parse(JSON.stringify(transportPayload));
+            } catch (error) {
+                return Promise.reject(error);
+            }
+            const attempt = () => postAppendBeforeV2(collection, detachedPayload, label);
+            // Accepted trade-off: the outbox is written only after retry
+            // exhaustion (terminal-only queueing). A page close during the
+            // backoff window can therefore lose the result; the alternative
+            // (queueing on the first failure) would persist a result that a
+            // successful retry then has to undo.
+            const sendWithRetry = attempt().catch(error => {
+                if (!isRetryableTransportError(error)) throw error;
+                return waitResultRetryDelay().then(attempt);
+            });
+            return sendWithRetry.then(result => {
+                if (gameId) removeOutboxItem(gameId, collection, key);
+                return result;
+            }).catch(error => {
+                queueOutbox(collection, detachedPayload, label, error);
+                throw error;
+            });
+        }
         return postAppendBeforeV2(collection, transportPayload, label).then(result => {
             if (gameId) removeOutboxItem(gameId, collection, key);
             return result;
@@ -18167,37 +19333,33 @@ const TMEnrichmentLayer = {
 
 
 // >>> src/modules/transfer-analyzer/tm-enrichment-cache.js
-// Tm Enrichment Cache
-// Extracted verbatim from tm-enrichment-layer.js (stage 3 refactor).
-// Assigned onto the TMEnrichmentLayer facade; behaviour unchanged.
+// Tm Enrichment Cache — live-only, in-memory (never persisted).
+// Assigned onto the TMEnrichmentLayer facade; method names kept for
+// tm-enrichment-profile.js / tm-enrichment-history-rumors.js consumers.
 
 if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
     TMEnrichmentLayer.stage3TmEnrichmentCacheApplied = true;
 
+    const memoryCache = new Map();
+
     Object.assign(TMEnrichmentLayer, {
     loadCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.cacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
+        return Object.fromEntries(memoryCache);
     },
 
     saveCache(cache) {
-        try {
-            localStorage.setItem(this.cacheKey, JSON.stringify(cache));
-        } catch (e) {
-            console.warn('[SLF TM] cache save failed', e);
+        memoryCache.clear();
+        for (const [key, value] of Object.entries(cache || {})) {
+            memoryCache.set(key, value);
         }
     },
 
     clearCache() {
-        localStorage.removeItem(this.cacheKey);
+        memoryCache.clear();
     },
 
     getCache(key) {
-        const cache = this.loadCache();
-        const item = cache[key];
+        const item = memoryCache.get(key);
 
         if (!item) return null;
 
@@ -18218,14 +19380,10 @@ if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
     },
 
     setCache(key, value) {
-        const cache = this.loadCache();
-
-        cache[key] = {
+        memoryCache.set(key, {
             ...value,
             fetchedAt: Date.now()
-        };
-
-        this.saveCache(cache);
+        });
     },
 
     });
@@ -19423,58 +20581,18 @@ if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
 // ============================================================
 
 const SLFAlterLayer = {
-    cacheKey: 'slf_alter_cache_v4',
-    cacheTtlMs: 1000 * 60 * 60 * 24 * (CONFIG.TRANSFER_ANALYZER?.slfAlter?.cacheTtlDays || 1),
-
-    loadCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.cacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveCache(cache) {
-        try {
-            localStorage.setItem(this.cacheKey, JSON.stringify(cache));
-        } catch (e) {
-            console.warn('[SLF Alter] cache save failed', e);
-        }
-    },
+    // Live-only: in-memory dedupe within the session, never persisted.
+    memoryCache: new Map(),
 
     clearCache() {
-        localStorage.removeItem(this.cacheKey);
-    },
-
-    getCache(key) {
-        const cache = this.loadCache();
-        const item = cache[key];
-
-        if (!item) return null;
-
-        const fetchedAt = Number(item.fetchedAt || 0);
-
-        if (!fetchedAt || Date.now() - fetchedAt > this.cacheTtlMs) return null;
-
-        return item;
+        this.memoryCache.clear();
     },
 
     peekByPlayerId(playerId) {
         const id = String(playerId || '').trim();
         if (!id) return null;
 
-        return this.getCache(`alter:${id}`);
-    },
-
-    setCache(key, value) {
-        const cache = this.loadCache();
-
-        cache[key] = {
-            ...value,
-            fetchedAt: Date.now()
-        };
-
-        this.saveCache(cache);
+        return this.memoryCache.get(`alter:${id}`) || null;
     },
 
     normalizeText(value) {
@@ -19523,275 +20641,258 @@ const SLFAlterLayer = {
         if (!id) return null;
 
         const key = `alter:${id}`;
-        const cached = this.getCache(key);
+        const cached = this.peekByPlayerId(id);
 
         if (cached) return cached;
 
         const { url, html } = await this.fetchAlterHtml(id);
         const parsed = this.parse(html, id, url);
 
-        this.setCache(key, parsed);
+        this.memoryCache.set(key, parsed);
 
         return parsed;
     },
 
     parse(html, playerId, url) {
         const doc = new DOMParser().parseFromString(html || '', 'text/html');
-        const bodyText = this.normalizeText(doc.body?.innerText || doc.body?.textContent || '');
 
-        const basic = this.parseAgeTalentSkill(bodyText);
-        const skillData = this.parseSkillTables(doc);
-        const rows = this.parseSeasonStatRows(doc);
+        const meta = this.parseMeta(doc);
+        const skillData = this.parseScoutCard(doc);
+        const cards = this.parseSeasonCards(doc);
 
         return this.buildAnalysis({
             playerId: String(playerId || ''),
             url,
-            age: basic.age,
-            talent: basic.talent,
-            currentSkill: basic.currentSkill,
-            seasonSkills: skillData.seasonSkills,
+            age: meta.age,
+            talent: meta.talent,
+            currentSkill: skillData.currentSkill ?? meta.currentSkill,
+            seasonSkills: cards.seasonSkills,
             seasonSkill: skillData.seasonSkill,
             talentSkill: skillData.talentSkill,
             classSkill: skillData.classSkill,
             finalSkill: skillData.finalSkill,
-            rows
+            rows: cards.rows
         });
     },
 
-    parseAgeTalentSkill(text) {
-        const m = String(text || '').match(/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{2,3}(?:[.,]\d+)?)\b/);
-
-        if (!m) {
-            return {
-                age: null,
-                talent: null,
-                currentSkill: null
-            };
-        }
-
-        return {
-            age: Number(m[1]),
-            talent: Number(m[2]),
-            currentSkill: Number(String(m[3]).replace(',', '.'))
-        };
+    textOf(el) {
+        return this.normalizeText(el?.textContent || '');
     },
 
-    parseSkillTables(doc) {
-        // 2026 redesign: skill tables lost the dedicated `ai_skill` class and are
-        // now plain `ai-table` blocks; stat tables carry `ai-stat` and must be
-        // excluded. The requests-quota table is also a plain `ai-table`.
-        const tables = [...doc.querySelectorAll('table.ai_skill, table.ai-table:not(.ai-stat)')]
-            .filter(table => !/заявок|пополнить/i.test(this.normalizeText(table.innerText || table.textContent || '')));
-        const seasonSkills = [];
-        let seasonSkill = null;
+    // fm2026 layout: age/talent/skill live in labelled `.alt-meta > span`
+    // items with the value in a nested `b`.
+    parseMeta(doc) {
+        let age = null;
+        let talent = null;
+        let currentSkill = null;
+
+        [...doc.querySelectorAll('.alt-meta > span')].forEach(span => {
+            const text = this.textOf(span).toLowerCase();
+            const bold = span.querySelector('b');
+            const value = this.toNumber(bold?.textContent || '');
+
+            if (text.includes('талант')) {
+                if (value != null) talent = value;
+                return;
+            }
+
+            if (text.includes('скилл')) {
+                const title = String(span.getAttribute?.('title') || '');
+                const m = title.match(/скаут-скилл\s*([0-9]+(?:[.,][0-9]+)?)/i);
+                currentSkill = m ? Number(m[1].replace(',', '.')) : value;
+                return;
+            }
+
+            if (value != null && /(года|лет|год)/.test(text)) {
+                age = value;
+            }
+        });
+
+        return { age, talent, currentSkill };
+    },
+
+    // fm2026 scout card: current skill on top, season aggregate, then the
+    // talent-influence pairs (скилл / класс) and the final total.
+    parseScoutCard(doc) {
+        const currentSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout .alt-scout__top .alt-scout__v'))
+        );
+        const seasonSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout__sum:not(.alt-scout__sum--total) b'))
+        );
+        const finalSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout__sum--total b'))
+        );
+
         let talentSkill = null;
         let classSkill = null;
-        let finalSkill = null;
 
-        tables.forEach((table, tableIndex) => {
-            [...table.querySelectorAll('tr')].forEach(tr => {
-                const cells = [...tr.querySelectorAll('td, th')]
-                    .map(td => this.normalizeText(td.innerText || td.textContent || ''));
-
-                const label = String(cells[0] || '').toLowerCase();
-                const value = this.toNumber(cells[cells.length - 1]);
-
-                if (/^\d{2}\/\d{2}$/.test(cells[0] || '') && value != null) {
-                    seasonSkills.push({
-                        season: cells[0],
-                        skill: value
-                    });
-
-                    return;
+        doc.querySelectorAll('.alt-scout .alt-sk').forEach(block => {
+            [...block.querySelectorAll('.alt-sk__s')].forEach(labelEl => {
+                let valueEl = labelEl.nextElementSibling;
+                while (valueEl && !valueEl.classList?.contains('alt-sk__v')) {
+                    if (valueEl.classList?.contains('alt-sk__s')) { valueEl = null; break; }
+                    valueEl = valueEl.nextElementSibling;
                 }
+                // Base-only bars (no season data) never feed the components.
+                if (!valueEl || valueEl.classList?.contains('alt-sk__v--base')) return;
 
-                if (label === 'скилл' && value != null) {
-                    if (tableIndex === 0) seasonSkill = value;
-                    else talentSkill = value;
-                }
+                const label = this.textOf(labelEl).toLowerCase();
+                const value = this.toNumber(valueEl.textContent || '');
 
-                if (label.includes('класс') && value != null) {
-                    classSkill = value;
-                }
-
-                if (label.includes('итог') && value != null) {
-                    finalSkill = value;
-                }
+                if (value == null) return;
+                if (label === 'скилл') talentSkill = value;
+                else if (label.includes('класс')) classSkill = value;
             });
         });
 
-        return {
-            seasonSkills,
-            seasonSkill,
-            talentSkill,
-            classSkill,
-            finalSkill
-        };
+        return { currentSkill, seasonSkill, talentSkill, classSkill, finalSkill };
     },
 
-    parseGames(text) {
+    parsePair(text) {
         const m = String(text || '').match(/(\d+)\s*\/\s*(\d+)/);
 
         return {
-            played: m ? Number(m[1]) : null,
-            possible: m ? Number(m[2]) : null
+            first: m ? Number(m[1]) : null,
+            second: m ? Number(m[2]) : null
         };
     },
 
-    parseMinutes(text) {
+    // Card headings: `2025`, `2023/24` (actual/end year 2024), full-year
+    // ranges `2023/2024` or `2023-2024`, optionally prefixed with «Сезон».
+    parseSeasonHeading(text) {
         const clean = this.normalizeText(text);
-        const pctMatch = clean.match(/(\d{1,3})\s*%/);
-        // Minutes may precede or follow the percentage depending on the page
-        // layout; the percentage is removed before number extraction so the
-        // remaining last number is always the played-minutes value.
-        const withoutPct = clean.replace(/\d{1,3}\s*%\s*/g, ' ');
-        const nums = [...withoutPct.matchAll(/\d+/g)].map(x => Number(x[0]));
+        const isCurrent = /текущ/i.test(clean);
 
-        return {
-            minutesText: clean,
-            minutesPct: pctMatch ? Number(pctMatch[1]) : null,
-            minutes: nums.length ? nums[nums.length - 1] : null
-        };
-    },
+        const finish = (label, startYear, endYear) => ({
+            label,
+            startYear,
+            endYear,
+            actualYear: endYear,
+            seasonYear: endYear,
+            isCurrent
+        });
 
-    parseStatCells(cells, season) {
-        const rowText = cells.join(' | ');
+        let m = clean.match(/(\d{4})\s*(?:\/|-|\u2013|\u2014)\s*(\d{4})/);
+        if (m) return finish(`Сезон ${m[1]}/${m[2]}`, Number(m[1]), Number(m[2]));
 
-        if (!rowText.trim()) return null;
-        if (/Лига\s*\|\s*Команда\s*\|\s*Игр/i.test(rowText)) return null;
-
-        // Semantic layout (2026 redesign): locate the games cell ("N/M") and
-        // derive every other column relative to it, so adding or removing
-        // leading columns cannot shift the mapping again.
-        const gamesIdx = cells.findIndex(c => /^\d+\s*\/\s*\d+$/.test(this.normalizeText(c)));
-
-        let leagueText, teamText, gamesText, startsText, minutesText, goalsText, assistsText;
-
-        if (gamesIdx > 0) {
-            leagueText = this.normalizeText(cells.slice(0, gamesIdx - 1).join(' '));
-            teamText = cells[gamesIdx - 1] || '';
-            gamesText = cells[gamesIdx];
-            startsText = cells[gamesIdx + 1] || '';
-            minutesText = cells[gamesIdx + 2] || '';
-            goalsText = cells[gamesIdx + 3] || '';
-            assistsText = cells[gamesIdx + 4] || '';
-        } else {
-            // Pre-redesign fixed-index fallback.
-            leagueText = cells[1] || '';
-            teamText = cells[2] || '';
-            gamesText = cells[3] || '';
-            startsText = cells[4] || '';
-            minutesText = cells[5] || '';
-            goalsText = cells[6] || '';
-            assistsText = cells[7] || '';
+        m = clean.match(/(\d{4})\s*\/\s*(\d{2})(?!\d)/);
+        if (m) {
+            const startYear = Number(m[1]);
+            let endYear = Math.floor(startYear / 100) * 100 + Number(m[2]);
+            if (endYear <= startYear) endYear += 100;
+            return finish(`Сезон ${m[1]}/${m[2]}`, startYear, endYear);
         }
 
-        const leagueMatch = leagueText.match(/(\d+)\s*\/\s*(\d+)/);
-        const games = this.parseGames(gamesText);
-        const minutes = this.parseMinutes(minutesText);
+        m = clean.match(/(\d{4})/);
+        if (m) return finish(`Сезон ${m[1]}`, Number(m[1]), Number(m[1]));
 
-        if (!leagueText && games.played == null && minutes.minutesPct == null) return null;
+        return null;
+    },
 
-        return {
+    parseMinutesPct(pctEl) {
+        if (!pctEl) return null;
+
+        const title = String(pctEl.getAttribute?.('title') || '');
+        const m = title.match(/доля минут сезона:\s*([0-9]+(?:[.,][0-9]+)?)\s*%/i);
+        if (m) return Number(m[1].replace(',', '.'));
+
+        // Fallback: displayed percentage only (never the 50% threshold
+        // explained in the title).
+        const shown = this.textOf(pctEl);
+        return /%/.test(shown) ? this.toNumber(shown) : null;
+    },
+
+    parseSeasonRow(rowEl, season) {
+        const cells = [...rowEl.children];
+        const gamesIdx = cells.findIndex(el => el.classList?.contains('alt-g'));
+        const pctIdx = cells.findIndex(el => el.classList?.contains('alt-pct'));
+        const cellText = idx => (idx >= 0 && cells[idx]) ? this.textOf(cells[idx]) : '';
+
+        const games = this.parsePair(cellText(gamesIdx));
+        // VIP pair `2/152`: first = comparable base talent, second = league
+        // skill. `.alt-lvl` is the literal division and must not replace it.
+        const vip = this.parsePair(this.textOf(rowEl.querySelector('.alt-lg .alt-ts')));
+
+        const leagueLink = [...rowEl.querySelectorAll('.alt-lg a')]
+            .find(a => !a.classList?.contains('alt-tbl') && this.textOf(a));
+
+        const row = {
             season: season?.actualYear ?? null,
             seasonLabel: season?.label || '',
             seasonActualYear: season?.actualYear ?? null,
             seasonStartYear: season?.startYear ?? null,
             seasonEndYear: season?.endYear ?? null,
             isCurrentSeason: season?.isCurrent === true,
-            rawCells: cells,
-            rowText,
+            rawCells: cells.map(el => this.textOf(el)),
+            rowText: cells.map(el => this.textOf(el)).join(' | '),
 
-            leagueText,
-            leagueLevel: leagueMatch ? Number(leagueMatch[1]) : null,
-            leagueSkill: leagueMatch ? Number(leagueMatch[2]) : null,
+            leagueText: leagueLink ? this.textOf(leagueLink) : '',
+            leagueLevel: vip.first,
+            leagueSkill: vip.second,
 
-            teamText,
+            teamText: this.textOf(rowEl.querySelector('.alt-tm a')),
 
-            gamesPlayed: games.played,
-            gamesPossible: games.possible,
+            gamesPlayed: games.first,
+            gamesPossible: games.second,
 
-            starts: this.toNumber(startsText),
+            // Direct numeric cell after games; minutes is the numeric cell
+            // before `.alt-pct` (the substitute-appearances column between
+            // starts and minutes is skipped by anchoring on `.alt-pct`).
+            starts: this.toNumber(cellText(gamesIdx + 1)),
+            minutes: this.toNumber(cellText(pctIdx - 1)),
+            minutesPct: this.parseMinutesPct(cells[pctIdx]),
 
-            minutes: minutes.minutes,
-            minutesPct: minutes.minutesPct,
-
-            goals: this.toNumber(goalsText),
-            assists: this.toNumber(assistsText)
+            goals: this.toNumber(cellText(pctIdx + 1)),
+            assists: this.toNumber(cellText(pctIdx + 2))
         };
+
+        if (!row.leagueText && row.gamesPlayed == null && row.minutesPct == null) return null;
+
+        return row;
     },
 
-    parseAiStatRow(tr, season) {
-        const cells = [...tr.querySelectorAll('td, th')]
-            .map(td => this.normalizeText(td.innerText || td.textContent || ''));
+    // fm2026 season cards: heading chip carries the season skill when the
+    // season is in the skill («в скилле N»); «не в скилле» cards and the
+    // aggregate `.alt-sum` row are excluded from rows/skill lists.
+    parseSeasonCards(doc) {
+        const seasonSkills = [];
+        const rows = [];
 
-        return this.parseStatCells(cells, season);
-    },
+        doc.querySelectorAll('.alt-car').forEach(card => {
+            const titleEl = card.querySelector('.alt-sh .mint-card__title');
+            if (!titleEl) return;
 
+            const headingClone = titleEl.cloneNode(true);
+            headingClone.querySelectorAll('.mint-chip').forEach(chip => chip.remove());
+            const headingText = this.textOf(headingClone);
 
-    parseSeasonHeader(text) {
-        const clean = this.normalizeText(text);
-        const isCurrent = /текущ/i.test(clean);
+            const season = this.parseSeasonHeading(
+                /текущ/i.test(this.textOf(card.querySelector('.alt-sh')))
+                    ? `${headingText} текущий`
+                    : headingText
+            );
+            if (!season) return;
 
-        const range = clean.match(/^Сезон\s+(\d{4})\s*\/\s*(\d{4})/i);
-
-        if (range) {
-            return {
-                label: `Сезон ${range[1]}/${range[2]}`,
-                startYear: Number(range[1]),
-                endYear: Number(range[2]),
-                actualYear: Number(range[2]),
-                seasonYear: Number(range[2]),
-                isCurrent
-            };
-        }
-
-        const single = clean.match(/^Сезон\s+(\d{4})/i);
-
-        if (single) {
-            return {
-                label: `Сезон ${single[1]}`,
-                startYear: Number(single[1]),
-                endYear: Number(single[1]),
-                actualYear: Number(single[1]),
-                seasonYear: Number(single[1]),
-                isCurrent
-            };
-        }
-
-        return null;
-    },
-
-    parseSeasonStatRows(doc) {
-        const result = [];
-
-        let currentSeason = null;
-
-        [...doc.body.querySelectorAll('*')].forEach(el => {
-            const text = this.normalizeText(el.innerText || el.textContent || '');
-
-            const seasonHeader = text.length < 120
-                ? this.parseSeasonHeader(text)
+            const chipText = this.textOf(titleEl.querySelector('.mint-chip'));
+            const chipMatch = !/не в скилле/i.test(chipText)
+                ? chipText.match(/в скилле\s*([0-9]+(?:[.,][0-9]+)?)/i)
                 : null;
-
-            if (seasonHeader) {
-                currentSeason = seasonHeader;
-                return;
+            if (chipMatch) {
+                seasonSkills.push({
+                    season: headingText,
+                    skill: Number(chipMatch[1].replace(',', '.'))
+                });
             }
 
-            // 2026 redesign renamed the stat table class from `ai_stat`
-            // (underscore) to `ai-stat` (hyphen); match both spellings.
-            if (el.matches && el.matches('table.ai_stat, table.ai-stat')) {
-                [...el.querySelectorAll('tr')]
-                    .map(tr => this.parseAiStatRow(tr, currentSeason))
-                    .filter(Boolean)
-                    .forEach(row => {
-                        result.push(row);
-                    });
-            }
+            card.querySelectorAll('.mint-table.alt-st-t > .mint-row:not(.alt-sum)')
+                .forEach(rowEl => {
+                    const row = this.parseSeasonRow(rowEl, season);
+                    if (row) rows.push(row);
+                });
         });
 
-        return result;
+        return { seasonSkills, rows };
     },
 
     getPracticeStatus(age, minutes) {
@@ -20018,14 +21119,13 @@ const SLFAlterLayer = {
 
 
 // >>> src/modules/transfer-analyzer/transfer-market-analyzer.js
-// 14. Transfer Market Analyzer
+// 14. Transfer Market Analyzer — FMX market adapter (FS-525)
 // ============================================================
 
 const TransferMarketAnalyzer = {
-    analysisCacheKey: 'slf_transfer_analysis_row_cache_v1',
-    analysisCacheTtlMs: 1000 * 60 * 60 * 24 * 14,
-    marketBaseline: null,
-    marketBaselinePromise: null,
+    // Live-only parallel analysis run guard (dissolved from compact-MKT).
+    slfLiveAnalysisRunning: false,
+    slfLiveAnalysisRunId: 0,
 
     start() {
         if (!this.isPage()) return;
@@ -20049,17 +21149,6 @@ const TransferMarketAnalyzer = {
         debugLog('[SLF Transfer Analyzer] mount on transfers.php');
 
         this.addToolbar();
-
-        if (this.isHistoryPage()) {
-            this.hydrateHistoryFromVps()
-                .catch(error => console.warn('[SLF Transfer History] VPS hydrate failed', error));
-            return;
-        }
-
-        this.renderCachedRows();
-        this.loadMarketBaseline()
-            .then(() => this.renderCachedRows())
-            .catch(error => console.warn('[SLF Transfer Analyzer] market baseline load failed', error));
     },
 
 
@@ -20084,9 +21173,9 @@ const TransferMarketAnalyzer = {
     addToolbar() {
         if (document.getElementById('slf-transfer-analyzer-toolbar')) return;
 
-        const table = this.findTransferTable();
+        const root = this.findTransferTable();
 
-        if (!table) {
+        if (!root || !root.parentNode) {
             console.warn('[SLF Transfer Analyzer] transfer table not found');
             return;
         }
@@ -20107,119 +21196,229 @@ const TransferMarketAnalyzer = {
             flex-wrap:wrap;
         `;
 
-        const historyMode = this.isHistoryPage();
-
-        if (historyMode) {
-            toolbar.innerHTML = `
-                <b style="color:#7cff7c;">SLF Transfer Analyzer</b> <span style="color:#888;">history VPS sync</span>
-                <button id="slf-transfer-analyze-visible">Анализировать видимых</button>
-                <button id="slf-transfer-reset-order">Сброс порядка</button>
-                <span id="slf-transfer-status" style="color:#aaa;"></span>
-            `;
-
-            table.parentNode.insertBefore(toolbar, table);
-            document.getElementById('slf-transfer-analyze-visible').onclick = () => this.analyzeVisibleRows();
-            document.getElementById('slf-transfer-reset-order').onclick = () => this.resetOrder();
-            this.ensureAnalysisHeader(table);
-            this.setStatus('History: простой VPS sync UI. MKT/N/details отключены.');
-            return;
-        }
-
         toolbar.innerHTML = `
-            <b style="color:#7cff7c;">SLF Transfer Analyzer</b> <span style="color:#888;">${historyMode ? 'history collector' : '2-row compact'}</span>
-            <button id="slf-transfer-analyze-visible" title="${historyMode ? 'Анализирует видимые состоявшиеся трансферы, хеширует события и отправляет completed_transfer записи на VPS.' : 'Догружает только недостающие TM/SLF данные. Уже найденное берётся из cache.'}">Анализировать видимых</button>
+            <b style="color:#7cff7c;">SLF Transfer Analyzer</b> <span style="color:#888;">2-row compact</span>
+            <button id="slf-transfer-analyze-visible" title="Live-анализ видимых строк: параллельно догружает TM/SLF данные без persistent cache.">Анализировать видимых</button>
             <button id="slf-transfer-sort-score" title="Сортировка по общей оценке анализатора: зелёные маркеры и сильные SLF/TM сигналы выше, красные риски ниже. Retired/skip всегда просаживают score.">★ score ↓</button>
             <button id="slf-transfer-sort-delta" title="Сортировка по разнице alter.php: ИТОГ минус текущий скилл. Чем больше плюс, тем выше игрок.">SLF Δ ↓</button>
             <button id="slf-transfer-sort-min" title="Сортировка по % минут в текущем сезоне SLF alter.php. Сначала игроки, которые реально играют сейчас.">min% ↓</button>
-            <button id="slf-transfer-sort-talent" title="Сортировка по сигналу повышения таланта: лига выше таланта + 40%+ минут. Текущий сезон важнее старых сезонов.">T-up ↓</button>
             <button id="slf-transfer-sort-tm-desc" title="Сортировка по актуальной TM-стоимости от дорогих к дешёвым. Для Retired берётся 0 как текущая ценность, старая цена остаётся только справкой.">TM € ↓</button>
-            <button id="slf-transfer-sort-mkt-bargain" title="Сортировка по рыночной выгоде MKT относительно p75: сильнее ниже p75 выше в списке.">MKT bargain ↓</button>
-            <button id="slf-transfer-sort-mkt-overpriced" title="Сортировка по переплате MKT относительно p75: сильнее выше p75 выше в списке.">MKT overpriced ↓</button>
             <button id="slf-transfer-reset-order" title="Вернуть исходный порядок строк на странице.">Сброс порядка</button>
             <button id="slf-transfer-clear-cache" title="Очистить TM + SLF alter cache. После этого анализ заново пройдёт игроков на странице.">Сброс cache</button>
             <span id="slf-transfer-status" style="color:#aaa;"></span>
         `;
 
-        table.parentNode.insertBefore(toolbar, table);
+        root.parentNode.insertBefore(toolbar, root);
 
         document.getElementById('slf-transfer-analyze-visible').onclick = () => this.analyzeVisibleRows();
         document.getElementById('slf-transfer-sort-score').onclick = () => this.sortByDataset('slfAnalyzerScore', 'desc', 'score');
         document.getElementById('slf-transfer-sort-delta').onclick = () => this.sortByDataset('slfSkillDelta', 'desc', 'SLF Δ');
         document.getElementById('slf-transfer-sort-min').onclick = () => this.sortByDataset('slfMinutesPct', 'desc', 'min%');
-        document.getElementById('slf-transfer-sort-talent').onclick = () => this.sortByDataset('slfTalentUp', 'desc', 'T-up');
         document.getElementById('slf-transfer-sort-tm-desc').onclick = () => this.sortByTmValue('desc');
-        document.getElementById('slf-transfer-sort-mkt-bargain').onclick = () => this.sortByDataset('slfMktBargain', 'desc', 'MKT bargain');
-        document.getElementById('slf-transfer-sort-mkt-overpriced').onclick = () => this.sortByDataset('slfMktOverpriced', 'desc', 'MKT overpriced');
         document.getElementById('slf-transfer-reset-order').onclick = () => this.resetOrder();
         document.getElementById('slf-transfer-clear-cache').onclick = () => {
             TMEnrichmentLayer.clearCache();
             SLFAlterLayer.clearCache();
-            this.clearAnalysisCache();
+            try {
+                localStorage.removeItem('slf_transfer_analysis_row_cache_v1');
+            } catch (e) {
+                // Legacy key removal is best-effort; live layers already cleared.
+            }
             this.setStatus('TM/SLF/analysis cache очищен.');
         };
 
-        this.ensureAnalysisHeader(table);
         this.setStatus('Готов к анализу.');
     },
 
 
-    parseRow(tr, index, map) {
-        const text = this.normalizeText(tr.innerText);
-        const lower = text.toLowerCase();
+    parseRow(rowEl, index) {
+        if (!rowEl || typeof rowEl.querySelector !== 'function') return null;
 
+        const text = this.normalizeText(rowEl.textContent || '');
         if (!text) return null;
 
-        if (
-            lower.includes('амплуа') &&
-            (
-                lower.includes('фамилия') ||
-                lower.includes('имя')
-            )
-        ) {
-            return null;
+        const col = name => rowEl.querySelector(`[data-col="${name}"]`);
+        const colText = name => this.normalizeText(col(name)?.textContent || '');
+        const buildUrl = path => typeof buildSlfUrl === 'function'
+            ? buildSlfUrl(path)
+            : path;
+
+        const playerLink = typeof this.findPlayerLinkInRow === 'function'
+            ? this.findPlayerLinkInRow(rowEl)
+            : null;
+
+        let playerId = playerLink
+            ? this.playerIdFromHref(playerLink.getAttribute('href') || '')
+            : '';
+
+        if (!playerId) {
+            const alterLink = col('real')?.querySelector('a[href*="alter.php"]');
+            if (alterLink) playerId = this.playerIdFromHref(alterLink.getAttribute('href') || '');
         }
-
-        const cells = [...tr.querySelectorAll('td')];
-
-        if (cells.length < 4) return null;
-
-        const getCell = idx => idx == null ? null : cells[idx] || null;
-        const getText = idx => this.normalizeText(getCell(idx)?.innerText || '');
-
-        const playerLink = this.findPlayerLinkInRow(tr);
-
-        if (!playerLink) return null;
-
-        const href = playerLink.getAttribute('href') || '';
-        const idFromHref = (href.match(/id=(\d+)/) || [])[1];
-
-        const idText = getText(map.id);
-        const idFromCell = (idText.match(/\d{4,}/) || [])[0];
-        const idFromRowStart = (text.match(/^(\d{4,})/) || [])[1];
-
-        const playerId = idFromHref || idFromCell || idFromRowStart;
 
         if (!playerId) return null;
 
-        const linkTitle = this.normalizeText(playerLink.getAttribute('title') || '');
-        const linkText = this.normalizeText(playerLink.textContent || '');
+        const playerUrl = buildUrl(`/player.php?action=view&id=${encodeURIComponent(playerId)}`);
 
-        const name = this.cleanPlayerName(linkTitle || linkText || getText(map.name));
-        const priceInfo = this.parseTransferPriceCellInfo(tr, map);
+        // Transfer identity: row id `tl-<id>` cross-checked with the
+        // actions-cell goto link (`transfer_id`).
+        const rowTransferId = (/^tl-(\d+)$/.exec(String(rowEl.id || '')) || [])[1] || '';
+        const detailAnchor = col('actions')?.querySelector('a.fmx-goto') || null;
+        const hrefTransferId = detailAnchor
+            ? this.transferIdFromHref(detailAnchor.getAttribute('href') || '')
+            : '';
+        const transferId = rowTransferId || hrefTransferId || '';
+        if (rowTransferId && hrefTransferId && rowTransferId !== hrefTransferId &&
+            typeof debugLog === 'function') {
+            debugLog('[SLF Transfer Analyzer] transfer id mismatch, canonicalizing to row id', {
+                rowTransferId,
+                hrefTransferId
+            });
+        }
+        // Canonical URL always from the verified id, never the raw anchor href.
+        const transferDetailUrl = transferId
+            ? buildUrl(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`)
+            : '';
+
+        // Name: anchor .wide_format, then .mobile_format, then anchor
+        // text, then the [data-col="name"] cell text (minus .flags/img
+        // and the .fmx-today/.fmx-pin decorations, which live in sibling
+        // .wide_format spans on live rows).
+        // Parsed independently of anchor presence so the alter-link
+        // fallback ([data-col="real"]) still yields a name. NEVER the
+        // anchor title (it is the club on FMX rows).
+        let name = '';
+        if (playerLink) {
+            name = this.cleanPlayerName(
+                this.normalizeText(playerLink.querySelector('.wide_format')?.textContent || '') ||
+                this.normalizeText(playerLink.querySelector('.mobile_format')?.textContent || '') ||
+                this.normalizeText(playerLink.textContent || '')
+            );
+        }
+        if (!name) {
+            const nameCell = col('name');
+            let cellText = '';
+            if (nameCell && typeof nameCell.cloneNode === 'function') {
+                const clone = nameCell.cloneNode(true);
+                clone.querySelectorAll?.('.flags, img, .fmx-pin, .fxm-pin, .fmx-today').forEach(el => el.remove?.());
+                const wideText = this.normalizeText(clone.querySelector?.('.wide_format')?.textContent || '');
+                if (wideText) {
+                    cellText = wideText;
+                } else {
+                    const mobileText = this.normalizeText(clone.querySelector?.('.mobile_format')?.textContent || '');
+                    clone.querySelectorAll?.('.mobile_format').forEach(el => el.remove?.());
+                    cellText = this.normalizeText(clone.textContent || '') || mobileText;
+                }
+            } else if (nameCell) {
+                cellText = nameCell.textContent || '';
+            }
+            name = this.cleanPlayerName(this.normalizeText(cellText));
+        }
+
+        // Original index: captured once, never redefined by a re-parse
+        // after sorting has moved the row in the DOM.
+        let storedOriginalIndex = null;
+        if (rowEl.__slfOriginalIndexOnce != null &&
+            Number.isFinite(Number(rowEl.__slfOriginalIndexOnce))) {
+            storedOriginalIndex = Number(rowEl.__slfOriginalIndexOnce);
+        } else if (rowEl.dataset && rowEl.dataset.slfOriginalIndex !== undefined &&
+            rowEl.dataset.slfOriginalIndex !== '' &&
+            Number.isFinite(Number(rowEl.dataset.slfOriginalIndex))) {
+            storedOriginalIndex = Number(rowEl.dataset.slfOriginalIndex);
+        }
+        const originalIndex = storedOriginalIndex != null ? storedOriginalIndex : index;
+
+        const posCell = col('pos');
+        const positions = [];
+        const addPositions = value => {
+            for (const pos of this.parsePositions(value)) {
+                if (!positions.includes(pos)) positions.push(pos);
+            }
+        };
+        if (posCell) {
+            posCell.querySelectorAll('b').forEach(el => addPositions(el.textContent || ''));
+            posCell.querySelectorAll('.extra_position').forEach(el => addPositions(el.textContent || ''));
+        } else {
+            addPositions(colText('pos'));
+        }
+
+        const ageCell = col('age');
+        const ageSpan = ageCell?.querySelector('span[title]');
+        const age = this.parseNumber(ageSpan ? (ageSpan.textContent || '') : colText('age'));
+
+        const talent = this.parseNumber(colText('talent'));
+
+        const skillCell = col('skill');
+        const scoutSkill = this.parseNumber(
+            this.normalizeText(skillCell?.querySelector('.fmx-rating')?.textContent || '') ||
+            colText('skill')
+        );
+
+        const potCell = col('pot');
+        const potImg = potCell?.querySelector('img[src*="/potencial/"]') || null;
+        const potLevelMatch = (potImg?.getAttribute('src') || '').match(/potencial\/(\d+)/);
+        const potentialLevel = potLevelMatch ? Number(potLevelMatch[1]) : null;
+        const potentialText = this.normalizeText(
+            potCell?.querySelector('[title]')?.getAttribute('title') ||
+            potImg?.getAttribute('title') ||
+            ''
+        );
+
+        const club = this.normalizeText(
+            col('club')?.querySelector('a')?.textContent || colText('club')
+        );
+
+        const priceInfo = this.parseTransferPriceCellInfo(rowEl);
+
+        const betsCell = col('bets');
+        const betsCountEl = betsCell?.querySelector('.fmx-bets__count') || null;
+        const slfBids = this.parseNumber(
+            betsCountEl ? (betsCountEl.textContent || '') : colText('bets')
+        );
+
+        const dateCell = col('date');
+        const endDateText = this.normalizeText(
+            dateCell?.querySelector('.wide_format')?.textContent || ''
+        ) || this.normalizeText(dateCell?.textContent || '');
+
+        const tmAnchor = col('tm')?.querySelector('a.fmx-tmv') ||
+            col('tm')?.querySelector('a[href*="transfermarkt"]') || null;
+        let tmUrl = '';
+        if (tmAnchor) {
+            try {
+                const url = new URL(tmAnchor.getAttribute('href') || '', 'https://slf.fm');
+                const host = url.hostname.toLowerCase();
+                if ((host === 'transfermarkt.com' || host.endsWith('.transfermarkt.com')) &&
+                    url.pathname.includes('/spieler/')) {
+                    tmUrl = url.toString();
+                }
+            } catch (error) {
+                tmUrl = '';
+            }
+        }
+        const tmDisplayedValueEur = tmAnchor
+            ? (this.parseMoney(tmAnchor.querySelector('.fmx-tmv__num')?.textContent || '') ||
+               this.parseMoney(tmAnchor.getAttribute('title') || '') ||
+               0)
+            : 0;
 
         const row = {
-            rowEl: tr,
-            originalIndex: index,
+            rowEl,
+            originalIndex,
             playerId: String(playerId),
-            playerUrl: buildSlfUrl(`/player.php?action=view&id=${encodeURIComponent(playerId)}`),
+            playerUrl,
+            transferId,
+            transferDetailUrl,
 
             name,
-            positions: this.parsePositions(getText(map.pos) || text),
+            positions: positions.slice(0, 3),
 
-            age: this.parseNumber(getText(map.age)),
-            talent: this.parseNumber(getText(map.talent)),
-            potentialText: getText(map.potential),
-            scoutSkill: this.parseNumber(getText(map.scoutSkill)),
+            age,
+            talent,
+            potentialLevel,
+            potentialText,
+            scoutSkill,
+            club,
 
             slfPriceText: priceInfo.priceText,
             slfPriceCellText: priceInfo.rawText,
@@ -20230,16 +21429,23 @@ const TransferMarketAnalyzer = {
             nominalBase: priceInfo.nominalBase,
             slfPriceSource: priceInfo.source,
             slfPriceCellIndex: priceInfo.cellIndex,
-            slfBids: this.parseNumber(getText(map.bids)),
-            endDateText: getText(map.endDate),
+            slfBids,
+            endDateText,
 
-            tmUrl: '',
+            tmUrl,
+            tmDisplayedValueEur,
             tmProfile: null,
-            tmValueEur: 0
+            tmValueEur: 0,
+            slfAlter: null
         };
 
-        tr.dataset.slfOriginalIndex = String(index);
-        tr.dataset.slfPlayerId = row.playerId;
+        rowEl.__slfOriginalIndexOnce = originalIndex;
+        if (rowEl.dataset) {
+            if (rowEl.dataset.slfOriginalIndex === undefined || rowEl.dataset.slfOriginalIndex === '') {
+                rowEl.dataset.slfOriginalIndex = String(originalIndex);
+            }
+            rowEl.dataset.slfPlayerId = row.playerId;
+        }
 
         return row;
     },
@@ -20272,112 +21478,100 @@ const TransferMarketAnalyzer = {
     },
 
 
-    renderCachedRows() {
-        const rows = this.parseVisibleRows();
+    async analyzeVisibleRows() {
+        if (this.slfLiveAnalysisRunning) {
+            this.setStatus('Live анализ уже выполняется. Дождись завершения текущего прохода.');
+            return;
+        }
 
-        if (!rows.length) return;
+        const runId = Number(this.slfLiveAnalysisRunId || 0) + 1;
+        this.slfLiveAnalysisRunId = runId;
+        this.slfLiveAnalysisRunning = true;
+        const analyzeButton = document.getElementById('slf-transfer-analyze-visible');
+        const originalAnalyzeButtonText = analyzeButton ? analyzeButton.textContent : '';
+        if (analyzeButton) {
+            analyzeButton.disabled = true;
+            analyzeButton.textContent = 'Анализ идет...';
+        }
 
-        let rendered = 0;
+        const isCurrentRun = () => this.slfLiveAnalysisRunId === runId;
+        let analyzed = 0;
+        let errors = 0;
 
-        rows.forEach(row => {
-            const analysisCached = this.getCachedAnalysis(row);
-
-            if (analysisCached && this.applyCachedAnalysis(row, analysisCached)) {
-                rendered++;
+        try {
+            const rows = this.parseVisibleRows?.() || [];
+            if (!rows.length) {
+                this.setStatus('Игроки не найдены.');
                 return;
             }
 
-            const tmCached = TMEnrichmentLayer.peekBySlfPlayerId(row.playerId);
-            const alterCached = SLFAlterLayer.peekByPlayerId(row.playerId);
-
-            if (!tmCached && !alterCached) return;
-
-            const tmResult = tmCached || {
-                playerId: row.playerId,
-                slfUrl: row.playerUrl,
-                tmUrl: '',
-                tmProfile: null,
-                error: 'not_cached'
+            const concurrency = 3;
+            const runMemory = new Map();
+            let done = 0;
+            const total = rows.length;
+            const loadPlayerData = row => {
+                const playerId = String(row?.playerId || '').trim();
+                if (!playerId) return Promise.resolve({ tmResult: null, slfAlter: null, tmError: null, slfError: null });
+                if (!runMemory.has(playerId)) {
+                    runMemory.set(playerId, Promise.allSettled([
+                        TMEnrichmentLayer.getBySlfPlayerId(playerId),
+                        SLFAlterLayer.getByPlayerId(playerId)
+                    ]).then(([tmSettled, slfSettled]) => ({
+                        tmResult: tmSettled.status === 'fulfilled' ? tmSettled.value : null,
+                        slfAlter: slfSettled.status === 'fulfilled' ? slfSettled.value : null,
+                        tmError: tmSettled.status === 'rejected' ? tmSettled.reason : null,
+                        slfError: slfSettled.status === 'rejected' ? slfSettled.reason : null
+                    })));
+                }
+                return runMemory.get(playerId);
             };
 
-            row.tmUrl = tmResult.tmUrl || '';
-            row.tmProfile = tmResult.tmProfile || null;
-            row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-            row.slfAlter = alterCached || null;
-
-            this.renderRowBadge(row, tmResult, alterCached || null);
-            rendered++;
-        });
-
-        if (rendered) {
-            this.setStatus(`Из cache показано: ${rendered}. Нажми анализ, чтобы догрузить недостающее.`);
-        }
-    },
-
-
-    async analyzeVisibleRows() {
-        if (this.isHistoryPage()) {
-            await this.analyzeHistoryVisibleRows();
-            return;
-        }
-
-        const rows = this.parseVisibleRows();
-
-        if (!rows.length) {
-            this.setStatus('Игроки не найдены.');
-            return;
-        }
-
-        this.setStatus(`Найдено строк: ${rows.length}. Анализ...`);
-        await this.loadMarketBaseline();
-
-        for (let i = 0; i < rows.length; i++) {
-            const row = rows[i];
-
-            const analysisCached = this.getCachedAnalysis(row);
-
-            if (analysisCached && this.applyCachedAnalysis(row, analysisCached)) {
-                this.setStatus(`Cache ${i + 1}/${rows.length}: ${row.name || row.playerId}`);
-                continue;
-            }
-
-            const tmCached = TMEnrichmentLayer.peekBySlfPlayerId(row.playerId);
-            const alterCached = SLFAlterLayer.peekByPlayerId(row.playerId);
-            const fromCache = !!tmCached && !!alterCached;
-
-            this.setStatus(`${fromCache ? 'Cache' : 'Анализ'} ${i + 1}/${rows.length}: ${row.name || row.playerId}`);
-
-            if (!fromCache) {
-                this.renderLoadingBadge(row);
-            }
-
-            try {
-                const tmResult = tmCached || await TMEnrichmentLayer.getBySlfPlayerId(row.playerId);
-
-                let slfAlter = alterCached || null;
-
-                if (!slfAlter) {
-                    try {
-                        slfAlter = await SLFAlterLayer.getByPlayerId(row.playerId);
-                    } catch (alterError) {
-                        console.warn('[SLF Transfer Analyzer] alter.php failed', row.playerId, alterError);
-                    }
+            const analyzeOne = async row => {
+                if (!isCurrentRun()) return;
+                this.renderLoadingBadge?.(row);
+                try {
+                    const result = await loadPlayerData(row);
+                    if (!isCurrentRun()) return;
+                    const tmResult = result.tmResult || { playerId: row.playerId, slfUrl: row.playerUrl, tmUrl: '', tmProfile: null, error: result.tmError ? 'tm_failed' : 'empty_enrichment' };
+                    const slfAlter = result.slfAlter || null;
+                    row.tmUrl = tmResult.tmUrl || row.tmUrl || '';
+                    row.tmProfile = tmResult.tmProfile || null;
+                    row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
+                    row.slfAlter = slfAlter;
+                    this.renderRowBadge?.(row, tmResult, slfAlter);
+                    analyzed++;
+                } catch (error) {
+                    errors++;
+                    console.error('[SLF Transfer Analyzer] row failed', row, error);
+                    if (isCurrentRun()) this.renderErrorBadge?.(row, error);
+                } finally {
+                    done++;
+                    if (isCurrentRun() && (done === total || done % 3 === 0)) this.setStatus(`Live ${done}/${total}: analyzed ${analyzed}, errors ${errors}`);
                 }
+            };
 
-                row.tmUrl = tmResult.tmUrl || '';
-                row.tmProfile = tmResult.tmProfile || null;
-                row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-                row.slfAlter = slfAlter;
+            const mapLimit = async (items, limit, worker) => {
+                let cursor = 0;
+                const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+                    while (cursor < items.length && isCurrentRun()) await worker(items[cursor++]);
+                });
+                await Promise.all(workers);
+            };
 
-                this.renderRowBadge(row, tmResult, slfAlter);
-                this.saveRowAnalysis(row, tmResult, slfAlter);
-            } catch (e) {
-                console.error('[SLF Transfer Analyzer] row failed', row, e);
-                this.renderErrorBadge(row, e);
+            this.setStatus(`Live анализ: ${total} игроков, parallel ${concurrency}...`);
+            await mapLimit(rows, concurrency, analyzeOne);
+
+            if (isCurrentRun()) {
+                if (typeof this.refreshVisibleRankBadges === 'function') this.refreshVisibleRankBadges();
+                this.setStatus(`Готово live: ${total} игроков · analyzed ${analyzed} · errors ${errors}`);
+            }
+        } finally {
+            this.slfLiveAnalysisRunning = false;
+            if (analyzeButton) {
+                analyzeButton.disabled = false;
+                analyzeButton.textContent = originalAnalyzeButtonText || 'Анализировать видимых';
             }
         }
-
-        this.setStatus(`Готово: ${rows.length} игроков. Из cache используется всё, что уже было сохранено.`);
     },
 
 
@@ -20397,9 +21591,11 @@ const TransferMarketAnalyzer = {
 
 
 // >>> src/modules/transfer-analyzer/transfer-table-locator.js
-// Transfer Table Locator
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
+// Transfer Table Locator — FMX market adapter (FS-525).
+// Single FMX path for the live fm2026 v2 layout: `.fmx-rows.fmx-market`
+// root with direct `.fmx-row.fmx-tmarket` children and `span[data-col]`
+// cells. Legacy table scoring/header detection removed.
+// Assigned onto the TransferMarketAnalyzer facade.
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     TransferMarketAnalyzer.stage1TableLocatorApplied = true;
@@ -20413,302 +21609,119 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     isPage() {
-        // Transfer detail pages are not list/analysis pages.
-        // Do not mount analyzer UI, hydration, tooltips, observers or requests there.
-        return location.pathname.includes('/transfers.php') && !this.isTransferDetailPage();
+        // Exact market route only. Detail pages (action=view) and the
+        // removed history surface (action=history) are not market pages.
+        // Other transfers subpages (offers/requests, .mint-table) are
+        // additionally excluded by requiring the FMX market root in
+        // findTransferTable()/mount().
+        if (!location.pathname.endsWith('/transfers.php')) return false;
+        if (this.isTransferDetailPage()) return false;
+        if (new URLSearchParams(location.search).get('action') === 'history') return false;
+        return true;
     },
 
-    isHistoryPage() {
-        return location.pathname.includes('/transfers.php') &&
-            !this.isTransferDetailPage() &&
-            new URLSearchParams(location.search).get('action') === 'history';
+    findTransferTable(doc = document) {
+        if (!doc || typeof doc.querySelector !== 'function') return null;
+        return doc.querySelector('.fmx-rows.fmx-market') || null;
     },
 
-    isWrapperTable(table) {
-        if (!table) return true;
+    marketRowElements(root) {
+        if (!root) return [];
 
-        const id = String(table.id || '').toLowerCase();
-        const cls = String(table.className || '').toLowerCase();
+        const isMarketRow = el => !!el && !!el.classList &&
+            el.classList.contains('fmx-row') && el.classList.contains('fmx-tmarket');
 
-        if (id === 'globalcontent') return true;
-        if (cls.includes('game-ui__background')) return true;
-
-        const nestedTables = table.querySelectorAll('table').length;
-        const rows = table.querySelectorAll('tr').length;
-
-        if (nestedTables >= 3 && rows > 20) return true;
-
-        return false;
-    },
-
-    getPlayerLinksIn(table) {
-        if (!table) return [];
-
-        return [...table.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
-    },
-
-    scoreTransferTable(table) {
-        if (!table || this.isWrapperTable(table)) return -999;
-
-        const text = this.normalizeLower(table.innerText);
-        const rows = [...table.querySelectorAll('tr')];
-        const playerLinks = this.getPlayerLinksIn(table);
-        const nestedTables = table.querySelectorAll('table').length;
-
-        const headerScore =
-            (text.includes('амплуа') ? 4 : 0) +
-            (text.includes('фамилия') || text.includes('имя') ? 4 : 0) +
-            (text.includes('цена') ? 3 : 0) +
-            (text.includes('тал') ? 1 : 0) +
-            (text.includes('воз') ? 1 : 0) +
-            (text.includes('пот') ? 1 : 0) +
-            (text.includes('дата') || text.includes('оконч') ? 1 : 0);
-
-        const playerScore = Math.min(playerLinks.length, 20) * 3;
-
-        const sizePenalty =
-            rows.length > 80 ? 20 :
-            rows.length > 40 ? 8 :
-            0;
-
-        const nestedPenalty =
-            nestedTables > 0 ? nestedTables * 2 : 0;
-
-        return headerScore + playerScore - sizePenalty - nestedPenalty;
-    },
-
-    findTransferTable() {
-        const tables = [...document.querySelectorAll('table')];
-
-        const candidates = tables
-            .map(table => ({
-                table,
-                score: this.scoreTransferTable(table),
-                rows: table.querySelectorAll('tr').length,
-                nested: table.querySelectorAll('table').length,
-                playerLinks: this.getPlayerLinksIn(table).length,
-                id: table.id || '',
-                cls: String(table.className || ''),
-                sample: this.normalizeLower(table.innerText).slice(0, 220)
-            }))
-            .filter(x => x.score > 0 && x.playerLinks > 0)
-            .sort((a, b) => b.score - a.score);
-
-        if (candidates.length) {
-            debugLog('[SLF Transfer Analyzer] findTransferTable', {
-                found: true,
-                selected: {
-                    score: candidates[0].score,
-                    rows: candidates[0].rows,
-                    nested: candidates[0].nested,
-                    playerLinks: candidates[0].playerLinks,
-                    id: candidates[0].id,
-                    sample: candidates[0].sample
-                },
-                candidates: candidates.slice(0, 5).map(x => ({
-                    score: x.score,
-                    rows: x.rows,
-                    nested: x.nested,
-                    playerLinks: x.playerLinks,
-                    id: x.id,
-                    sample: x.sample
-                }))
-            });
-
-            return candidates[0].table;
+        if (root.children) {
+            return [...root.children].filter(isMarketRow);
         }
 
-        const playerLinks = [...document.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
-
-        const tableMap = new Map();
-
-        playerLinks.forEach(a => {
-            let node = a;
-
-            while (node && node !== document.body) {
-                if (node.tagName && node.tagName.toLowerCase() === 'table') {
-                    if (!this.isWrapperTable(node)) {
-                        tableMap.set(node, (tableMap.get(node) || 0) + 1);
-                        break;
-                    }
-                }
-
-                node = node.parentElement;
-            }
-        });
-
-        const fallback = [...tableMap.entries()]
-            .map(([table, count]) => ({
-                table,
-                count,
-                rows: table.querySelectorAll('tr').length,
-                nested: table.querySelectorAll('table').length,
-                sample: this.normalizeLower(table.innerText).slice(0, 220)
-            }))
-            .filter(x => x.count >= 3)
-            .sort((a, b) => {
-                if (b.count !== a.count) return b.count - a.count;
-                return a.rows - b.rows;
-            });
-
-        const found = fallback[0]?.table || null;
-
-        debugLog('[SLF Transfer Analyzer] findTransferTable fallback', {
-            found: !!found,
-            fallback: fallback.slice(0, 5).map(x => ({
-                count: x.count,
-                rows: x.rows,
-                nested: x.nested,
-                sample: x.sample
-            }))
-        });
-
-        return found;
+        return [...root.querySelectorAll('.fmx-row.fmx-tmarket')]
+            .filter(el => el.parentNode === root);
     },
 
-    findHeaderRow(table) {
-        if (!table) return null;
+    isHiddenMarketRow(rowEl) {
+        if (!rowEl) return true;
+        if (rowEl.hidden) return true;
+        if (typeof rowEl.hasAttribute === 'function' && rowEl.hasAttribute('hidden')) return true;
 
-        return [...table.querySelectorAll('tr')].find(tr => {
-            const text = this.normalizeLower(tr.innerText);
+        const style = rowEl.style || null;
+        if (style && style.display === 'none') return true;
 
-            return text.includes('амплуа') &&
-                (
-                    text.includes('фамилия') ||
-                    text.includes('имя')
-                );
-        }) || null;
+        const styleAttr = typeof rowEl.getAttribute === 'function'
+            ? String(rowEl.getAttribute('style') || '')
+            : '';
+        return /display\s*:\s*none/i.test(styleAttr);
     },
 
-    ensureAnalysisHeader(table) {
-        const headerRow = this.findHeaderRow(table);
+    parseVisibleRows(doc = document) {
+        const root = this.findTransferTable(doc);
 
-        if (!headerRow) {
-            console.warn('[SLF Transfer Analyzer] header row not found');
-            return;
-        }
+        if (!root) return [];
 
-        if (headerRow.querySelector('.slf-transfer-analysis-header')) return;
-
-        const cell = document.createElement('td');
-        cell.className = 'slf-transfer-analysis-header';
-        cell.textContent = this.isHistoryPage() ? 'VPS' : 'TM анализ';
-        cell.style.cssText = `
-            color:#7cff7c;
-            font-weight:bold;
-            text-align:center;
-            min-width:${this.isHistoryPage() ? '80px' : '0'};
-            width:auto;
-            border-left:1px solid #444;
-            background:#202020;
-        `;
-
-        headerRow.appendChild(cell);
-    },
-
-    getHeaderMap(table) {
-        const headerRow = this.findHeaderRow(table);
-
-        const cells = headerRow
-            ? [...headerRow.querySelectorAll('td, th')].map(c => this.normalizeLower(c.innerText))
-            : [];
-
-        const find = (...needles) => {
-            const normalizedNeedles = needles.map(n => this.normalizeLower(n));
-
-            const idx = cells.findIndex(text => {
-                return normalizedNeedles.some(n => text.includes(n));
-            });
-
-            return idx >= 0 ? idx : null;
-        };
-
-        const map = {
-            id: find('#', 'id'),
-            pos: find('амплуа'),
-            name: find('фамилия', 'имя'),
-            club: find('команда', 'клуб'),
-            age: find('возраст', 'воз'),
-            talent: find('талант', 'тал'),
-            potential: find('потенциал', 'пот'),
-            scoutSkill: find('скилл', 'ск'),
-            price: find('цена', 'сумма'),
-            date: find('дата'),
-            fromClub: find('откуда'),
-            toClub: find('куда'),
-            transferSum: find('сумма'),
-            sellerManager: find('от кого'),
-            buyerManager: find('кому'),
-            transferType: find('тип'),
-            endDate: find('дата окончания', 'оконч'),
-            bids: find('предл', 'став')
-        };
-
-        debugLog('[SLF Transfer Analyzer] header map', {
-            cells,
-            map
-        });
-
-        return map;
-    },
-
-    parseVisibleRows() {
-        const table = this.findTransferTable();
-
-        if (!table) return [];
-
-        this.ensureAnalysisHeader(table);
-
-        const map = this.getHeaderMap(table);
-        const rows = [...table.querySelectorAll('tr')];
-
-        const parsed = rows
-            .map((tr, index) => this.parseRow(tr, index, map))
+        const parsed = this.marketRowElements(root)
+            .map((rowEl, index) => ({ rowEl, index }))
+            .filter(({ rowEl }) => !this.isHiddenMarketRow(rowEl))
+            .map(({ rowEl, index }) => this.parseRow(rowEl, index))
             .filter(Boolean);
 
-        debugLog('[SLF Transfer Analyzer] parseVisibleRows', parsed);
+        if (typeof debugLog === 'function') {
+            debugLog('[SLF Transfer Analyzer] parseVisibleRows', parsed);
+        }
 
         return parsed;
     },
 
-    findPlayerLinkInRow(tr) {
-        const links = [...tr.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
+    playerIdFromHref(value) {
+        const href = String(value || '');
+        if (!href) return '';
 
-        if (!links.length) return null;
+        try {
+            const url = new URL(href, 'https://slf.fm');
+            if (!/(?:player|alter)\.php$/i.test(url.pathname)) return '';
+            for (const key of ['id', 'player_id', 'playerId', 'player']) {
+                const candidate = url.searchParams.get(key);
+                if (/^\d+$/.test(candidate || '')) return candidate;
+            }
+            return '';
+        } catch (error) {
+            const m = href.match(/[?&](?:id|player_id|playerId|player)=(\d+)/i);
+            return m ? m[1] : '';
+        }
+    },
 
-        const scored = links
-            .map(a => {
-                const text = this.normalizeText(a.textContent || '');
-                const title = this.normalizeText(a.getAttribute('title') || '');
-                const href = a.getAttribute('href') || '';
-                const nameCandidate = title || text;
+    transferIdFromHref(value) {
+        const href = String(value || '');
+        if (!href) return '';
 
-                const hasLetters = /[A-Za-zА-Яа-яЁё]/.test(nameCandidate);
-                const hasSpace = /\s/.test(nameCandidate);
+        try {
+            const url = new URL(href, 'https://slf.fm');
+            if (url.pathname !== '/transfers.php') return '';
+            for (const key of ['transfer_id', 'transfer', 'tl']) {
+                const candidate = url.searchParams.get(key);
+                if (/^\d+$/.test(candidate || '')) return candidate;
+            }
+            const id = url.searchParams.get('id') || '';
+            return url.searchParams.get('action') === 'view' && /^\d+$/.test(id) ? id : '';
+        } catch (error) {
+            const m = href.match(/[?&](?:transfer_id|transfer|tl)=(\d+)/i);
+            return m ? m[1] : '';
+        }
+    },
 
-                let score = 0;
-                if (hasLetters) score += 5;
-                if (hasSpace) score += 2;
-                if (nameCandidate.length >= 3 && nameCandidate.length <= 40) score += 2;
-                if (href.includes('action=view')) score += 1;
+    findPlayerLinkInRow(rowEl) {
+        if (!rowEl || typeof rowEl.querySelector !== 'function') return null;
 
-                return { a, score, nameCandidate };
-            })
-            .sort((a, b) => b.score - a.score);
+        const nameCell = rowEl.querySelector('[data-col="name"]');
+        const inNameCell = nameCell
+            ? nameCell.querySelector('a[href*="player.php"]')
+            : null;
+        if (inNameCell) return inNameCell;
 
-        return scored[0].a;
+        const links = [...rowEl.querySelectorAll('a[href]')]
+            .filter(a => this.playerIdFromHref(a.getAttribute('href') || '') &&
+                /player\.php/i.test(a.getAttribute('href') || ''));
+
+        return links[0] || null;
     },
 
     cleanPlayerName(raw) {
@@ -20757,9 +21770,8 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
 
 // >>> src/modules/transfer-analyzer/transfer-money-parser.js
-// Transfer Money Parser
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
+// Transfer Money Parser — FMX price extraction (FS-525).
+// Assigned onto the TransferMarketAnalyzer facade.
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     TransferMarketAnalyzer.stage1MoneyParserApplied = true;
@@ -20825,116 +21837,56 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         return this.parseMoney(String(token || '').trim());
     },
 
-    extractSlfMoneyTokens(text, nominalMatch) {
-        const raw = String(text || '');
-        const re = /(\d+(?:[.,]\d+)?|\d{1,3}(?:\s\d{3})+)(?:\s*)([KКMМBБ])/gi;
-        const tokens = [];
-        let m;
+    // Direct FMX extraction: price from `[data-col="price"] > span[title]`
+    // (e.g. title="20.20M"), then cell text; nominal ratio from the
+    // separate `[data-col="nom"]` cell. Loan/TM values are never used.
+    parseTransferPriceCellInfo(rowEl) {
+        const empty = {
+            rawText: '',
+            priceText: '',
+            currentPrice: null,
+            secondaryPriceText: '',
+            secondaryPrice: null,
+            nominalRatio: null,
+            nominalBase: null,
+            source: 'not_found',
+            cellIndex: null
+        };
 
-        while ((m = re.exec(raw))) {
-            const token = m[0].trim();
-            const start = m.index;
-            const afterNominal = !nominalMatch || start >= nominalMatch.index + nominalMatch[0].length;
-            if (!afterNominal) continue;
+        if (!rowEl || typeof rowEl.querySelector !== 'function') return empty;
 
-            const value = this.parseSlfMoneyToken(token);
-            if (value) tokens.push({ token, value, start });
+        const priceCell = rowEl.querySelector('[data-col="price"]');
+        const rawText = this.normalizeText(priceCell?.textContent || '');
+
+        let titleSpan = null;
+        if (priceCell) {
+            titleSpan = priceCell.querySelector(':scope > span[title]') ||
+                [...priceCell.children || []].find(el =>
+                    String(el.tagName || '').toLowerCase() === 'span' && el.getAttribute('title')) ||
+                priceCell.querySelector('span[title]');
         }
 
-        return tokens;
-    },
+        const titleText = this.normalizeText(titleSpan?.getAttribute('title') || '');
+        const titlePrice = titleText ? this.parseMoney(titleText) : null;
+        const cellPrice = rawText ? this.parseMoney(rawText) : null;
+        const currentPrice = titlePrice || cellPrice || null;
 
-    looksLikeTransferPriceCell(text) {
-        const raw = this.normalizeText(text);
-        if (!raw) return false;
-        const hasNominal = /(?:^|\s)\d+(?:[.,]\d+)?\s*[HН](?=\s|$)/i.test(raw);
-        const hasMoney = /(\d+(?:[.,]\d+)?|\d{1,3}(?:\s\d{3})+)\s*[KКMМBБ]/i.test(raw);
-        return hasNominal && hasMoney;
-    },
-
-    findTransferPriceCell(tr, map) {
-        const cells = [...tr.querySelectorAll('td')];
-        if (!cells.length) return { cell: null, index: null, source: 'not_found' };
-
-        const hasNominalDomMarker = cell => !!cell.querySelector(
-            '[title="Кол-во номиналов"], [title*="Кол-во номиналов"], img[title="Кол-во номиналов"], img[title*="Кол-во номиналов"]'
-        );
-
-        const hasSlfCurrencyImg = cell => !!cell.querySelector(
-            'img[title="Внутренняя валюта"], img[title*="Внутренняя валюта"]'
-        );
-
-        const hasSlfMoneyText = text => /(?:\d+(?:[.,]\d+)?|\d{1,3}(?:\s\d{3})+)\s*[KКMМBБ]/i.test(text);
-
-        const candidates = cells
-            .map((cell, index) => {
-                const text = this.normalizeText(cell.innerText || cell.textContent || '');
-                const nominalDom = hasNominalDomMarker(cell);
-                const currencyImg = hasSlfCurrencyImg(cell);
-                const contentPattern = this.looksLikeTransferPriceCell(text);
-                const moneyText = hasSlfMoneyText(text);
-
-                // Strict preferred detector for the real "Цена" cell on active transfers:
-                // nominal marker title="Кол-во номиналов" + internal currency image.
-                const domPriceCell = nominalDom && currencyImg && moneyText;
-                const valid = domPriceCell || contentPattern;
-                if (!valid) return null;
-
-                let score = domPriceCell ? 200 : 100;
-                if (nominalDom) score += 60;
-                if (currencyImg) score += 60;
-                if (index === map?.price) score += 30;
-                if (/^\s*\d+(?:[.,]\d+)?\s*[HН]\s+\d/i.test(text)) score += 15;
-                if (cell.querySelector('a[href*="player.php"]')) score -= 80;
-                if (/^\d{4,}$/.test(text)) score -= 100;
-
-                return {
-                    cell,
-                    index,
-                    text,
-                    score,
-                    source: domPriceCell ? 'price_cell_nominal_title_currency_img' : 'price_cell_content_pattern'
-                };
-            })
-            .filter(Boolean)
-            .sort((a, b) => b.score - a.score);
-
-        if (candidates[0]) {
-            return { cell: candidates[0].cell, index: candidates[0].index, source: candidates[0].source };
-        }
-
-        const fallback = map?.price != null ? cells[map.price] : null;
-        if (fallback) {
-            const text = this.normalizeText(fallback.innerText || fallback.textContent || '');
-            if (hasSlfMoneyText(text) && !fallback.querySelector('a[href*="player.php"]')) {
-                return { cell: fallback, index: map.price, source: 'validated_header_price_cell' };
-            }
-        }
-
-        return { cell: null, index: null, source: 'not_found' };
-    },
-
-    parseTransferPriceCellInfo(tr, map) {
-        const found = this.findTransferPriceCell(tr, map);
-        const rawText = this.normalizeText(found.cell?.innerText || found.cell?.textContent || '');
-        const nominalMatch = rawText.match(/(?:^|\s)(\d+(?:[.,]\d+)?)\s*[HН](?=\s|$)/i);
-        const nominalRatio = nominalMatch ? Number(String(nominalMatch[1]).replace(',', '.')) : null;
-        const moneyTokens = this.extractSlfMoneyTokens(rawText, nominalMatch);
-        const current = moneyTokens[0] || null;
-        const secondary = moneyTokens[1] || null;
-        const currentPrice = current?.value || null;
-        const nominalBase = currentPrice && nominalRatio ? Math.round(currentPrice / nominalRatio) : null;
+        const nominalCell = rowEl.querySelector('[data-col="nom"]');
+        const nominalRatio = this.parseNominalRatio(nominalCell?.textContent || '');
+        const nominalBase = currentPrice && nominalRatio
+            ? Math.round(currentPrice / nominalRatio)
+            : null;
 
         return {
             rawText,
-            priceText: current?.token || rawText,
+            priceText: titlePrice ? titleText : (currentPrice ? rawText : ''),
             currentPrice,
-            secondaryPriceText: secondary?.token || '',
-            secondaryPrice: secondary?.value || null,
-            nominalRatio: Number.isFinite(nominalRatio) && nominalRatio > 0 ? nominalRatio : null,
+            secondaryPriceText: '',
+            secondaryPrice: null,
+            nominalRatio,
             nominalBase,
-            source: found.source,
-            cellIndex: found.index
+            source: titlePrice ? 'fmx_price_title' : (cellPrice ? 'fmx_price_cell_text' : 'not_found'),
+            cellIndex: null
         };
     },
 
@@ -20947,25 +21899,12 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             return {
                 value: fromPageParsed,
                 text: fromPageText || this.formatSlfMoneyShort(fromPageParsed),
-                source: row?.slfPriceSource || 'transfer_page_price_cell',
-                sourceLabel: row?.slfPriceSource === 'price_cell_content_pattern'
-                    ? 'ячейка Цена по DOM-паттерну H + SLF money'
-                    : 'текущая цена на странице',
+                source: row?.slfPriceSource || 'fmx_price_title',
+                sourceLabel: 'текущая цена на странице',
                 parsedDomCellValue: fromPageCellText || '',
                 nominalRatio: row?.nominalRatio ?? null,
                 nominalBase: row?.nominalBase ?? null,
                 secondaryPriceText: row?.slfSecondaryPriceText || ''
-            };
-        }
-
-        if (row?.completedTransfer && row?.salePrice) {
-            const value = Number(row.salePrice || 0);
-            return {
-                value,
-                text: row.salePriceText || this.formatSlfMoneyShort(value),
-                source: 'completed_transfer_row_price',
-                sourceLabel: 'финальная цена завершённого трансфера',
-                parsedDomCellValue: row.salePriceText || ''
             };
         }
 
@@ -20974,1044 +21913,13 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             text: '',
             source: 'not_found',
             sourceLabel: 'цена не распознана',
-            parsedDomCellValue: fromPageText || row?.salePriceText || ''
+            parsedDomCellValue: fromPageText || ''
         };
     },
 
     });
 }
 // <<< src/modules/transfer-analyzer/transfer-money-parser.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-analysis-cache.js
-// Transfer Analysis Cache
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.stage1AnalysisCacheApplied = true;
-
-    Object.assign(TransferMarketAnalyzer, {
-    loadAnalysisCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.analysisCacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveAnalysisCache(cache) {
-        try {
-            const entries = Object.entries(cache || {})
-                .filter(([, value]) => value && Number(value.savedAt || 0))
-                .sort((a, b) => Number(b[1].savedAt || 0) - Number(a[1].savedAt || 0))
-                .slice(0, 700);
-
-            localStorage.setItem(this.analysisCacheKey, JSON.stringify(Object.fromEntries(entries)));
-        } catch (e) {
-            console.warn('[SLF Transfer Analyzer] analysis cache save failed', e);
-        }
-    },
-
-    clearAnalysisCache() {
-        localStorage.removeItem(this.analysisCacheKey);
-    },
-
-    buildAnalysisCacheKeys(row, enriched) {
-        const keys = [];
-        const playerId = String(row?.playerId || enriched?.playerId || '').trim();
-        const tmId = String(enriched?.tmProfile?.tmId || row?.tmProfile?.tmId || '').trim();
-
-        if (playerId) keys.push(`slf:${playerId}`);
-        if (tmId) keys.push(`tm:${tmId}`);
-
-        return [...new Set(keys)];
-    },
-
-    getCachedAnalysis(row) {
-        const cache = this.loadAnalysisCache();
-        const keys = this.buildAnalysisCacheKeys(row, null);
-
-        for (const key of keys) {
-            const item = cache[key];
-            if (!item) continue;
-
-            const savedAt = Number(item.savedAt || 0);
-            if (!savedAt || Date.now() - savedAt > this.analysisCacheTtlMs) continue;
-
-            // 4.4.72: MKT must be based on alter.php final skill.
-            // Old row-analysis cache without finalSkill is intentionally ignored
-            // so pressing Analyze fetches/uses SLFAlterLayer instead of silently
-            // reusing current-skill based MKT output.
-            if (!item.slfAlter || item.slfAlter.finalSkill == null) continue;
-
-            return item;
-        }
-
-        return null;
-    },
-
-    saveRowAnalysis(row, enriched, slfAlter) {
-        if (!row?.playerId) return;
-
-        const cache = this.loadAnalysisCache();
-        const keys = this.buildAnalysisCacheKeys(row, enriched);
-        const item = {
-            schema: 'transfer_row_analysis_cache_v1',
-            savedAt: Date.now(),
-            playerId: String(row.playerId || ''),
-            name: row.name || '',
-            tmResult: enriched || null,
-            slfAlter: slfAlter || null,
-            row: {
-                playerId: String(row.playerId || ''),
-                playerUrl: row.playerUrl || '',
-                name: row.name || '',
-                positions: row.positions || [],
-                age: row.age ?? null,
-                talent: row.talent ?? null,
-                scoutSkill: row.scoutSkill ?? null,
-                slfPriceText: row.slfPriceText || row.salePriceText || '',
-                slfPriceCellText: row.slfPriceCellText || '',
-                slfPrice: row.slfPrice ?? row.salePrice ?? null,
-                slfSecondaryPriceText: row.slfSecondaryPriceText || '',
-                slfSecondaryPrice: row.slfSecondaryPrice ?? null,
-                nominalRatio: row.nominalRatio ?? null,
-                nominalBase: row.nominalBase ?? null,
-                slfPriceSource: row.slfPriceSource || ''
-            }
-        };
-
-        keys.forEach(key => {
-            cache[key] = item;
-        });
-
-        this.saveAnalysisCache(cache);
-    },
-
-    applyCachedAnalysis(row, cached) {
-        if (!row || !cached) return false;
-
-        const savedRow = cached.row || {};
-        row.tmUrl = cached.tmResult?.tmUrl || cached.tmResult?.tmProfile?.tmUrl || '';
-        row.tmProfile = cached.tmResult?.tmProfile || null;
-        row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-        row.slfAlter = cached.slfAlter || null;
-        row.slfPrice = row.slfPrice ?? savedRow.slfPrice ?? null;
-        row.slfPriceText = row.slfPriceText || savedRow.slfPriceText || '';
-        row.slfPriceCellText = row.slfPriceCellText || savedRow.slfPriceCellText || '';
-        row.slfSecondaryPriceText = row.slfSecondaryPriceText || savedRow.slfSecondaryPriceText || '';
-        row.slfSecondaryPrice = row.slfSecondaryPrice ?? savedRow.slfSecondaryPrice ?? null;
-        row.nominalRatio = row.nominalRatio ?? savedRow.nominalRatio ?? null;
-        row.nominalBase = row.nominalBase ?? savedRow.nominalBase ?? null;
-        row.slfPriceSource = row.slfPriceSource || savedRow.slfPriceSource || '';
-
-        this.renderRowBadge(row, cached.tmResult || null, cached.slfAlter || null);
-        return true;
-    },
-
-    });
-}
-// <<< src/modules/transfer-analyzer/transfer-analysis-cache.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-market-baseline.js
-// Transfer Market Baseline
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.stage1MarketBaselineApplied = true;
-
-    Object.assign(TransferMarketAnalyzer, {
-    loadMarketBaseline() {
-        if (this.marketBaseline) return Promise.resolve(this.marketBaseline);
-        if (this.marketBaselinePromise) return this.marketBaselinePromise;
-
-        this.marketBaselinePromise = Api.getPromise(CONFIG.COLLECTIONS.TRANSFER_HISTORY)
-            .then(({ data }) => {
-                const rows = normalizeServerRows(data);
-                this.marketBaseline = this.buildMarketBaseline(rows);
-                return this.marketBaseline;
-            })
-            .catch(error => {
-                this.marketBaseline = { ready: false, error, byKey: {}, generatedAt: Date.now() };
-                return this.marketBaseline;
-            });
-
-        return this.marketBaselinePromise;
-    },
-
-    buildMarketBaseline(rows) {
-        const buckets = {};
-        const add = (key, value) => {
-            if (!key || !value || !Number.isFinite(value)) return;
-            if (!buckets[key]) buckets[key] = [];
-            buckets[key].push(value);
-        };
-
-        (rows || []).forEach(event => {
-            if (!event || event.recordType !== 'completed_transfer') return;
-
-            const price = Number(event.transfer?.price || 0);
-            if (!price || price < 1) return;
-
-            const player = event.player || {};
-            const pos = this.normalizeMarketPosition(player.primaryPosition || (Array.isArray(player.positions) ? player.positions[0] : ''));
-            const ageBucket = this.getMarketAgeBucket(player.age);
-            const talentBucket = this.getMarketTalentBucket(player.talent);
-            const alterSummary = event.enrichment?.slfAlterSummary || {};
-            const finalSkill = player.finalSkill ?? alterSummary.finalSkill ?? null;
-            const skillBucket = this.getMarketSkillBucket(finalSkill ?? player.skill ?? player.scoutSkill ?? player.currentSkill);
-
-            add('all', price);
-            if (pos) add(`pos:${pos}`, price);
-            if (ageBucket) add(`age:${ageBucket}`, price);
-            if (skillBucket) add(`skill:${skillBucket}`, price);
-            if (pos && ageBucket) add(`pos:${pos}|age:${ageBucket}`, price);
-            if (pos && talentBucket) add(`pos:${pos}|talent:${talentBucket}`, price);
-            if (pos && skillBucket) add(`pos:${pos}|skill:${skillBucket}`, price);
-            if (pos && ageBucket && talentBucket && skillBucket) add(`pos:${pos}|age:${ageBucket}|talent:${talentBucket}|skill:${skillBucket}`, price);
-        });
-
-        const byKey = {};
-        Object.entries(buckets).forEach(([key, values]) => {
-            const sorted = values.slice().sort((a, b) => a - b);
-            byKey[key] = this.summarizeMarketValues(sorted);
-        });
-
-        return {
-            ready: true,
-            generatedAt: Date.now(),
-            byKey
-        };
-    },
-
-    summarizeMarketValues(values) {
-        const n = values.length;
-        const at = pct => values[Math.min(n - 1, Math.max(0, Math.floor((n - 1) * pct)))] || null;
-        const sum = values.reduce((acc, value) => acc + Number(value || 0), 0);
-
-        return {
-            count: n,
-            min: values[0] || null,
-            p25: at(0.25),
-            median: at(0.50),
-            p75: at(0.75),
-            max: values[n - 1] || null,
-            avg: n ? Math.round(sum / n) : null,
-            confidence: n >= 20 ? 'high' : n >= 8 ? 'medium' : n >= 3 ? 'low' : 'weak'
-        };
-    },
-
-    normalizeMarketPosition(value) {
-        const raw = String(value || '').toUpperCase().trim();
-        if (!raw) return '';
-        if (raw === 'GK') return 'GK';
-        if (raw === 'LD' || raw === 'DL' || raw === 'LB') return 'DL';
-        if (raw === 'RD' || raw === 'DR' || raw === 'RB') return 'DR';
-        if (/^CD|^DC|CB/.test(raw)) return 'DC';
-        if (/^DM/.test(raw)) return 'DM';
-        if (/^CM/.test(raw)) return 'CM';
-        if (/^AM/.test(raw)) return 'AM';
-        if (raw === 'LM' || raw === 'LW' || raw === 'ML') return 'ML';
-        if (raw === 'RM' || raw === 'RW' || raw === 'MR') return 'MR';
-        if (/^ST|CF/.test(raw)) return 'ST';
-        return raw;
-    },
-
-    getMarketAgeBucket(age) {
-        const n = Number(age || 0);
-        if (!n) return '';
-        if (n <= 18) return 'u18';
-        if (n <= 21) return 'u21';
-        if (n <= 24) return 'u24';
-        if (n <= 29) return 'prime';
-        if (n <= 32) return 'short';
-        return 'vet';
-    },
-
-    getMarketTalentBucket(talent) {
-        const n = Number(talent || 0);
-        if (!n) return '';
-        if (n <= 2) return 't1_2';
-        if (n <= 4) return 't3_4';
-        if (n <= 6) return 't5_6';
-        if (n <= 8) return 't7_8';
-        return 't9p';
-    },
-
-    getMarketSkillBucket(skill) {
-        const n = Number(skill || 0);
-        if (!n) return '';
-        if (n < 20) return 's00_19';
-        if (n < 30) return 's20_29';
-        if (n < 40) return 's30_39';
-        if (n < 50) return 's40_49';
-        if (n < 60) return 's50_59';
-        if (n < 70) return 's60_69';
-        return 's70p';
-    },
-
-    getMarketSkillBasis(row, slfAlter) {
-        const finalSkill = slfAlter?.finalSkill != null ? Number(slfAlter.finalSkill) : null;
-        const currentSkill = slfAlter?.currentSkill != null ? Number(slfAlter.currentSkill) : null;
-        const pageSkill = row?.scoutSkill != null ? Number(row.scoutSkill) : null;
-
-        if (Number.isFinite(finalSkill) && finalSkill > 0) {
-            return {
-                skill: finalSkill,
-                source: 'alter_final_skill',
-                label: `ИТОГ alter.php ${SLFAlterLayer.formatSkill(finalSkill)}`,
-                currentSkill: Number.isFinite(currentSkill) ? currentSkill : null,
-                pageSkill: Number.isFinite(pageSkill) ? pageSkill : null,
-                lowConfidence: false,
-                missing: false
-            };
-        }
-
-        return {
-            skill: null,
-            source: slfAlter ? 'alter_without_final_skill' : 'alter_missing',
-            label: slfAlter ? 'ИТОГ alter.php не распознан' : 'alter.php не загружен',
-            currentSkill: Number.isFinite(currentSkill) ? currentSkill : null,
-            pageSkill: Number.isFinite(pageSkill) ? pageSkill : null,
-            lowConfidence: true,
-            missing: true
-        };
-    },
-
-    findMarketBaseline(row, slfAlter) {
-        const baseline = this.marketBaseline;
-        if (!baseline?.ready) return null;
-
-        const skillBasis = this.getMarketSkillBasis(row, slfAlter);
-        const pos = this.normalizeMarketPosition((row.positions || [])[0]);
-        const ageBucket = this.getMarketAgeBucket(row.age);
-        const talentBucket = this.getMarketTalentBucket(row.talent);
-        const skillBucket = this.getMarketSkillBucket(skillBasis.skill);
-        const keys = [
-            pos && ageBucket && talentBucket && skillBucket ? `pos:${pos}|age:${ageBucket}|talent:${talentBucket}|skill:${skillBucket}` : '',
-            pos && skillBucket ? `pos:${pos}|skill:${skillBucket}` : '',
-            pos && ageBucket ? `pos:${pos}|age:${ageBucket}` : '',
-            pos && talentBucket ? `pos:${pos}|talent:${talentBucket}` : '',
-            pos ? `pos:${pos}` : '',
-            skillBucket ? `skill:${skillBucket}` : '',
-            ageBucket ? `age:${ageBucket}` : '',
-            'all'
-        ].filter(Boolean);
-
-        for (const key of keys) {
-            const item = baseline.byKey?.[key];
-            if (item && item.count >= 3) {
-                return Object.assign({ key }, item);
-            }
-        }
-
-        return null;
-    },
-
-    });
-}
-// <<< src/modules/transfer-analyzer/transfer-market-baseline.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-history-vps-sync.js
-// Transfer History Vps Sync
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.stage1HistoryVpsSyncApplied = true;
-
-    Object.assign(TransferMarketAnalyzer, {
-    parseHistoryDate(value) {
-        const text = this.normalizeText(value);
-        const m = text.match(/(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
-
-        if (!m) {
-            return { dateText: text, dateTs: null };
-        }
-
-        const day = Number(m[1]);
-        const month = Number(m[2]);
-        const year = Number(m[3]);
-        const hour = Number(m[4] || 0);
-        const minute = Number(m[5] || 0);
-        const ts = new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
-
-        return {
-            dateText: text,
-            dateTs: Number.isFinite(ts) ? ts : null
-        };
-    },
-
-    parseHistoryVisibleRows() {
-        const table = this.findTransferTable();
-
-        if (!table) return [];
-
-        this.ensureAnalysisHeader(table);
-
-        const map = this.getHeaderMap(table);
-        const rows = [...table.querySelectorAll('tr')];
-
-        const parsed = rows
-            .map((tr, index) => this.parseHistoryRow(tr, index, map))
-            .filter(Boolean);
-
-        debugLog('[SLF Transfer History] parseHistoryVisibleRows', parsed);
-
-        return parsed;
-    },
-
-    parseHistoryRow(tr, index, map) {
-        const text = this.normalizeText(tr.innerText);
-        const lower = text.toLowerCase();
-
-        if (!text) return null;
-        if (lower.includes('амплуа') && lower.includes('сумма')) return null;
-
-        const cells = [...tr.querySelectorAll('td')];
-        if (cells.length < 10) return null;
-
-        const rawCells = cells.map(td => this.normalizeText(td.innerText || td.textContent || ''));
-
-        const dateIndex = rawCells.findIndex(cell =>
-            /\d{1,2}[.\/-]\d{1,2}[.\/-]\d{4}(?:\s+\d{1,2}:\d{2})?/.test(cell)
-        );
-
-        if (dateIndex < 0) return null;
-
-        const cell = offset => rawCells[dateIndex + offset] || '';
-
-        const playerLink = this.findPlayerLinkInRow(tr);
-        if (!playerLink) return null;
-
-        const href = playerLink.getAttribute('href') || '';
-        const idFromHref = (href.match(/id=(\d+)/) || [])[1];
-        const idFromRowStart = (text.match(/^\s*(\d{4,})/) || [])[1];
-        const playerId = idFromHref || idFromRowStart;
-
-        if (!playerId) return null;
-
-        const linkTitle = this.normalizeText(playerLink.getAttribute('title') || '');
-        const linkText = this.normalizeText(playerLink.textContent || '');
-
-        const dateRaw = cell(0);
-        const date = this.parseHistoryDate(dateRaw);
-
-        const positionsText = [cell(1), cell(2)]
-            .filter(Boolean)
-            .join(' ')
-            .trim();
-
-        const name = this.cleanPlayerName(linkTitle || linkText || cell(3));
-
-        const age = this.parseNumber(cell(4));
-        const talent = this.parseNumber(cell(5));
-        const scoutSkill = this.parseNumber(cell(6));
-
-        const fromClubText = cell(7);
-        const toClubText = cell(8);
-        const salePriceText = cell(9);
-        const salePrice = this.parseMoney(salePriceText);
-
-        const historyAuxText = cell(10);
-        const buyerManagerText = cell(11);
-        const sellerManagerText = cell(12);
-
-        const row = {
-            rowEl: tr,
-            originalIndex: index,
-            playerId: String(playerId),
-            playerUrl: buildSlfUrl(`/player.php?action=view&id=${encodeURIComponent(playerId)}`),
-
-            name,
-            positions: this.parsePositions(positionsText || text),
-
-            age,
-            talent,
-            potentialText: '',
-            scoutSkill,
-
-            slfPriceText: salePriceText,
-            salePriceText,
-            salePrice,
-            transferDateText: date.dateText,
-            transferDateTs: date.dateTs,
-            fromClubText,
-            toClubText,
-            sellerManagerText,
-            buyerManagerText,
-            transferTypeText: historyAuxText,
-            historyAuxText,
-            historySchemaVersion: 2,
-            historyParserVersion: 'history_v2_cells',
-
-            rawCells,
-            rawText: text,
-            completedTransfer: true,
-
-            tmUrl: '',
-            tmProfile: null,
-            tmValueEur: 0
-        };
-
-        tr.dataset.slfOriginalIndex = String(index);
-        tr.dataset.slfPlayerId = row.playerId;
-        tr.dataset.slfCompletedTransfer = '1';
-        tr.dataset.slfTransferPrice = String(salePrice || 0);
-        tr.dataset.slfTransferDateTs = String(date.dateTs || 0);
-
-        return row;
-    },
-
-    getHistorySyncedStorageKey() {
-        return 'slf_transfer_history_synced_keys_v2';
-    },
-
-    loadHistorySyncedKeys() {
-        try {
-            return JSON.parse(localStorage.getItem(this.getHistorySyncedStorageKey()) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveHistorySyncedKeys(data) {
-        localStorage.setItem(this.getHistorySyncedStorageKey(), JSON.stringify(data || {}));
-    },
-
-    getHistoryVpsCacheKey() {
-        return 'slf_transfer_history_vps_records_cache_v1';
-    },
-
-    loadHistoryVpsCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.getHistoryVpsCacheKey()) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveHistoryVpsCache(data) {
-        try {
-            localStorage.setItem(this.getHistoryVpsCacheKey(), JSON.stringify({
-                savedAt: Date.now(),
-                rows: Array.isArray(data) ? data.slice(-3000) : []
-            }));
-        } catch (e) {
-            console.warn('[SLF Transfer History] VPS cache save failed', e);
-        }
-    },
-
-    normalizeHistoryVpsRows(data) {
-        const rows = normalizeServerRows(data)
-            .filter(row => row && (row.recordType === 'completed_transfer' || row.eventType === 'completed_transfer'));
-
-        return rows;
-    },
-
-    async loadHistoryVpsRows() {
-        try {
-            const result = await Api.getPromise(CONFIG.COLLECTIONS.TRANSFER_HISTORY);
-            const rows = this.normalizeHistoryVpsRows(result.data);
-            this.saveHistoryVpsCache(rows);
-            return rows;
-        } catch (e) {
-            const cache = this.loadHistoryVpsCache();
-            const rows = Array.isArray(cache.rows) ? cache.rows : [];
-            if (rows.length) return rows;
-            throw e;
-        }
-    },
-
-    buildHistoryMatchKeys(row) {
-        const keys = [];
-        if (!row) return keys;
-
-        const playerId = String(row.playerId || '').trim();
-        const price = Number(row.salePrice || 0);
-        const dateText = this.normalizeText(row.transferDateText || '');
-        const dateTs = Number(row.transferDateTs || 0);
-
-        if (playerId && price && dateText) keys.push(`pid:${playerId}|price:${price}|date:${dateText}`);
-        if (playerId && price && dateTs) keys.push(`pid:${playerId}|price:${price}|ts:${dateTs}`);
-        if (playerId && dateText) keys.push(`pid:${playerId}|date:${dateText}`);
-        if (playerId && price) keys.push(`pid:${playerId}|price:${price}`);
-        if (playerId) keys.push(`pid:${playerId}`);
-
-        return keys;
-    },
-
-    buildHistoryVpsRecordKeys(record) {
-        const transfer = record?.transfer || {};
-        const player = record?.player || {};
-        const playerId = String(player.playerId || record.playerId || '').trim();
-        const price = Number(transfer.price || record.price || 0);
-        const dateText = this.normalizeText(transfer.dateText || record.dateText || '');
-        const dateTs = Number(transfer.dateTs || record.dateTs || 0);
-        const keys = [];
-
-        if (playerId && price && dateText) keys.push(`pid:${playerId}|price:${price}|date:${dateText}`);
-        if (playerId && price && dateTs) keys.push(`pid:${playerId}|price:${price}|ts:${dateTs}`);
-        if (playerId && dateText) keys.push(`pid:${playerId}|date:${dateText}`);
-        if (playerId && price) keys.push(`pid:${playerId}|price:${price}`);
-        if (playerId) keys.push(`pid:${playerId}`);
-
-        return keys;
-    },
-
-    indexHistoryVpsRows(records) {
-        const map = new Map();
-
-        (records || []).forEach(record => {
-            this.buildHistoryVpsRecordKeys(record).forEach(key => {
-                if (!map.has(key)) map.set(key, []);
-                map.get(key).push(record);
-            });
-        });
-
-        return map;
-    },
-
-    findHistoryVpsMatch(row, index) {
-        const keys = this.buildHistoryMatchKeys(row);
-        for (const key of keys) {
-            const list = index.get(key);
-            if (Array.isArray(list) && list.length) {
-                return { record: list[0], key, confidence: key.includes('|price:') && (key.includes('|date:') || key.includes('|ts:')) ? 'high' : 'medium' };
-            }
-        }
-        return null;
-    },
-
-    renderHistoryVpsBadge(row, match) {
-        const box = this.getOrCreateBadgeCell(row);
-        if (!box) return;
-
-        const synced = !!match;
-        const label = synced ? '✓ VPS' : '□ VPS';
-        const color = synced ? '#7cff7c' : '#777';
-        const border = synced ? '#4b7d2d' : '#444';
-        const bg = synced ? '#173018' : '#181818';
-
-        box.innerHTML = `
-            <span style="
-                display:inline-flex;
-                align-items:center;
-                justify-content:center;
-                min-width:54px;
-                padding:2px 6px;
-                border:1px solid ${border};
-                border-radius:4px;
-                background:${bg};
-                color:${color};
-                font-weight:bold;
-                white-space:nowrap;
-            ">${label}</span>
-        `;
-    },
-
-    renderHistorySyncStatus(row, label = '… VPS', level = 'pending') {
-        const box = this.getOrCreateBadgeCell(row);
-        if (!box) return;
-
-        const colors = {
-            pending: { color: '#ffd76a', border: '#7a6422', bg: '#302610' },
-            error: { color: '#ff9f9f', border: '#854040', bg: '#301515' },
-            neutral: { color: '#aaa', border: '#444', bg: '#181818' }
-        };
-        const c = colors[level] || colors.neutral;
-
-        box.innerHTML = `
-            <span style="
-                display:inline-flex;
-                align-items:center;
-                justify-content:center;
-                min-width:54px;
-                padding:2px 6px;
-                border:1px solid ${c.border};
-                border-radius:4px;
-                background:${c.bg};
-                color:${c.color};
-                font-weight:bold;
-                white-space:nowrap;
-            ">${this.escapeHtml(label)}</span>
-        `;
-    },
-
-    async hydrateHistoryFromVps() {
-        const rows = this.parseHistoryVisibleRows();
-        if (!rows.length) {
-            this.setStatus('История: строки не найдены для VPS rehydrate.');
-            return;
-        }
-
-        this.setStatus(`История: загружаю VPS completed_transfer (${rows.length} строк)...`);
-        const records = await this.loadHistoryVpsRows();
-        const index = this.indexHistoryVpsRows(records);
-        let matched = 0;
-
-        rows.forEach(row => {
-            const match = this.findHistoryVpsMatch(row, index);
-            if (match) matched++;
-            this.renderHistoryVpsBadge(row, match || null);
-        });
-
-        this.setStatus(`История VPS: найдено совпадений ${matched}/${rows.length}; записей в базе ${records.length}.`);
-    },
-
-    async hashText(value) {
-        const text = String(value || '');
-
-        try {
-            if (window.crypto?.subtle && window.TextEncoder) {
-                const bytes = new TextEncoder().encode(text);
-                const digest = await window.crypto.subtle.digest('SHA-256', bytes);
-
-                return [...new Uint8Array(digest)]
-                    .map(byte => byte.toString(16).padStart(2, '0'))
-                    .join('');
-            }
-        } catch (e) {
-            console.warn('[SLF Transfer History] crypto hash failed, fallback hash used', e);
-        }
-
-        let h = 0;
-        for (let i = 0; i < text.length; i++) {
-            h = ((h << 5) - h) + text.charCodeAt(i);
-            h |= 0;
-        }
-
-        return `fallback_${Math.abs(h).toString(16)}`;
-    },
-
-    buildHistoryEventKeySource(row) {
-        return [
-            'completed_transfer',
-            row.transferDateText || '',
-            row.playerId || '',
-            row.fromClubText || '',
-            row.toClubText || '',
-            row.salePrice || 0
-        ].join('|');
-    },
-
-    buildHistoryAnalysisPayload(row, enriched, slfAlter) {
-        const profile = enriched?.tmProfile || null;
-        const fallbackProfile = {
-            marketValueEur: 0,
-            lastKnownMarketValueEur: 0,
-            transferHistory: [],
-            youthClubs: [],
-            rumors: [],
-            currentClub: '',
-            playerAgent: '',
-            contractExpires: '',
-            age: row.age,
-            tmUrl: ''
-        };
-
-        const effectiveProfile = profile || fallbackProfile;
-        const markers = this.buildMarkers(row, effectiveProfile, slfAlter);
-        const verdict = profile
-            ? this.buildTransferVerdict(markers, profile, slfAlter)
-            : {
-                label: '⚪ LOW DATA',
-                level: 'neutral',
-                score: markers.reduce((sum, m) => sum + Number(m.score || 0), 0),
-                reason: 'TM-профиль не найден, сохранены SLF/alter.php сигналы.'
-            };
-
-        return {
-            verdict: {
-                label: verdict.label,
-                level: verdict.level,
-                score: Number(verdict.score || 0),
-                reason: verdict.reason || ''
-            },
-            markers: markers.map(marker => ({
-                category: this.markerCategory(marker),
-                label: marker.label || '',
-                level: marker.level || '',
-                score: Number(marker.score || 0),
-                redFlag: !!marker.redFlag,
-                hardStop: !!marker.hardStop,
-                text: marker.text || ''
-            })),
-            sortMetrics: {
-                analyzerScore: Number(verdict.score || 0),
-                skillDelta: slfAlter?.skillDelta != null ? Number(slfAlter.skillDelta) : null,
-                currentMinutesPct: slfAlter?.currentRow?.minutesPct != null ? Number(slfAlter.currentRow.minutesPct) : null,
-                talentUpScore: markers.some(m => this.markerCategory(m) === 'talent')
-                    ? Number(slfAlter?.talentUpgradeRow?.minutesPct || 0)
-                    : null,
-                tmValueEur: Number(profile?.marketValueEur || profile?.lastKnownMarketValueEur || 0),
-                salePrice: Number(row.salePrice || 0)
-            }
-        };
-    },
-
-    buildSlfAlterSummary(alter) {
-        if (!alter) return null;
-
-        return {
-            age: alter.age ?? null,
-            talent: alter.talent ?? null,
-            currentSkill: alter.currentSkill ?? null,
-            finalSkill: alter.finalSkill ?? null,
-            skillDelta: alter.skillDelta ?? null,
-            currentSeasonYear: alter.currentSeasonYear ?? null,
-            currentSeasonLabel: alter.currentSeasonLabel || '',
-            hasCurrentSeason: !!alter.hasCurrentSeason,
-            isCurrentSeasonActive: !!alter.isCurrentSeasonActive,
-            staleActivity: !!alter.staleActivity,
-            currentRow: alter.currentRow ? {
-                season: alter.currentRow.season,
-                seasonLabel: alter.currentRow.seasonLabel,
-                leagueLevel: alter.currentRow.leagueLevel,
-                leagueSkill: alter.currentRow.leagueSkill,
-                minutesPct: alter.currentRow.minutesPct,
-                minutes: alter.currentRow.minutes,
-                gamesPlayed: alter.currentRow.gamesPlayed,
-                gamesPossible: alter.currentRow.gamesPossible,
-                starts: alter.currentRow.starts
-            } : null,
-            talentUpgradeEligible: !!alter.talentUpgradeEligible,
-            talentUpgradeRow: alter.talentUpgradeRow ? {
-                season: alter.talentUpgradeRow.season,
-                seasonLabel: alter.talentUpgradeRow.seasonLabel,
-                leagueLevel: alter.talentUpgradeRow.leagueLevel,
-                leagueSkill: alter.talentUpgradeRow.leagueSkill,
-                minutesPct: alter.talentUpgradeRow.minutesPct
-            } : null
-        };
-    },
-
-    buildTmProfileSummary(profile) {
-        if (!profile) return null;
-
-        return {
-            tmUrl: profile.tmUrl || '',
-            tmId: profile.tmId || '',
-            marketValueText: profile.marketValueText || '',
-            marketValueEur: profile.marketValueEur ?? null,
-            lastKnownMarketValueText: profile.lastKnownMarketValueText || '',
-            lastKnownMarketValueEur: profile.lastKnownMarketValueEur ?? null,
-            highestMarketValueText: profile.highestMarketValueText || '',
-            highestMarketValueEur: profile.highestMarketValueEur ?? null,
-            valuePeakRatio: profile.valuePeakRatio ?? null,
-            isRetired: !!profile.isRetired,
-            isFreeAgent: !!profile.isFreeAgent,
-            currentClub: profile.currentClub || '',
-            playerAgent: profile.playerAgent || '',
-            contractExpires: profile.contractExpires || '',
-            age: profile.age ?? null,
-            activity: profile.activity || null,
-            rumorsCount: Array.isArray(profile.rumors) ? profile.rumors.length : 0,
-            youthClubs: Array.isArray(profile.youthClubs) ? profile.youthClubs.slice(0, 12) : []
-        };
-    },
-
-    async buildTransferHistoryEvent(row, enriched, slfAlter) {
-        const eventKeySource = this.buildHistoryEventKeySource(row);
-        const eventKey = await this.hashText(eventKeySource);
-        const profile = enriched?.tmProfile || null;
-
-        return {
-            recordType: 'completed_transfer',
-            eventType: 'completed_transfer',
-            schemaVersion: 2,
-            parserVersion: row.historyParserVersion || 'history_v2_cells',
-            eventKey,
-            eventKeySource,
-
-            source: {
-                page: 'transfers_history',
-                url: location.href,
-                collectedAt: Date.now(),
-                scriptVersion: typeof SLF_VERSION_INFO !== 'undefined' ? SLF_VERSION_INFO.scriptVersion : 'unknown'
-            },
-
-            transfer: {
-                dateText: row.transferDateText || '',
-                dateTs: row.transferDateTs || null,
-                priceText: row.salePriceText || '',
-                price: row.salePrice ?? null,
-                typeText: row.transferTypeText || '',
-                auxText: row.historyAuxText || ''
-            },
-
-            player: {
-                playerId: row.playerId || '',
-                name: row.name || '',
-                positions: row.positions || [],
-                primaryPosition: row.positions?.[0] || null,
-                age: row.age ?? null,
-                talent: row.talent ?? null,
-                skill: slfAlter?.finalSkill ?? row.scoutSkill ?? null,
-                currentSkill: slfAlter?.currentSkill ?? row.scoutSkill ?? null,
-                finalSkill: slfAlter?.finalSkill ?? null,
-                skillDelta: slfAlter?.skillDelta ?? null,
-                playerUrl: row.playerUrl || ''
-            },
-
-            clubs: {
-                fromName: row.fromClubText || '',
-                toName: row.toClubText || ''
-            },
-
-            managers: {
-                seller: row.sellerManagerText || '',
-                buyer: row.buyerManagerText || ''
-            },
-
-            analysis: this.buildHistoryAnalysisPayload(row, enriched, slfAlter),
-
-            enrichment: {
-                tmUrl: enriched?.tmUrl || profile?.tmUrl || '',
-                tmProfileSummary: this.buildTmProfileSummary(profile),
-                slfAlterSummary: this.buildSlfAlterSummary(slfAlter)
-            },
-
-            raw: {
-                cells: row.rawCells || [],
-                rowText: row.rawText || ''
-            }
-        };
-    },
-
-    markHistoryEventsSubmitted(events) {
-        const synced = this.loadHistorySyncedKeys();
-
-        (events || []).forEach(event => {
-            if (!event?.eventKey) return;
-
-            synced[event.eventKey] = {
-                eventKey: event.eventKey,
-                playerId: event.player?.playerId || '',
-                dateText: event.transfer?.dateText || '',
-                price: event.transfer?.price ?? null,
-                submittedAt: Date.now()
-            };
-        });
-
-        this.saveHistorySyncedKeys(synced);
-    },
-
-    sendTransferHistoryEvents(events) {
-        if (!Array.isArray(events) || !events.length) return Promise.resolve(null);
-
-        return Api.post(
-            CONFIG.COLLECTIONS.TRANSFER_HISTORY + '?mode=append',
-            events,
-            'transfer history events'
-        ).then(result => {
-            this.markHistoryEventsSubmitted(events);
-            return result;
-        });
-    },
-
-    async analyzeHistoryVisibleRows() {
-        const rows = this.parseHistoryVisibleRows();
-
-        if (!rows.length) {
-            this.setStatus('История трансферов: строки не найдены.');
-            return;
-        }
-
-        const alreadySubmitted = this.loadHistorySyncedKeys();
-        const eventsToSend = [];
-        let skipped = 0;
-        let failed = 0;
-
-        this.setStatus(`История: найдено строк ${rows.length}. Синхронизация completed_transfer...`);
-
-        for (let i = 0; i < rows.length; i++) {
-            const row = rows[i];
-            const eventKeySource = this.buildHistoryEventKeySource(row);
-            const eventKey = await this.hashText(eventKeySource);
-
-            if (alreadySubmitted[eventKey]) {
-                skipped++;
-                this.renderHistoryVpsBadge(row, { confidence: 'local', key: eventKey, record: {} });
-                this.setStatus(`История ${i + 1}/${rows.length}: уже синхронизировано ${row.name || row.playerId}`);
-                continue;
-            }
-
-            const tmCached = TMEnrichmentLayer.peekBySlfPlayerId(row.playerId);
-            const alterCached = SLFAlterLayer.peekByPlayerId(row.playerId);
-            const fromCache = !!tmCached && !!alterCached;
-
-            this.setStatus(`История ${i + 1}/${rows.length}: ${fromCache ? 'cache' : 'анализ'} ${row.name || row.playerId}`);
-
-            this.renderHistorySyncStatus(row, '… VPS', 'pending');
-
-            try {
-                const tmResult = tmCached || await TMEnrichmentLayer.getBySlfPlayerId(row.playerId);
-
-                let slfAlter = alterCached || null;
-
-                if (!slfAlter) {
-                    try {
-                        slfAlter = await SLFAlterLayer.getByPlayerId(row.playerId);
-                    } catch (alterError) {
-                        console.warn('[SLF Transfer History] alter.php failed', row.playerId, alterError);
-                    }
-                }
-
-                row.tmUrl = tmResult.tmUrl || '';
-                row.tmProfile = tmResult.tmProfile || null;
-                row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-                row.slfAlter = slfAlter;
-
-                const event = await this.buildTransferHistoryEvent(row, tmResult, slfAlter);
-                eventsToSend.push(event);
-                this.renderHistoryVpsBadge(row, { confidence: 'queued', key: event.eventKey, record: event });
-            } catch (e) {
-                failed++;
-                console.error('[SLF Transfer History] row failed', row, e);
-                this.renderHistorySyncStatus(row, 'ERR', 'error');
-
-                try {
-                    const fallbackEvent = await this.buildTransferHistoryEvent(row, {
-                        playerId: row.playerId,
-                        slfUrl: row.playerUrl,
-                        tmUrl: '',
-                        tmProfile: null,
-                        error: String(e?.message || e || 'history_analysis_failed')
-                    }, null);
-                    fallbackEvent.analysisFailed = true;
-                    fallbackEvent.analysisError = String(e?.message || e || 'unknown');
-                    eventsToSend.push(fallbackEvent);
-                    this.renderHistoryVpsBadge(row, { confidence: 'fallback', key: fallbackEvent.eventKey, record: fallbackEvent });
-                } catch (eventError) {
-                    console.warn('[SLF Transfer History] fallback event build failed', row.playerId, eventError);
-                }
-            }
-        }
-
-        if (eventsToSend.length) {
-            try {
-                await this.sendTransferHistoryEvents(eventsToSend);
-            } catch (error) {
-                this.setStatus(
-                    `История: ошибка отправки ${eventsToSend.length} записей (${error?.kind || 'unknown'}).`
-                );
-                return;
-            }
-        }
-
-        this.setStatus(
-            `История готова: отправлено ${eventsToSend.length}, пропущено дублей ${skipped}, ошибок ${failed}.`
-        );
-    },
-
-    });
-}
-// <<< src/modules/transfer-analyzer/transfer-history-vps-sync.js
 
 
 // >>> src/modules/transfer-analyzer/transfer-details-html-builder.js
@@ -22315,7 +22223,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const sum = cats => (markers || [])
             .filter(marker => cats.includes(this.markerCategory(marker)))
             .reduce((total, marker) => total + Number(marker.score || 0), 0);
-        const value = sum(['market', 'slf', 'tm']);
+        const value = sum(['slf', 'tm']);
         const readiness = sum(['activity', 'league']);
         const growth = sum(['talent', 'age', 'trend']);
         const risk = (markers || [])
@@ -22325,16 +22233,9 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     buildDecisionDetailsHtml(row, profile, slfAlter, markers, verdict) {
-        const marketMarker = (markers || []).find(m => this.markerCategory(m) === 'market') || null;
-        const market = marketMarker?.marketDetails || {};
-        const baseline = market?.baseline || null;
-        const nominalRatio = Number(row?.nominalRatio || market?.nominal?.ratio || 0);
-        const baseNominal = Number(row?.nominalBase || market?.nominal?.baseNominal || 0);
-        const currentPrice = Number(row?.slfPrice || market?.currentInfo?.value || 0);
-        const p75 = Number(baseline?.p75 || 0);
-        const comparison = currentPrice && p75
-            ? `текущая цена ${currentPrice > p75 ? 'выше' : 'ниже'} p75 примерно в ${(currentPrice / p75).toFixed(2)}x`
-            : '';
+        const nominalRatio = Number(row?.nominalRatio || 0);
+        const baseNominal = Number(row?.nominalBase || 0);
+        const currentPrice = Number(row?.slfPrice || 0);
         const riskMarkers = (markers || [])
             .filter(m => m && (m.redFlag || m.hardStop || ['risk', 'skip'].includes(String(m.level || ''))))
             .map(m => m.label || m.text || '')
@@ -22391,17 +22292,10 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 rowHtml('Скилл / потенциал', [slfSkill, row?.potentialText || ''].filter(Boolean).join(' · ')),
                 rowHtml('Минуты текущего сезона', minutes)
             ]),
-            section('Рынок SLF', [
+            section('Цена SLF', [
                 rowHtml('Цена сейчас', this.formatSlfMoneyShort(currentPrice)),
-                rowHtml('База скилла MKT', market?.skillBasis?.label || ''),
-                rowHtml('Рыночный ориентир p75', baseline ? this.formatSlfMoneyShort(p75) : 'нет выборки'),
-                baseline && currentPrice ? rowHtml('Отношение к p75', `${(currentPrice / p75).toFixed(2)}x`) : '',
-                baseline ? rowHtml('Диапазон продаж', `${this.formatSlfMoneyShort(baseline.min)} – ${this.formatSlfMoneyShort(baseline.max)}`) : '',
-                baseline ? rowHtml('Выборка / доверие', `${baseline.count || 0} продаж / ${baseline.confidence || ''}`) : '',
                 rowHtml('Номинал', nominalRatio ? `${nominalRatio.toFixed(1).replace(/\.0$/, '')}x` : ''),
-                rowHtml('Базовый номинал', this.formatSlfMoneyShort(baseNominal)),
-                rowHtml('Сравнение', comparison),
-                rowHtml('Интерпретация', market?.conclusion || '')
+                rowHtml('Базовый номинал', this.formatSlfMoneyShort(baseNominal))
             ]),
             section('TM / статус', [
                 rowHtml('TM value / signal', tmValue),
@@ -22413,7 +22307,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 rowHtml('Verdict', verdict?.label || ''),
                 rowHtml('Причина', verdict?.reason || ''),
                 rowHtml('Риск-флаги', riskMarkers.join(' · ')),
-                rowHtml('Короткий вывод', this.buildTransferShortDecision(verdict, market))
+                rowHtml('Короткий вывод', this.buildTransferShortDecision(verdict))
             ])
         ].filter(Boolean).join('');
 
@@ -22446,12 +22340,11 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         `;
     },
 
-    buildTransferShortDecision(verdict, market) {
+    buildTransferShortDecision(verdict) {
         const level = String(verdict?.level || '');
-        const ratio = Number(market?.ratio || 0);
-        if (level === 'skip' || level === 'risk' || ratio > 1.5) return 'skip / только при исключительных подтверждениях';
-        if (level === 'watch' || ratio > 1.05) return 'watch / дорого, нужна дополнительная проверка';
-        if (level === 'good' || level === 'hot' || (ratio && ratio <= 0.85)) return 'buy candidate / проверить финально вручную';
+        if (level === 'skip' || level === 'risk') return 'skip / только при исключительных подтверждениях';
+        if (level === 'watch') return 'watch / нужна дополнительная проверка';
+        if (level === 'good' || level === 'hot') return 'buy candidate / проверить финально вручную';
         return 'watch / нейтральная зона';
     },
 
@@ -22479,7 +22372,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             this.getSlfLeagueSignalMarker(slfAlter),
             this.getAgeMarker(slfAlter?.age || profile.age || row.age),
             this.getTmValueMarker(profile),
-            this.getMarketSalePriceMarker(row, slfAlter),
             this.getValueTrendMarker(profile),
             this.getContractMarker(profile.contractExpires),
             this.getRumorMarker(profile.rumors),
@@ -22818,142 +22710,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         return { label: `TM ${TMEnrichmentLayer.formatMoney(value)}`, level: 'low', score: 0, redFlag: false, hardStop: false, text: 'Низкая реальная цена TM.' };
     },
 
-    getMarketSalePriceMarker(row, slfAlter) {
-        if (this.isHistoryPage() || row?.completedTransfer) {
-            return null;
-        }
-
-        const currentInfo = this.getCurrentSlfMarketPrice(row);
-        const current = Number(currentInfo.value || 0);
-        const nominalRatio = Number(row?.nominalRatio || currentInfo.nominalRatio || 0);
-        const baseNominal = current && nominalRatio ? Math.round(current / nominalRatio) : Number(row?.nominalBase || currentInfo.nominalBase || 0);
-        const nominalText = nominalRatio ? `${nominalRatio.toFixed(1).replace(/\.0$/, '')}x` : '';
-
-        const skillBasis = this.getMarketSkillBasis(row, slfAlter);
-        const unknownDetails = {
-            currentInfo,
-            baseline: null,
-            ratio: 0,
-            ratioText: '?',
-            skillBasis,
-            nominal: {
-                ratio: nominalRatio || null,
-                ratioText: nominalText,
-                baseNominal
-            },
-            conclusion: 'нет текущей цены, alter.php ИТОГ или рыночной базы для сравнения'
-        };
-
-        if (!current) {
-            return {
-                label: 'MKT ?',
-                level: 'unknown',
-                score: 0,
-                redFlag: false,
-                hardStop: false,
-                category: 'market',
-                marketDetails: unknownDetails,
-                text: 'MKT: текущая SLF-цена из ячейки Цена не распознана.'
-            };
-        }
-
-        if (!skillBasis.skill) {
-            const shortCurrent = this.formatSlfMoneyShort(current);
-            const fallbackText = skillBasis.pageSkill
-                ? `Текущий скилл со страницы ${SLFAlterLayer.formatSkill(skillBasis.pageSkill)} показан только как контекст и не используется для MKT.`
-                : 'Текущий скилл со страницы не используется для MKT.';
-
-            return {
-                label: `MKT ${shortCurrent} / ?`,
-                level: 'unknown',
-                score: 0,
-                redFlag: false,
-                hardStop: false,
-                category: 'market',
-                marketDetails: Object.assign({}, unknownDetails, {
-                    baseline: null,
-                    conclusion: `MKT не рассчитан: нужен ИТОГ из alter.php. ${fallbackText}`
-                }),
-                text: `MKT: ${shortCurrent}, но p75 не считается без ИТОГ alter.php. ${fallbackText}`
-            };
-        }
-
-        const baseline = this.findMarketBaseline(row, slfAlter);
-        const p75 = Number(baseline?.p75 || 0);
-
-        if (!baseline || !p75) {
-            return {
-                label: `MKT ${this.formatSlfMoneyShort(current)} / ?`,
-                level: 'unknown',
-                score: 0,
-                redFlag: false,
-                hardStop: false,
-                category: 'market',
-                marketDetails: Object.assign({}, unknownDetails, {
-                    baseline: null,
-                    conclusion: 'нет достаточной completed-transfer выборки для p75'
-                }),
-                text: `MKT: текущая SLF цена ${this.formatSlfMoneyShort(current)}, p75 недоступен.`
-            };
-        }
-
-        const ratio = current / p75;
-        const ratioText = `${ratio.toFixed(2)}x`;
-        let level = 'neutral';
-        let score = 0;
-        let conclusion = 'около рыночного p75; решение зависит от позиции, возраста, скилла и TM-сигнала.';
-
-        if (baseline.count < 3 || baseline.confidence === 'weak') {
-            level = 'unknown';
-            score = 0;
-            conclusion = 'маленькая выборка; использовать как слабый ориентир и проверить вручную.';
-        } else if (current <= p75 * 0.85) {
-            level = 'good';
-            score = 3;
-            conclusion = 'ниже верхнего рыночного ориентира p75; потенциально выгодно при нормальных игровых сигналах.';
-        } else if (current <= p75 * 1.05) {
-            level = 'normal';
-            score = 1;
-            conclusion = 'около p75; справедливая цена при подтверждении скилла/возраста/позиции.';
-        } else if (current <= p75 * 1.50) {
-            level = 'watch';
-            score = -1;
-            conclusion = 'выше p75; дорого, покупать только при сильном подтверждении потенциала или редкости позиции.';
-        } else {
-            level = 'risk';
-            score = -3;
-            conclusion = 'сильно выше верхнего рыночного ориентира; высокий риск переплаты.';
-        }
-
-        const shortCurrent = this.formatSlfMoneyShort(current);
-        const shortP75 = this.formatSlfMoneyShort(p75);
-
-        return {
-            label: `MKT ${shortCurrent} / ${shortP75} · ${ratioText}`,
-            level,
-            score,
-            redFlag: level === 'risk',
-            hardStop: false,
-            category: 'market',
-            marketDetails: {
-                currentInfo,
-                baseline,
-                ratio,
-                ratioText,
-                skillBasis,
-                diffPct: Math.round((ratio - 1) * 100),
-                nominal: {
-                    ratio: nominalRatio || null,
-                    ratioText: nominalText,
-                    baseNominal
-                },
-                conclusion
-            },
-            text: `MKT ${shortCurrent} / ${shortP75}: сравнение текущей SLF-цены с p75 completed transfers (${ratioText}). База скилла: ${skillBasis.label}.`
-        };
-    },
-
-
     getValueTrendMarker(profile) {
         if (this.isRetired(profile)) return null;
 
@@ -23233,28 +22989,21 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        const marketMarker = markers.find(m => this.markerCategory(m) === 'market') || null;
         const trendMarker = markers.find(m => this.markerCategory(m) === 'trend') || null;
-        const marketRatio = Number(marketMarker?.marketDetails?.ratio || 0);
         const minPct = Number(slfAlter?.currentRow?.minutesPct || 0);
         const peakPct = Number((String(trendMarker?.label || '').match(/peak\s+(\d+)/i) || [])[1] || 0);
         const talent = Number(slfAlter?.talent || 0);
         const currentSkill = Number(slfAlter?.currentSkill || 0);
         const slfDelta = Number(slfAlter?.skillDelta || 0);
 
-        const slfGapVeryGood = slfDelta >= 10 || (marketRatio > 0 && marketRatio <= 0.70) || score >= (cfg.priorityScore || 13);
-        const slfGapGood = slfDelta >= 5 || (marketRatio > 0 && marketRatio <= 1.05) || score >= (cfg.targetScore || 8);
+        const slfGapVeryGood = slfDelta >= 10 || score >= (cfg.priorityScore || 13);
+        const slfGapGood = slfDelta >= 5 || score >= (cfg.targetScore || 8);
         const lateAge = age >= 22 && age <= 24;
         const highPeak = peakPct >= 90;
         const lowReadiness = minPct > 0 && minPct < 40;
-        const veryLowReadiness = minPct > 0 && minPct < 30;
         const ready = minPct >= 70;
         const mediumReady = minPct >= 50 && minPct < 70;
         const skillReady = ready || currentSkill >= 130 || (currentSkill >= 120 && minPct >= 50);
-        const priceCheapEnough = marketRatio > 0 && marketRatio <= 0.85;
-        const priceVeryCheap = marketRatio > 0 && marketRatio <= 0.50;
-        const mktOverpriced = marketRatio > 1.05;
-
         if (slfGapVeryGood && ready && skillReady && highPeak && talent >= 2) {
             return {
                 label: 'PRIORITY',
@@ -23264,12 +23013,12 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && mktOverpriced && lowReadiness && talent <= 1) {
+        if (slfGapGood && lowReadiness && talent <= 1) {
             return {
                 label: 'TRAP?',
                 level: 'risk',
                 score,
-                reason: 'MKT переплата при низкой готовности и таланте 1: риск false bargain.'
+                reason: 'Низкая готовность при таланте 1: риск false bargain.'
             };
         }
 
@@ -23282,15 +23031,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && veryLowReadiness && talent <= 1 && !priceVeryCheap) {
-            return {
-                label: 'TRAP?',
-                level: 'risk',
-                score,
-                reason: 'Gap есть, но MIN < 30% и талант 1: риск false bargain.'
-            };
-        }
-
         if (slfGapGood && mediumReady && (peakPct >= 80 || highPeak) && redFlagCount < 2) {
             return {
                 label: 'TARGET',
@@ -23300,12 +23040,12 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && ready && talent <= 1 && priceCheapEnough) {
+        if (slfGapGood && ready && talent <= 1) {
             return {
                 label: 'TARGET',
                 level: 'good',
                 score,
-                reason: 'Готовность высокая и цена достаточно дешёвая, несмотря на talent risk.'
+                reason: 'Готовность высокая, несмотря на talent risk.'
             };
         }
 
@@ -23439,54 +23179,78 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
     Object.assign(TransferMarketAnalyzer, {
     getOrCreateBadgeCell(row) {
-        const tr = row.rowEl;
+        const rowEl = row?.rowEl;
 
-        if (!tr) return null;
+        if (!rowEl) return null;
 
-        let box = tr.querySelector('.slf-transfer-analysis-badge');
+        const nameCell = rowEl.querySelector(':scope > [data-col="name"]') ||
+            rowEl.querySelector('[data-col="name"]');
+
+        if (!nameCell) return null;
+
+        let box = nameCell.querySelector(':scope > .slf-transfer-analysis-badge') ||
+            nameCell.querySelector('.slf-transfer-analysis-badge');
 
         if (!box) {
-            box = document.createElement('td');
+            box = document.createElement('span');
             box.className = 'slf-transfer-analysis-badge';
-            box.style.cssText = this.isHistoryPage()
-                ? `
-                    box-sizing:border-box;
-                    min-width:80px;
-                    max-width:96px;
-                    width:86px;
-                    font-size:11px;
-                    line-height:1.12;
-                    border-left:1px solid #444;
-                    padding:3px 5px;
-                    vertical-align:middle;
-                    white-space:nowrap;
-                    position:relative;
-                    overflow:visible;
-                    text-align:center;
-                `
-                : `
-                    box-sizing:border-box;
-                    min-width:0;
-                    max-width:none;
-                    width:auto;
-                    font-size:11px;
-                    line-height:1.12;
-                    border-left:1px solid #444;
-                    padding:3px 5px;
-                    vertical-align:top;
-                    white-space:normal;
-                    position:relative;
-                    overflow:visible;
-                    display:flex;
-                    flex-wrap:wrap;
-                    align-items:flex-start;
-                    gap:3px 4px;
-                `;
-
-            tr.appendChild(box);
+            box.style.cssText = `
+                box-sizing:border-box;
+                min-width:0;
+                max-width:100%;
+                width:auto;
+                flex:1 1 100%;
+                font-size:11px;
+                line-height:1.12;
+                padding:3px 5px;
+                white-space:normal;
+                position:relative;
+                overflow:visible;
+                display:flex;
+                flex-wrap:wrap;
+                align-items:flex-start;
+                gap:3px 4px;
+            `;
+            nameCell.appendChild(box);
         }
 
+        if (rowEl.classList) rowEl.classList.add('slf-transfer-row-analyzed');
+
         return box;
+    },
+
+    visibleFmxRows() {
+        const root = typeof this.findTransferTable === 'function' ? this.findTransferTable() : null;
+        if (!root) return [];
+
+        if (typeof this.marketRowElements === 'function') {
+            return this.marketRowElements(root);
+        }
+
+        return [...root.children].filter(el => el.classList &&
+            el.classList.contains('fmx-row') && el.classList.contains('fmx-tmarket'));
+    },
+
+    ensureOriginalIndex(rowEl, fallbackIndex) {
+        if (!rowEl || !rowEl.dataset) return null;
+
+        if (rowEl.__slfOriginalIndexOnce != null) {
+            rowEl.dataset.slfOriginalIndex = String(rowEl.__slfOriginalIndexOnce);
+            return rowEl.__slfOriginalIndexOnce;
+        }
+
+        const existing = rowEl.dataset.slfOriginalIndex;
+        const candidate = existing !== undefined && existing !== ''
+            ? Number(existing)
+            : Number(fallbackIndex);
+
+        if (Number.isFinite(candidate)) {
+            rowEl.__slfOriginalIndexOnce = candidate;
+            rowEl.dataset.slfOriginalIndex = String(candidate);
+            return candidate;
+        }
+
+        return null;
     },
 
     renderLoadingBadge(row) {
@@ -23509,11 +23273,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     renderRowBadge(row, enriched, slfAlter) {
-        if (this.isHistoryPage()) {
-            this.renderHistoryVpsBadge(row, null);
-            return;
-        }
-
         const box = this.getOrCreateBadgeCell(row);
 
         if (!box) return;
@@ -23552,6 +23311,16 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
         this.writeRowSortMetrics(row, markers, verdict, slfAlter, profile);
         verdict.rank = this.computeVisibleScoreRank(row, verdict.score);
+        if (row?.rowEl) {
+            row.rowEl.__slfBadgeRenderContext = {
+                row,
+                profile: profile || fallbackProfile,
+                fallbackProfile,
+                slfAlter,
+                markers,
+                verdict
+            };
+        }
 
         const detailsHtml = this.buildDecisionDetailsHtml(row, profile || fallbackProfile, slfAlter, markers, verdict);
         const linksHtml = profile?.tmUrl
@@ -23576,7 +23345,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 flex-direction:column;
                 align-items:flex-start;
                 gap:3px;
-                width:max-content;
+                width:auto;
                 max-width:100%;
                 box-sizing:border-box;
                 overflow:visible;
@@ -23588,39 +23357,31 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
         this.bindDetailsAutoClose();
         this.bindHtmlTooltipPortal(box);
-        this.cleanupStandaloneMarketNominalControls(box);
         this.refreshVisibleRankBadges();
     },
 
     writeRowSortMetrics(row, markers, verdict, slfAlter, profile) {
         const tr = row?.rowEl;
 
-        if (!tr) return;
+        if (!tr || !tr.dataset) return;
 
-        const talentMarker = markers.find(m => this.markerCategory(m) === 'talent');
-        const marketMarker = markers.find(m => this.markerCategory(m) === 'market');
-        const marketRatio = Number(marketMarker?.marketDetails?.ratio || 0);
-        const marketCurrent = Number(marketMarker?.marketDetails?.currentInfo?.value || 0);
-        const marketP75 = Number(marketMarker?.marketDetails?.baseline?.p75 || 0);
-        const marketHasData = marketRatio > 0 && marketCurrent > 0 && marketP75 > 0;
-
+        this.ensureOriginalIndex(tr, row?.originalIndex);
+        if (row?.playerId) tr.dataset.slfPlayerId = String(row.playerId);
         tr.dataset.slfAnalyzerScore = String(Number(verdict?.score || 0));
         tr.dataset.slfSkillDelta = String(slfAlter?.skillDelta != null ? Number(slfAlter.skillDelta) : -9999);
         tr.dataset.slfMinutesPct = String(slfAlter?.currentRow?.minutesPct != null ? Number(slfAlter.currentRow.minutesPct) : -1);
-        tr.dataset.slfTalentUp = String(talentMarker ? Number(talentMarker.score || 0) * 100 + Number(slfAlter?.talentUpgradeRow?.minutesPct || 0) : 0);
         tr.dataset.slfTmValue = String(Number(profile?.marketValueEur || profile?.lastKnownMarketValueEur || 0));
-        tr.dataset.slfMktBargain = String(marketHasData ? Number((marketP75 / marketCurrent).toFixed(4)) : -1);
-        tr.dataset.slfMktOverpriced = String(marketHasData ? Number(marketRatio.toFixed(4)) : -1);
     },
 
     computeVisibleScoreRank(row, score) {
         const tr = row?.rowEl;
-        const table = this.findTransferTable();
-        if (!tr || !table) return null;
-        const rows = [...table.querySelectorAll('tr')]
+        if (!tr) return null;
+        const rows = this.visibleFmxRows()
             .filter(item => item.dataset && item.dataset.slfPlayerId && item.dataset.slfAnalyzerScore !== undefined)
             .map(item => ({ item, score: Number(item.dataset.slfAnalyzerScore || -999999999) }))
-            .sort((a, b) => b.score - a.score);
+            .sort((a, b) => b.score - a.score ||
+                Number(a.item.__slfOriginalIndexOnce ?? a.item.dataset.slfOriginalIndex ?? 999999999) -
+                Number(b.item.__slfOriginalIndexOnce ?? b.item.dataset.slfOriginalIndex ?? 999999999));
         const index = rows.findIndex(item => item.item === tr);
         if (index >= 0) return index + 1;
         const better = rows.filter(item => Number(item.score) > Number(score || 0)).length;
@@ -23628,33 +23389,50 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     refreshVisibleRankBadges() {
-        const table = this.findTransferTable();
-        if (!table) return;
-        const rows = [...table.querySelectorAll('tr')]
+        const rows = this.visibleFmxRows()
             .filter(tr => tr.dataset && tr.dataset.slfPlayerId && tr.dataset.slfAnalyzerScore !== undefined)
             .map(tr => ({ tr, score: Number(tr.dataset.slfAnalyzerScore || -999999999) }))
-            .sort((a, b) => b.score - a.score);
+            .sort((a, b) => b.score - a.score ||
+                Number(a.tr.__slfOriginalIndexOnce ?? a.tr.dataset.slfOriginalIndex ?? 999999999) -
+                Number(b.tr.__slfOriginalIndexOnce ?? b.tr.dataset.slfOriginalIndex ?? 999999999));
         rows.forEach((entry, index) => {
+            const rank = index + 1;
             const chip = entry.tr.querySelector('.slf-transfer-verdict-chip[data-verdict-base]');
+            const ctx = entry.tr.__slfBadgeRenderContext;
+
+            if (ctx && typeof this.renderRankVerdictChip === 'function') {
+                const verdict = Object.assign({}, ctx.verdict, { rank });
+                ctx.verdict = verdict;
+
+                if (chip) {
+                    const tmp = document.createElement('span');
+                    tmp.innerHTML = this.renderRankVerdictChip(verdict);
+                    const newChip = tmp.firstElementChild;
+                    if (newChip) chip.replaceWith(newChip);
+                }
+
+                const trigger = entry.tr.querySelector('.slf-transfer-decision-details-trigger');
+                if (trigger && typeof this.buildDecisionDetailsHtml === 'function') {
+                    const html = this.buildDecisionDetailsHtml(
+                        ctx.row, ctx.profile || ctx.fallbackProfile, ctx.slfAlter, ctx.markers, verdict);
+                    const tmp = document.createElement('span');
+                    tmp.innerHTML = html;
+                    const newTrigger = tmp.firstElementChild;
+                    if (newTrigger) trigger.replaceWith(newTrigger);
+                }
+                return;
+            }
+
             if (!chip) return;
             const base = chip.dataset.verdictBase || 'WATCH';
             const labelEl = chip.querySelector('.slf-transfer-verdict-label');
-            if (labelEl) labelEl.textContent = `${base} #${index + 1}`;
-            else chip.childNodes[0].textContent = `${base} #${index + 1}`;
+            if (labelEl) labelEl.textContent = `${base} #${rank}`;
+            else if (chip.childNodes[0]) chip.childNodes[0].textContent = `${base} #${rank}`;
         });
     },
 
-    cleanupStandaloneMarketNominalControls(root = document) {
-        const scope = root || document;
-        const duplicateDetails = [...scope.querySelectorAll('.slf-transfer-details > summary')]
-            .filter(summary => /^(MKT|N)$/i.test((summary.textContent || '').trim()))
-            .map(summary => summary.closest('.slf-transfer-details'))
-            .filter(Boolean);
-
-        if (duplicateDetails.length) {
-            console.warn('[SLF Transfer Analyzer] removed standalone MKT/N controls', duplicateDetails.length);
-            duplicateDetails.forEach(el => el.remove());
-        }
+    cleanupStandaloneMarketNominalControls() {
+        // Deprecated: standalone nominal/market controls are no longer rendered.
     },
 
     bindDetailsAutoClose() {
@@ -23758,7 +23536,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         if (label.includes('t') && label.includes('<l')) return 'talent';
         if (label.includes('>') && /\d/.test(label)) return 'league';
         if (label.includes('age') || label.includes('growth') || label.includes('grow') || label.includes('late') || label.includes('prime') || label.includes('veteran') || label.includes('vet') || label.includes('short')) return 'age';
-        if (label.startsWith('mkt')) return 'market';
         if (label.startsWith('n ') || label.startsWith('n?')) return 'nominal';
         if (label.includes('tm ') || label.startsWith('tm') || label.startsWith('old €') || label.startsWith('old')) return 'tm';
         if (label.includes('peak') || label.includes('trend') || label.includes('collapsed') || label.includes('fallen') || label.includes('fall')) return 'trend';
@@ -23776,7 +23553,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             { key: 'talent', placeholder: 'T-' },
             { key: 'league', placeholder: 'L-' },
             { key: 'tm', placeholder: 'TM?' },
-            { key: 'market', placeholder: 'MKT?' },
             { key: 'trend', placeholder: 'tr?' },
 
             { key: 'club', placeholder: 'club?' },
@@ -23818,7 +23594,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const label = this.normalizeText(marker.label || '');
 
         if (!label || level === 'empty') return false;
-        if (/^(SLF\?|MIN\?|TM\?|MKT\?|T-|L-|tr\?|club\?|agent\?|age\?|ctr\?|rum0|acad-)$/i.test(label)) return false;
+        if (/^(SLF\?|MIN\?|TM\?|T-|L-|tr\?|club\?|agent\?|age\?|ctr\?|rum0|acad-)$/i.test(label)) return false;
         if (/^N\s+/i.test(label)) return false;
         if (/^N\?/i.test(label)) return false;
 
@@ -23894,7 +23670,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     renderSemanticAnalysisGroups(markers, linksHtml, detailsHtml, verdict) {
         const primaryMarkers = [
             this.firstMarkerByCategory(markers, 'slf'),
-            this.firstMarkerByCategory(markers, 'market'),
             this.firstMarkerByCategory(markers, 'tm'),
             this.firstMarkerByCategory(markers, 'activity'),
             this.firstMarkerByCategory(markers, 'trend')
@@ -24013,21 +23788,17 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
     buildWhyRankReasons(markers, verdict) {
         const reasons = [];
-        const market = (markers || []).find(m => this.markerCategory(m) === 'market');
         const activity = (markers || []).find(m => this.markerCategory(m) === 'activity');
         const trend = (markers || []).find(m => this.markerCategory(m) === 'trend');
         const age = (markers || []).find(m => this.markerCategory(m) === 'age');
         const agent = (markers || []).find(m => this.markerCategory(m) === 'agent');
         const club = (markers || []).find(m => this.markerCategory(m) === 'club');
-        const ratio = Number(market?.marketDetails?.ratio || 0);
         const minPct = Number((String(activity?.label || '').match(/MIN\s+(\d+)/i) || [])[1] || 0);
         const peakPct = Number((String(trend?.label || '').match(/peak\s+(\d+)/i) || [])[1] || 0);
         const ageNum = Number((String(age?.label || '').match(/age\s+(\d+)/i) || [])[1] || 0);
         const verdictText = String(verdict?.label || '').toUpperCase();
 
         if (minPct >= 70) reasons.push('ready');
-        if (ratio && ratio < 1) reasons.push('cheap');
-        if (ratio && ratio > 1) reasons.push('overpay');
         if (minPct && minPct < 35) reasons.push('low-min');
         if (peakPct >= 90) reasons.push('peak');
         if (String(trend?.label || '').toLowerCase().includes('fall')) reasons.push('fall');
@@ -24110,15 +23881,22 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         style.textContent = `
             .slf-transfer-chip-tooltip-host { overflow:visible !important; position:relative; outline:none; cursor:help; }
             .slf-transfer-decision-details-trigger { cursor:pointer !important; }
-            .slf-transfer-mkt-leaf-badge { min-width:max-content !important; max-width:none !important; width:auto !important; white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important; }
             .slf-transfer-analysis-badge, .slf-transfer-analysis-compact, .slf-transfer-marker-wrap, .ta-cell, .ta-line { overflow:visible !important; white-space:normal !important; }
-            .slf-transfer-analysis-badge { min-width:0 !important; width:auto !important; max-width:none !important; }
-            .ta-cell { display:inline-flex !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; box-sizing:border-box !important; min-width:0 !important; width:max-content !important; max-width:100% !important; }
-            .ta-line { display:flex !important; flex-wrap:wrap !important; align-items:center !important; justify-content:flex-start !important; gap:3px 4px !important; min-width:0 !important; box-sizing:border-box !important; width:max-content !important; max-width:100% !important; }
+            .slf-transfer-analysis-badge { min-width:0 !important; width:auto !important; max-width:100% !important; }
+            .fmx-row.fmx-tmarket.slf-transfer-row-analyzed > [data-col="name"] { flex-wrap:wrap !important; white-space:normal !important; min-width:0 !important; }
+            .fmx-row.fmx-tmarket.slf-transfer-row-analyzed > [data-col="name"] > .slf-transfer-analysis-badge { flex:1 1 100% !important; display:flex !important; flex-wrap:wrap !important; min-width:0 !important; width:auto !important; max-width:100% !important; box-sizing:border-box !important; overflow:visible !important; }
+            .slf-transfer-activity-full-badge { min-width:max-content !important; max-width:none !important; width:auto !important; white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important; }
+            .ta-cell { display:inline-flex !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; box-sizing:border-box !important; min-width:0 !important; width:auto !important; max-width:100% !important; }
+            .ta-line { display:flex !important; flex-wrap:wrap !important; align-items:center !important; justify-content:flex-start !important; gap:3px 4px !important; min-width:0 !important; box-sizing:border-box !important; width:auto !important; max-width:100% !important; }
             .ta-primary { order:1; }
             .ta-secondary { order:2; opacity:.9; }
             .ta-secondary .slf-transfer-decision-details-trigger { display:inline-flex !important; width:max-content !important; max-width:max-content !important; white-space:nowrap !important; align-self:center !important; }
             .ta-secondary a { white-space:nowrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge { min-width:0 !important; max-width:100% !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-activity-full-badge { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .ta-secondary .slf-transfer-decision-details-trigger { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .ta-line, [data-col="name"] .slf-transfer-analysis-badge .ta-cell, [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-analysis-chip, [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-chip-tooltip-host { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-activity-full-badge > span, [data-col="name"] .slf-transfer-analysis-badge .ta-secondary a { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; }
             .slf-transfer-chip-tooltip-host .slf-transfer-html-tooltip { display:none !important; }
             .slf-transfer-html-tooltip-portal {
                 position:fixed;
@@ -24329,36 +24107,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             row('Смысл', marker.text || label)
         ];
 
-        if (category === 'market') {
-            const details = marker.marketDetails || {};
-            const current = details.currentInfo || {};
-            const baseline = details.baseline || null;
-            const nominal = details.nominal || {};
-            const comparison = baseline?.p75 && current?.value
-                ? `текущая цена ${Number(current.value) > Number(baseline.p75) ? 'выше' : 'ниже'} p75 примерно в ${Number(current.value / baseline.p75).toFixed(2)}x`
-                : 'нет достаточной базы для сравнения';
-
-            return [
-                section('Рынок SLF', [
-                    row('Цена сейчас', this.formatSlfMoneyShort(current.value)),
-                    row('База скилла MKT', details.skillBasis?.label || ''),
-                    row('Рыночный ориентир p75', baseline ? this.formatSlfMoneyShort(baseline.p75) : 'нет выборки'),
-                    baseline && current?.value ? row('Отношение к p75', details.ratioText || `${Number(current.value / baseline.p75).toFixed(2)}x`) : '',
-                    baseline ? row('Диапазон продаж', `${this.formatSlfMoneyShort(baseline.min)} – ${this.formatSlfMoneyShort(baseline.max)}`) : '',
-                    baseline ? row('Выборка', `${baseline.count || 0} продаж`) : '',
-                    baseline ? row('Доверие', baseline.confidence || '') : ''
-                ]),
-                section('Номинал', [
-                    row('Номинал', nominal.ratioText || ''),
-                    row('Базовый номинал', this.formatSlfMoneyShort(nominal.baseNominal || 0))
-                ]),
-                section('Сравнение', [
-                    row('К p75', comparison),
-                    row('Вывод', details.conclusion || marker.text || '')
-                ])
-            ].join('');
-        }
-
         if (category === 'slf') {
             return section('SLF alter.php', [
                 row('SLF delta', label),
@@ -24454,8 +24202,8 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const label = String(marker?.label || '');
         const structuredTooltip = this.buildStructuredMarkerTooltipHtml(marker);
         const category = this.markerCategory(marker);
-        const isMarket = category === 'market';
-        const priority = String(marker?.visualPriority || (['slf', 'market', 'tm', 'activity'].includes(category) ? 'high' : ['talent', 'league', 'trend'].includes(category) ? 'medium' : 'low'));
+        const isActivity = category === 'activity' || /^MIN\s/i.test(label);
+        const priority = String(marker?.visualPriority || (['slf', 'tm', 'activity'].includes(category) ? 'high' : ['talent', 'league', 'trend'].includes(category) ? 'medium' : 'low'));
         const priorityCss = priority === 'high'
             ? 'font-weight:700;padding:1px 5px;min-height:18px;line-height:17px;'
             : priority === 'low'
@@ -24476,7 +24224,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             ${priorityCss}
             text-align:center;
         `;
-        const marketCss = `
+        const activityCss = `
             display:inline-flex;
             flex:0 0 auto;
             width:auto;
@@ -24501,11 +24249,11 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         this.ensureHtmlTooltipStyles();
 
         return `
-            <span class="slf-transfer-chip-tooltip-host slf-transfer-analysis-chip ${isMarket ? 'slf-transfer-mkt-leaf-badge' : ''}" data-slf-tip-category="${this.escapeHtml(category || 'other')}" tabindex="0" style="
+            <span class="slf-transfer-chip-tooltip-host slf-transfer-analysis-chip ${isActivity ? 'slf-transfer-activity-full-badge' : ''}" data-slf-tip-category="${this.escapeHtml(category || 'other')}" tabindex="0" style="
                 ${chipBase}
-                ${isMarket ? marketCss : normalCss}
+                ${isActivity ? activityCss : normalCss}
             ">
-                <span style="display:inline-block;min-width:${isMarket ? 'max-content' : '0'};max-width:${isMarket ? 'none' : '100%'};white-space:nowrap;overflow:${isMarket ? 'visible' : 'hidden'};text-overflow:${isMarket ? 'clip' : 'ellipsis'};">${this.escapeHtml(label)}</span>
+                <span style="display:inline-block;min-width:${isActivity ? 'max-content' : '0'};max-width:${isActivity ? 'none' : '100%'};white-space:nowrap;overflow:${isActivity ? 'visible' : 'hidden'};text-overflow:${isActivity ? 'clip' : 'ellipsis'};">${this.escapeHtml(label)}</span>
                 <span class="slf-transfer-html-tooltip" style="display:none;">${structuredTooltip}</span>
             </span>
         `;
@@ -24544,14 +24292,116 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
 
 // >>> src/modules/transfer-analyzer/transfer-table-sorter.js
-// Transfer Table Sorter
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
+// Transfer Table Sorter — FMX market rows (FS-525).
+// Sorts real `.fmx-row.fmx-tmarket` nodes inside `.fmx-rows.fmx-market`
+// slot-preservingly: participating rows keep their own slots among the
+// root's direct children, non-participating children (hidden/unparsed
+// rows, `.mint-empty`, other non-row nodes) keep their positions.
+// Assigned onto the TransferMarketAnalyzer facade.
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     TransferMarketAnalyzer.stage1TableSorterApplied = true;
 
     Object.assign(TransferMarketAnalyzer, {
+    fmxMarketRows(root) {
+        if (!root) return [];
+
+        if (typeof this.marketRowElements === 'function') {
+            return this.marketRowElements(root);
+        }
+
+        return [...root.children].filter(el => el.classList &&
+            el.classList.contains('fmx-row') && el.classList.contains('fmx-tmarket'));
+    },
+
+    originalIndexOf(el) {
+        if (el.__slfOriginalIndexOnce != null) return el.__slfOriginalIndexOnce;
+
+        const raw = el.dataset?.slfOriginalIndex;
+        if (raw !== undefined && raw !== '') {
+            const n = Number(raw);
+            if (Number.isFinite(n)) {
+                el.__slfOriginalIndexOnce = n;
+                return n;
+            }
+        }
+
+        return 999999999;
+    },
+
+    captureOriginalIndexes(rows) {
+        rows.forEach(el => { this.originalIndexOf(el); });
+    },
+
+    // Slot-preserving placement (name kept for call-site compatibility):
+    // sorted participating rows are assigned to the slots they already
+    // occupy among root's direct element children; every other child
+    // stays exactly where it was and is never moved.
+    insertRowsAfterHead(root, rows) {
+        if (!root || !rows || !rows.length) return;
+
+        const children = root.children ? [...root.children] : [];
+        const participating = new Set(rows);
+        const slots = children.filter(el => participating.has(el));
+
+        // Fallback for rows that are not direct children yet: legacy
+        // contiguous insertion after `.fmx-rows__head`.
+        if (slots.length !== rows.length) {
+            const head = children.find(el => el.classList &&
+                el.classList.contains('fmx-rows__head')) || null;
+            let anchor = head;
+
+            rows.forEach(rowEl => {
+                if (anchor && anchor.nextSibling && typeof root.insertBefore === 'function') {
+                    root.insertBefore(rowEl, anchor.nextSibling);
+                } else {
+                    root.appendChild(rowEl);
+                }
+                anchor = rowEl;
+            });
+            return;
+        }
+
+        // For each slot, the first following non-participating sibling
+        // is its insertion anchor (null = append at the end).
+        const anchors = slots.map(slot => {
+            const at = children.indexOf(slot);
+            for (let i = at + 1; i < children.length; i++) {
+                if (!participating.has(children[i])) return children[i];
+            }
+            return null;
+        });
+
+        // Detach only the participating rows, then re-insert them in
+        // sorted order before their slot anchors. Non-participants are
+        // never removed or re-inserted.
+        slots.forEach(rowEl => {
+            if (typeof rowEl.remove === 'function') rowEl.remove();
+            else if (rowEl.parentNode && typeof rowEl.parentNode.removeChild === 'function') {
+                rowEl.parentNode.removeChild(rowEl);
+            }
+        });
+
+        if (typeof root.insertBefore !== 'function') {
+            // Shim fallback (no insertBefore): rebuild element order via
+            // appendChild, which detaches from the previous position.
+            const sorted = new Set(rows);
+            const desired = [];
+            let slotAt = 0;
+            children.forEach(el => {
+                desired.push(sorted.has(el) ? rows[slotAt++] : el);
+            });
+            desired.forEach(el => root.appendChild(el));
+            return;
+        }
+
+        rows.forEach((rowEl, i) => {
+            const anchor = anchors[i];
+            if (anchor) root.insertBefore(rowEl, anchor);
+            else root.appendChild(rowEl);
+        });
+    },
+
     sortByDataset(datasetKey, direction = 'desc', label = datasetKey) {
         const table = this.findTransferTable();
         if (!table) return;
@@ -24561,28 +24411,33 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     sortRowsInTableByDataset(table, datasetKey, direction = 'desc') {
-        const tbody = table.querySelector('tbody') || table;
+        const root = table && table.classList && table.classList.contains('fmx-rows')
+            ? table
+            : (typeof this.findTransferTable === 'function' ? this.findTransferTable() : null) || table;
+        if (!root) return;
 
-        const rows = [...tbody.querySelectorAll('tr')]
-            .filter(tr => tr.dataset.slfPlayerId);
+        const rows = this.fmxMarketRows(root)
+            .filter(el => el.dataset && el.dataset.slfPlayerId);
+
+        this.captureOriginalIndexes(rows);
 
         rows.sort((a, b) => {
             const avRaw = a.dataset[datasetKey];
             const bvRaw = b.dataset[datasetKey];
+            const av = avRaw == null || avRaw === '' ? NaN : Number(avRaw);
+            const bv = bvRaw == null || bvRaw === '' ? NaN : Number(bvRaw);
+            const aMissing = Number.isNaN(av);
+            const bMissing = Number.isNaN(bv);
 
-            const av = avRaw == null || avRaw === '' ? -999999999 : Number(avRaw);
-            const bv = bvRaw == null || bvRaw === '' ? -999999999 : Number(bvRaw);
+            if (aMissing && bMissing) return this.originalIndexOf(a) - this.originalIndexOf(b);
+            if (aMissing) return 1;
+            if (bMissing) return -1;
 
-            if (Number.isNaN(av) && Number.isNaN(bv)) return 0;
-            if (Number.isNaN(av)) return 1;
-            if (Number.isNaN(bv)) return -1;
-
-            return direction === 'asc'
-                ? av - bv
-                : bv - av;
+            const diff = direction === 'asc' ? av - bv : bv - av;
+            return diff !== 0 ? diff : this.originalIndexOf(a) - this.originalIndexOf(b);
         });
 
-        rows.forEach(tr => tbody.appendChild(tr));
+        this.insertRowsAfterHead(root, rows);
     },
 
     sortByTmValue(direction = 'desc') {
@@ -24597,16 +24452,18 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const table = this.findTransferTable();
         if (!table) return;
 
-        const tbody = table.querySelector('tbody') || table;
+        const rows = this.fmxMarketRows(table)
+            .filter(el => el.__slfOriginalIndexOnce != null ||
+                (el.dataset && el.dataset.slfOriginalIndex !== undefined && el.dataset.slfOriginalIndex !== ''));
 
-        const rows = [...tbody.querySelectorAll('tr')]
-            .filter(tr => tr.dataset.slfOriginalIndex);
-
-        rows.sort((a, b) => {
-            return Number(a.dataset.slfOriginalIndex) - Number(b.dataset.slfOriginalIndex);
+        this.captureOriginalIndexes(rows);
+        rows.forEach(el => {
+            if (el.dataset) el.dataset.slfOriginalIndex = String(this.originalIndexOf(el));
         });
 
-        rows.forEach(tr => tbody.appendChild(tr));
+        rows.sort((a, b) => this.originalIndexOf(a) - this.originalIndexOf(b));
+
+        this.insertRowsAfterHead(table, rows);
 
         this.setStatus('Порядок строк восстановлен.');
     },
@@ -24616,585 +24473,16 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 // <<< src/modules/transfer-analyzer/transfer-table-sorter.js
 
 
-// >>> src/modules/transfer-analyzer/transfer-history-money-parser.js
-// Transfer history money parser
-// =============================
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.slfHistoryMoneyParserApplied = true;
-
-    TransferMarketAnalyzer.parseMoney = function parseMoney(value) {
-        const raw = String(value || '')
-            .replace(/\u00a0/g, ' ')
-            .trim();
-
-        if (!raw) return null;
-
-        const lower = raw.toLowerCase();
-        const numberMatches = lower.match(/\d{1,3}(?:[\s'’`]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?/g);
-
-        if (!numberMatches || !numberMatches.length) return null;
-
-        const token = numberMatches
-            .map(item => String(item || '').trim())
-            .filter(Boolean)
-            .sort((a, b) => {
-                const score = value => value.replace(/[^\d]/g, '').length;
-                return score(b) - score(a) || b.length - a.length;
-            })[0];
-
-        if (!token) return null;
-
-        let normalized = token
-            .replace(/[\s'’`]/g, '')
-            .replace(/,/g, '.');
-
-        const dotCount = (normalized.match(/\./g) || []).length;
-        if (dotCount > 1) {
-            const parts = normalized.split('.');
-            normalized = parts.slice(0, -1).join('') + '.' + parts[parts.length - 1];
-        }
-
-        const numeric = Number(normalized);
-        if (!Number.isFinite(numeric)) return null;
-
-        let multiplier = 1;
-
-        if (/[0-9]\s*[bб](?=$|[^a-zа-яё0-9])|\b(bn|billion)\b|млрд|миллиард/.test(lower)) {
-            multiplier = 1000000000;
-        } else if (/[0-9]\s*[mм](?=$|[^a-zа-яё0-9])|\b(mln|million)\b|млн|миллион/.test(lower)) {
-            multiplier = 1000000;
-        } else if (/[0-9]\s*[kк](?=$|[^a-zа-яё0-9])|\b(тыс|thousand)\b/.test(lower)) {
-            multiplier = 1000;
-        }
-
-        const valueNumber = Math.round(numeric * multiplier);
-        return Number.isFinite(valueNumber) && valueNumber > 0 ? valueNumber : null;
-    };
-}
-// <<< src/modules/transfer-analyzer/transfer-history-money-parser.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js
-// Transfer Analyzer: compact MKT UI + zero-cache runtime
-// ============================================================
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer && !TransferMarketAnalyzer.slfCompactMktUiApplied) {
-    TransferMarketAnalyzer.slfCompactMktUiApplied = true;
-    TransferMarketAnalyzer.slfLiveAnalysisRunning = false;
-    TransferMarketAnalyzer.slfLiveAnalysisRunId = 0;
-    TransferMarketAnalyzer.purchaseForecastLastResult = null;
-
-    TransferMarketAnalyzer.removeMktSortToolbarButtons = function removeMktSortToolbarButtons() {
-        [
-            'slf-transfer-sort-score',
-            'slf-transfer-sort-talent',
-            'slf-transfer-sort-mkt-bargain',
-            'slf-transfer-sort-mkt-overpriced'
-        ].forEach(id => document.getElementById(id)?.remove());
-    };
-
-    TransferMarketAnalyzer.formatCompactMktRatio = function formatCompactMktRatio(ratio) {
-        const value = Number(ratio || 0);
-        if (!Number.isFinite(value) || value <= 0) return '';
-        return (value >= 10 ? value.toFixed(1) : value.toFixed(2)).replace(/0$/, '').replace(/\.0$/, '');
-    };
-
-    TransferMarketAnalyzer.clearAllTransferAnalysisState = function clearAllTransferAnalysisState() {
-        const prefixes = ['slf_transfer_analysis_', 'slf_tm_enrichment_cache_', 'slf_alter_cache_', 'slf_ps2_', 'slf_player_state'];
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-            const key = localStorage.key(i) || '';
-            if (prefixes.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key);
-        }
-        document.querySelectorAll('.slf-transfer-analysis-badge').forEach(node => { node.innerHTML = ''; });
-        document.querySelectorAll('tr[data-slf-player-id]').forEach(row => {
-            delete row.dataset.slfAnalyzerScore;
-            delete row.dataset.slfSkillDelta;
-            delete row.dataset.slfMinutesPct;
-            delete row.dataset.slfTalentUp;
-            delete row.dataset.slfTmValue;
-            delete row.dataset.slfMktBargain;
-            delete row.dataset.slfMktOverpriced;
-        });
-    };
-
-    TransferMarketAnalyzer.isFinalTransferMarketPage = function isFinalTransferMarketPage() {
-        return location.pathname === '/transfers.php' && !location.search;
-    };
-
-    TransferMarketAnalyzer.findPurchaseForecastMarketBox = function findPurchaseForecastMarketBox() {
-        const requiredTexts = ['Текущий статус', 'Период проведения', 'Бюджет клуба'];
-        return [...document.querySelectorAll('div, table, td')]
-            .filter(el => {
-                const text = el.innerText || '';
-                const rect = el.getBoundingClientRect();
-                return requiredTexts.every(part => text.includes(part)) && rect.width > 250 && rect.height > 80;
-            })
-            .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0] || null;
-    };
-
-    TransferMarketAnalyzer.escapeForecastHtml = function escapeForecastHtml(value) {
-        if (typeof this.escapeHtml === 'function') return this.escapeHtml(value);
-        return String(value ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
-    };
-
-    TransferMarketAnalyzer.formatPurchaseForecastPrice = function formatPurchaseForecastPrice(value) {
-        const n = Number(value || 0);
-        if (!Number.isFinite(n) || n <= 0) return '—';
-        return `${this.formatSlfMoneyShort(n)} 🪙`;
-    };
-
-    TransferMarketAnalyzer.getPurchaseForecastPositionOptionsHtml = function getPurchaseForecastPositionOptionsHtml() {
-        return ['ST', 'CM', 'CD', 'GK', 'DM', 'AM', 'RM', 'LM', 'RD', 'LD'].map(pos => `<option>${pos}</option>`).join('');
-    };
-
-    TransferMarketAnalyzer.getPurchaseForecastSkill = function getPurchaseForecastSkill(event, player) {
-        const alterSummary = event?.enrichment?.slfAlterSummary || {};
-        const candidates = [player?.finalSkill, alterSummary.finalSkill, player?.skill, player?.scoutSkill, player?.currentSkill, event?.skill, event?.scoutSkill, event?.currentSkill];
-        for (const candidate of candidates) {
-            const value = Number(candidate);
-            if (Number.isFinite(value) && value > 0) return value;
-        }
-        return null;
-    };
-
-    TransferMarketAnalyzer.buildPurchaseForecastPlayerUrl = function buildPurchaseForecastPlayerUrl(playerId, playerUrl) {
-        if (playerUrl) return playerUrl;
-        if (!playerId) return '';
-        const path = `/player.php?action=view&id=${encodeURIComponent(playerId)}`;
-        return typeof buildSlfUrl === 'function' ? buildSlfUrl(path) : path;
-    };
-
-    TransferMarketAnalyzer.extractPurchaseForecastRecord = function extractPurchaseForecastRecord(event) {
-        if (!event || !(event.recordType === 'completed_transfer' || event.eventType === 'completed_transfer')) return null;
-
-        const transfer = event.transfer || {};
-        const player = event.player || {};
-        const clubs = event.clubs || {};
-        const positions = Array.isArray(player.positions)
-            ? player.positions
-            : this.parsePositions?.(player.positions || player.primaryPosition || event.positions || event.position || '') || [];
-        const rawPosition = player.primaryPosition || positions[0] || player.position || '';
-        const primaryPosition = this.normalizeMarketPosition?.(rawPosition) || String(rawPosition || '').toUpperCase().trim();
-        const age = this.parseNumber(player.age ?? event.age);
-        const talent = this.parseNumber(player.talent ?? event.talent);
-        const skill = this.getPurchaseForecastSkill(event, player);
-        const price = Number(transfer.price || event.price || event.salePrice || 0);
-
-        if (!Number.isFinite(price) || price <= 0) return null;
-
-        const playerId = String(player.playerId || event.playerId || event.slfPlayerId || '').trim();
-        return {
-            event,
-            primaryPosition,
-            age,
-            talent,
-            skill,
-            price,
-            playerId,
-            playerName: player.name || event.playerName || event.name || (playerId ? `#${playerId}` : 'Игрок'),
-            playerUrl: this.buildPurchaseForecastPlayerUrl(playerId, player.playerUrl || event.playerUrl || event.slfUrl || ''),
-            dateText: transfer.dateText || event.dateText || event.transferDateText || '',
-            fromClub: clubs.fromName || transfer.fromName || event.fromClub || '',
-            toClub: clubs.toName || transfer.toName || event.toClub || ''
-        };
-    };
-
-    TransferMarketAnalyzer.calculatePurchaseForecast = function calculatePurchaseForecast(events, filters) {
-        const position = this.normalizeMarketPosition?.(filters.position) || String(filters.position || '').toUpperCase().trim();
-        const records = (events || [])
-            .map(event => this.extractPurchaseForecastRecord(event))
-            .filter(Boolean)
-            .filter(record => {
-                if (position && record.primaryPosition !== position) return false;
-                if (Number.isFinite(filters.ageFrom) && !(Number(record.age) >= filters.ageFrom)) return false;
-                if (Number.isFinite(filters.ageTo) && !(Number(record.age) <= filters.ageTo)) return false;
-                if (Number.isFinite(filters.talentFrom) && !(Number(record.talent) >= filters.talentFrom)) return false;
-                if (Number.isFinite(filters.talentTo) && !(Number(record.talent) <= filters.talentTo)) return false;
-                if (Number.isFinite(filters.skillFrom) && !(Number(record.skill) >= filters.skillFrom)) return false;
-                if (Number.isFinite(filters.skillTo) && !(Number(record.skill) <= filters.skillTo)) return false;
-                return true;
-            });
-        const values = records.map(record => Number(record.price || 0)).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
-        if (!values.length) return { count: 0, median: null, p75: null, records: [] };
-        return { ...this.summarizeMarketValues(values), records: records.sort((a, b) => Number(b.price || 0) - Number(a.price || 0)) };
-    };
-
-    TransferMarketAnalyzer.readPurchaseForecastFilters = function readPurchaseForecastFilters() {
-        const readNumber = id => {
-            const value = Number(String(document.getElementById(id)?.value || '').replace(',', '.'));
-            return Number.isFinite(value) ? value : NaN;
-        };
-        return {
-            ageFrom: readNumber('slf-purchase-forecast-age-from'),
-            ageTo: readNumber('slf-purchase-forecast-age-to'),
-            talentFrom: readNumber('slf-purchase-forecast-talent-from'),
-            talentTo: readNumber('slf-purchase-forecast-talent-to'),
-            skillFrom: readNumber('slf-purchase-forecast-skill-from'),
-            skillTo: readNumber('slf-purchase-forecast-skill-to'),
-            position: document.getElementById('slf-purchase-forecast-position')?.value || 'ST'
-        };
-    };
-
-    TransferMarketAnalyzer.renderPurchaseForecastRows = function renderPurchaseForecastRows(records) {
-        const box = document.getElementById('slf-purchase-forecast-list');
-        if (!box) return;
-        const rows = (records || []).slice(0, 80);
-        if (!rows.length) {
-            box.innerHTML = '<div style="color:#888;padding:6px 0;">Нет трансферов в текущей выборке.</div>';
-            return;
-        }
-        box.innerHTML = `
-            <div style="display:grid;grid-template-columns:62px 1fr 24px 24px 32px 66px;gap:4px;color:#888;font-size:10px;border-bottom:1px solid #333;padding:4px 0;">
-                <span>дата</span><span>игрок</span><span>в</span><span>т</span><span>ск</span><span>цена</span>
-            </div>
-            ${rows.map(record => {
-                const title = this.escapeForecastHtml([record.fromClub, record.toClub].filter(Boolean).join(' → '));
-                const name = this.escapeForecastHtml(record.playerName || record.playerId || 'Игрок');
-                const url = this.escapeForecastHtml(record.playerUrl || '#');
-                return `
-                    <div title="${title}" style="display:grid;grid-template-columns:62px 1fr 24px 24px 32px 66px;gap:4px;align-items:center;border-bottom:1px solid #282828;padding:4px 0;">
-                        <span style="color:#aaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeForecastHtml(record.dateText || '')}</span>
-                        <a href="${url}" style="color:#d8e9ff;text-decoration:underline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${name}</a>
-                        <span>${record.age ?? '—'}</span>
-                        <span>${record.talent ?? '—'}</span>
-                        <span>${record.skill ?? '—'}</span>
-                        <span style="color:#fff;white-space:nowrap;">${this.formatPurchaseForecastPrice(record.price)}</span>
-                    </div>
-                `;
-            }).join('')}
-            ${(records || []).length > rows.length ? `<div style="color:#888;padding-top:5px;">Показано ${rows.length} из ${(records || []).length}.</div>` : ''}
-        `;
-    };
-
-    TransferMarketAnalyzer.togglePurchaseForecastList = function togglePurchaseForecastList() {
-        const box = document.getElementById('slf-purchase-forecast-list');
-        if (!box) return;
-        const result = this.purchaseForecastLastResult || { records: [] };
-        const hidden = box.style.display === 'none' || !box.style.display;
-        if (hidden) this.renderPurchaseForecastRows(result.records || []);
-        box.style.display = hidden ? 'block' : 'none';
-    };
-
-    TransferMarketAnalyzer.renderPurchaseForecastResult = function renderPurchaseForecastResult(result) {
-        this.purchaseForecastLastResult = result || { count: 0, median: null, p75: null, records: [] };
-        const countEl = document.getElementById('slf-purchase-forecast-count');
-        const medianEl = document.getElementById('slf-purchase-forecast-median');
-        const p75El = document.getElementById('slf-purchase-forecast-p75');
-        if (countEl) {
-            countEl.textContent = String(result?.count ?? 0);
-            countEl.title = 'Показать трансферы выборки';
-        }
-        if (medianEl) medianEl.textContent = this.formatPurchaseForecastPrice(result?.median);
-        if (p75El) p75El.textContent = this.formatPurchaseForecastPrice(result?.p75);
-        const list = document.getElementById('slf-purchase-forecast-list');
-        if (list && list.style.display === 'block') this.renderPurchaseForecastRows(result?.records || []);
-    };
-
-    TransferMarketAnalyzer.setPurchaseForecastNote = function setPurchaseForecastNote(text) {
-        const note = document.getElementById('slf-purchase-forecast-note');
-        if (note) note.textContent = text || '';
-    };
-
-    TransferMarketAnalyzer.runPurchaseForecast = async function runPurchaseForecast() {
-        const button = document.getElementById('slf-purchase-forecast-calc');
-        const originalText = button ? button.textContent : '';
-        if (button) {
-            button.disabled = true;
-            button.textContent = 'Считаю...';
-        }
-        this.setPurchaseForecastNote('Загрузка VPS History...');
-        try {
-            const rows = await this.loadHistoryVpsRows();
-            const result = this.calculatePurchaseForecast(rows, this.readPurchaseForecastFilters());
-            this.renderPurchaseForecastResult(result);
-            this.setPurchaseForecastNote(`VPS History: выборка ${result.count || 0} трансферов. Клик по числу откроет список.`);
-        } catch (error) {
-            console.warn('[SLF Purchase Forecast] calculation failed', error);
-            this.renderPurchaseForecastResult({ count: 0, median: null, p75: null, records: [] });
-            this.setPurchaseForecastNote('Ошибка загрузки VPS History. Проверь API/VPS доступ.');
-        } finally {
-            if (button) {
-                button.disabled = false;
-                button.textContent = originalText || 'Посчитать';
-            }
-        }
-    };
-
-    TransferMarketAnalyzer.addPurchaseForecastPanel = function addPurchaseForecastPanel() {
-        if (!this.isFinalTransferMarketPage() || document.getElementById('slf-purchase-forecast-panel')) return;
-        const marketBox = this.findPurchaseForecastMarketBox();
-        if (!marketBox || !marketBox.parentNode) return;
-
-        const row = document.createElement('div');
-        row.id = 'slf-purchase-forecast-row';
-        row.style.cssText = 'display:flex;align-items:flex-start;gap:14px;width:100%;max-width:1260px;margin:0 0 16px 0;box-sizing:border-box;';
-        marketBox.parentNode.insertBefore(row, marketBox);
-        row.appendChild(marketBox);
-        marketBox.style.flex = '0 0 720px';
-        marketBox.style.boxSizing = 'border-box';
-
-        const panel = document.createElement('div');
-        panel.id = 'slf-purchase-forecast-panel';
-        panel.style.cssText = 'flex:0 0 430px;box-sizing:border-box;padding:10px 12px 11px;background:#151515;color:#ddd;border:1px solid #3b5f3b;border-radius:5px;font-family:Arial,sans-serif;font-size:12px;box-shadow:0 0 0 1px rgba(0,0,0,0.35) inset;';
-        panel.innerHTML = `
-            <div style="font-weight:bold;color:#7CFF7C;margin-bottom:9px;font-size:14px;">SLF Прогноз покупки</div>
-            <div style="display:grid;grid-template-columns:52px 52px 52px 52px 72px 1fr;gap:6px;align-items:end;margin-bottom:7px;">
-                <label style="color:#bbb;font-size:11px;">Возр. от<input id="slf-purchase-forecast-age-from" value="21" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <label style="color:#bbb;font-size:11px;">до<input id="slf-purchase-forecast-age-to" value="25" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <label style="color:#bbb;font-size:11px;">Тал. от<input id="slf-purchase-forecast-talent-from" value="4" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <label style="color:#bbb;font-size:11px;">до<input id="slf-purchase-forecast-talent-to" value="6" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <label style="color:#bbb;font-size:11px;">Позиция<select id="slf-purchase-forecast-position" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;">${this.getPurchaseForecastPositionOptionsHtml()}</select></label>
-                <button id="slf-purchase-forecast-calc" style="height:28px;padding:3px 8px;font-size:13px;cursor:pointer;">Посчитать</button>
-            </div>
-            <div style="display:grid;grid-template-columns:52px 52px 1fr;gap:6px;align-items:end;margin-bottom:10px;">
-                <label style="color:#bbb;font-size:11px;">Скилл от<input id="slf-purchase-forecast-skill-from" value="145" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <label style="color:#bbb;font-size:11px;">до<input id="slf-purchase-forecast-skill-to" value="180" style="display:block;width:100%;margin-top:2px;background:#333;color:#fff;border:1px solid #666;padding:3px 4px;font-size:13px;box-sizing:border-box;"></label>
-                <div style="color:#777;font-size:10px;line-height:1.2;padding-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Скилл: finalSkill → skill → scoutSkill</div>
-            </div>
-            <div style="display:grid;grid-template-columns:78px 1fr 1fr;gap:6px;">
-                <div id="slf-purchase-forecast-count-card" style="background:#1d1d1d;border:1px solid #3f3f3f;border-radius:4px;padding:7px 8px;cursor:pointer;" title="Показать трансферы выборки"><div style="color:#999;font-size:11px;">Найдено</div><div id="slf-purchase-forecast-count" style="color:#fff;font-size:19px;font-weight:bold;line-height:1.1;">—</div></div>
-                <div style="background:#1d1d1d;border:1px solid #3f3f3f;border-radius:4px;padding:7px 8px;"><div style="color:#999;font-size:11px;">Медиана</div><div id="slf-purchase-forecast-median" style="color:#fff;font-size:19px;font-weight:bold;line-height:1.1;">—</div></div>
-                <div style="background:#1d1d1d;border:1px solid #3f3f3f;border-radius:4px;padding:7px 8px;"><div style="color:#999;font-size:11px;">75-й перц.</div><div id="slf-purchase-forecast-p75" style="color:#ffcc66;font-size:19px;font-weight:bold;line-height:1.1;">—</div></div>
-            </div>
-            <div id="slf-purchase-forecast-list" style="display:none;max-height:210px;overflow:auto;margin-top:8px;border-top:1px solid #333;font-size:11px;"></div>
-            <div id="slf-purchase-forecast-note" style="color:#777;font-size:10px;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Источник: VPS History. Нажми «Посчитать».</div>
-        `;
-        row.appendChild(panel);
-        document.getElementById('slf-purchase-forecast-calc').onclick = () => this.runPurchaseForecast();
-        document.getElementById('slf-purchase-forecast-count-card').onclick = () => this.togglePurchaseForecastList();
-    };
-
-    TransferMarketAnalyzer.loadAnalysisCache = function () { return {}; };
-    TransferMarketAnalyzer.saveAnalysisCache = function () {};
-    TransferMarketAnalyzer.getCachedAnalysis = function () { return null; };
-    TransferMarketAnalyzer.applyCachedAnalysis = function () { return false; };
-    TransferMarketAnalyzer.saveRowAnalysis = function () {};
-    TransferMarketAnalyzer.renderCachedRows = function () {};
-    TransferMarketAnalyzer.clearAnalysisCache = function () {
-        this.clearAllTransferAnalysisState();
-        this.setStatus?.('Cache полностью очищен. Transfer Analyzer работает без кеширования.');
-    };
-
-    if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
-        TMEnrichmentLayer.loadCache = function () { return {}; };
-        TMEnrichmentLayer.saveCache = function () {};
-        TMEnrichmentLayer.clearCache = function () { TransferMarketAnalyzer.clearAllTransferAnalysisState(); };
-        TMEnrichmentLayer.getCache = function () { return null; };
-        TMEnrichmentLayer.peekBySlfPlayerId = function () { return null; };
-        TMEnrichmentLayer.setCache = function () {};
-    }
-
-    if (typeof SLFAlterLayer !== 'undefined' && SLFAlterLayer) {
-        SLFAlterLayer.loadCache = function () { return {}; };
-        SLFAlterLayer.saveCache = function () {};
-        SLFAlterLayer.clearCache = function () { TransferMarketAnalyzer.clearAllTransferAnalysisState(); };
-        SLFAlterLayer.getCache = function () { return null; };
-        SLFAlterLayer.peekByPlayerId = function () { return null; };
-        SLFAlterLayer.setCache = function () {};
-    }
-
-    TransferMarketAnalyzer.mount = function mountZeroCacheTransferAnalyzer() {
-        if (!this.isPage()) return;
-        this.addToolbar();
-        if (this.isHistoryPage()) {
-            this.hydrateHistoryFromVps().catch(error => console.warn('[SLF Transfer History] VPS hydrate failed', error));
-            return;
-        }
-        this.addPurchaseForecastPanel();
-        this.clearAllTransferAnalysisState();
-        this.setStatus?.('Live-only режим: нажми "Анализировать видимых", чтобы загрузить TM/SLF данные.');
-    };
-
-    const addToolbarOriginal = TransferMarketAnalyzer.addToolbar;
-    TransferMarketAnalyzer.addToolbar = function addToolbarCompactMktUi() {
-        const result = addToolbarOriginal.apply(this, arguments);
-        this.removeMktSortToolbarButtons();
-        const clearButton = document.getElementById('slf-transfer-clear-cache');
-        if (clearButton) {
-            clearButton.title = 'Полностью очистить все старые слои кеша Transfer Analyzer.';
-            clearButton.onclick = () => this.clearAnalysisCache();
-        }
-        setTimeout(() => this.removeMktSortToolbarButtons(), 0);
-        return result;
-    };
-
-    const getMarketSalePriceMarkerOriginal = TransferMarketAnalyzer.getMarketSalePriceMarker;
-    TransferMarketAnalyzer.getMarketSalePriceMarker = function getCompactMarketSalePriceMarker() {
-        const marker = getMarketSalePriceMarkerOriginal.apply(this, arguments);
-        if (!marker || marker.category !== 'market') return marker;
-        const ratio = Number(marker.marketDetails && marker.marketDetails.ratio || 0);
-        const ratioText = this.formatCompactMktRatio(ratio);
-        marker.label = ratioText ? `MKT x${ratioText}` : 'MKT ?';
-        return marker;
-    };
-
-    if (!TransferMarketAnalyzer.slfMinBadgeFullWidthFixApplied && typeof TransferMarketAnalyzer.renderCompactChip === 'function') {
-        TransferMarketAnalyzer.slfMinBadgeFullWidthFixApplied = true;
-        const renderCompactChipOriginal = TransferMarketAnalyzer.renderCompactChip;
-        TransferMarketAnalyzer.renderCompactChip = function renderCompactChipWithFullActivityBadge(marker) {
-            const category = this.markerCategory?.(marker);
-            const label = String(marker?.label || '');
-            const isActivityBadge = category === 'activity' || /^MIN\s/i.test(label);
-
-            if (!isActivityBadge) return renderCompactChipOriginal.apply(this, arguments);
-
-            const structuredTooltip = this.buildStructuredMarkerTooltipHtml?.(marker) || this.escapeHtml?.(marker?.text || label) || '';
-            this.ensureHtmlTooltipStyles?.();
-            return `
-                <span class="slf-transfer-chip-tooltip-host slf-transfer-analysis-chip slf-transfer-activity-full-badge" data-slf-tip-category="${this.escapeHtml(category || 'activity')}" tabindex="0" style="
-                    box-sizing:border-box;
-                    margin:0;
-                    padding:1px 6px;
-                    border:1px solid ${this.borderByLevel(marker.level)};
-                    border-radius:4px;
-                    color:${this.colorByLevel(marker.level)};
-                    background:${this.bgByLevel(marker.level)};
-                    vertical-align:middle;
-                    line-height:17px;
-                    min-height:18px;
-                    font-size:10px;
-                    font-weight:700;
-                    text-align:center;
-                    display:inline-flex;
-                    flex:0 0 auto;
-                    width:auto;
-                    min-width:max-content;
-                    max-width:none;
-                    white-space:nowrap;
-                    overflow:visible;
-                    text-overflow:clip;
-                    cursor:help;
-                ">
-                    <span style="display:inline-block;min-width:max-content;max-width:none;white-space:nowrap;overflow:visible;text-overflow:clip;">${this.escapeHtml(label)}</span>
-                    <span class="slf-transfer-html-tooltip" style="display:none;">${structuredTooltip}</span>
-                </span>
-            `;
-        };
-    }
-
-    TransferMarketAnalyzer.renderSemanticAnalysisGroups = function renderOnlyCoreAnalysisChips(markers, linksHtml, detailsHtml) {
-        const visibleMarkers = [
-            this.firstMarkerByCategory(markers, 'slf'),
-            this.firstMarkerByCategory(markers, 'activity'),
-            this.firstMarkerByCategory(markers, 'tm')
-        ].filter(Boolean);
-        return `
-            <div class="ta-line ta-primary" data-ta-line="primary" aria-label="SLF MIN TM">
-                ${visibleMarkers.map(marker => this.renderCompactChip(this.withVisualPriority(marker, 'high'))).join('')}
-                ${detailsHtml || ''}
-            </div>
-        `;
-    };
-
-    const analyzeVisibleRowsOriginal = TransferMarketAnalyzer.analyzeVisibleRows;
-    TransferMarketAnalyzer.analyzeVisibleRows = async function analyzeVisibleRowsLiveParallel() {
-        if (this.isHistoryPage?.()) return analyzeVisibleRowsOriginal.apply(this, arguments);
-        if (this.slfLiveAnalysisRunning) return this.setStatus?.('Live анализ уже выполняется. Дождись завершения текущего прохода.');
-
-        const runId = Number(this.slfLiveAnalysisRunId || 0) + 1;
-        this.slfLiveAnalysisRunId = runId;
-        this.slfLiveAnalysisRunning = true;
-        const analyzeButton = document.getElementById('slf-transfer-analyze-visible');
-        const originalAnalyzeButtonText = analyzeButton ? analyzeButton.textContent : '';
-        if (analyzeButton) {
-            analyzeButton.disabled = true;
-            analyzeButton.textContent = 'Анализ идет...';
-        }
-
-        const isCurrentRun = () => this.slfLiveAnalysisRunId === runId;
-        const rows = this.parseVisibleRows?.() || [];
-        if (!rows.length) {
-            this.setStatus?.('Игроки не найдены.');
-            this.slfLiveAnalysisRunning = false;
-            if (analyzeButton) {
-                analyzeButton.disabled = false;
-                analyzeButton.textContent = originalAnalyzeButtonText || 'Анализировать видимых';
-            }
-            return;
-        }
-
-        const concurrency = 3;
-        const runMemory = new Map();
-        let done = 0, analyzed = 0, errors = 0;
-        const total = rows.length;
-        const loadPlayerData = row => {
-            const playerId = String(row?.playerId || '').trim();
-            if (!playerId) return Promise.resolve({ tmResult: null, slfAlter: null, tmError: null, slfError: null });
-            if (!runMemory.has(playerId)) {
-                runMemory.set(playerId, Promise.allSettled([
-                    TMEnrichmentLayer.getBySlfPlayerId(playerId),
-                    SLFAlterLayer.getByPlayerId(playerId)
-                ]).then(([tmSettled, slfSettled]) => ({
-                    tmResult: tmSettled.status === 'fulfilled' ? tmSettled.value : null,
-                    slfAlter: slfSettled.status === 'fulfilled' ? slfSettled.value : null,
-                    tmError: tmSettled.status === 'rejected' ? tmSettled.reason : null,
-                    slfError: slfSettled.status === 'rejected' ? slfSettled.reason : null
-                })));
-            }
-            return runMemory.get(playerId);
-        };
-
-        const analyzeOne = async row => {
-            if (!isCurrentRun()) return;
-            this.renderLoadingBadge?.(row);
-            try {
-                const result = await loadPlayerData(row);
-                if (!isCurrentRun()) return;
-                const tmResult = result.tmResult || { playerId: row.playerId, slfUrl: row.playerUrl, tmUrl: '', tmProfile: null, error: result.tmError ? 'tm_failed' : 'empty_enrichment' };
-                const slfAlter = result.slfAlter || null;
-                row.tmUrl = tmResult.tmUrl || '';
-                row.tmProfile = tmResult.tmProfile || null;
-                row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-                row.slfAlter = slfAlter;
-                this.renderRowBadge?.(row, tmResult, slfAlter);
-                analyzed++;
-            } catch (error) {
-                errors++;
-                console.error('[SLF Transfer Analyzer] row failed', row, error);
-            } finally {
-                done++;
-                if (isCurrentRun() && (done === total || done % 3 === 0)) this.setStatus?.(`Live ${done}/${total}: analyzed ${analyzed}, errors ${errors}`);
-            }
-        };
-
-        const mapLimit = async (items, limit, worker) => {
-            let cursor = 0;
-            const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-                while (cursor < items.length && isCurrentRun()) await worker(items[cursor++]);
-            });
-            await Promise.all(workers);
-        };
-
-        this.setStatus?.(`Live анализ: ${total} игроков, parallel ${concurrency}...`);
-        try {
-            if (isCurrentRun()) await mapLimit(rows, concurrency, analyzeOne);
-        } finally {
-            this.slfLiveAnalysisRunning = false;
-            if (analyzeButton) {
-                analyzeButton.disabled = false;
-                analyzeButton.textContent = originalAnalyzeButtonText || 'Анализировать видимых';
-            }
-        }
-        if (isCurrentRun()) this.setStatus?.(`Готово live: ${total} игроков · analyzed ${analyzed} · errors ${errors}`);
-    };
-
-    TransferMarketAnalyzer.clearAllTransferAnalysisState();
-}
-// <<< src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js
-
-
 // >>> src/modules/transfer-analyzer/transfer-candidate-scanner.js
 // Transfer Candidate Scanner
 // VPS-backed full-market crawler and unified Top 20 ranking for transfers.php
 // ============================================================
 
 const TransferCandidateScanner = {
-    storageKey: 'slf_transfer_candidate_scanner_v3_meta',
-    // Full legacy chain v1..v9. The later policies (pagination/full-market/
-    // four-ranking) append and re-point this list at load time; declaring the
-    // complete chain here removes the fragile dependency on their load-order
-    // mutation for standalone/edge cases.
+    // v10 storage declared once here (design §5); policies must not
+    // re-point storageKey/schema or overwrite an active session at load.
+    storageKey: 'slf_transfer_candidate_scanner_v10_meta',
+    // Full legacy chain v1..v9, purged on start with the active-key guard.
     legacyStorageKeys: [
         'slf_transfer_candidate_scanner_v1',
         'slf_transfer_candidate_scanner_v2',
@@ -25206,7 +24494,7 @@ const TransferCandidateScanner = {
         'slf_transfer_candidate_scanner_v8_meta',
         'slf_transfer_candidate_scanner_v9_meta'
     ],
-    schema: 'slf_transfer_candidate_scanner_v3_meta',
+    schema: 'slf_transfer_candidate_scanner_v10_meta',
     indexCollection: 'transfer_candidate_scan_index_tmp',
     enrichedCollection: 'transfer_candidate_scan_enriched_tmp',
     enrichmentPoolSize: 200,
@@ -25214,6 +24502,7 @@ const TransferCandidateScanner = {
     state: null,
     rows: [],
     finalRows: [],
+    rankingSourceRows: [],
     running: false,
     stopRequested: false,
 
@@ -25317,9 +24606,17 @@ const TransferCandidateScanner = {
         ]);
     },
 
+    findMarketRoot(doc) {
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        if (analyzer && typeof analyzer.findTransferTable === 'function') {
+            return analyzer.findTransferTable(doc);
+        }
+        return doc?.querySelector?.('.fmx-rows.fmx-market') || null;
+    },
+
     mount() {
         if (!this.isPage() || document.getElementById('slf-transfer-candidate-panel')) return;
-        const table = this.findTable(document);
+        const table = this.findMarketRoot(document);
         if (!table?.parentNode) return;
 
         const panel = document.createElement('section');
@@ -25369,6 +24666,7 @@ const TransferCandidateScanner = {
             localStorage.removeItem(this.storageKey);
             this.rows = [];
             this.finalRows = [];
+            this.rankingSourceRows = [];
             this.state = this.defaults();
             const input = document.getElementById('slf-candidate-max-price');
             if (input) input.value = '';
@@ -25405,7 +24703,8 @@ const TransferCandidateScanner = {
         return Number.isFinite(number) ? number : null;
     },
     money(value) {
-        if (typeof TransferCandidateScannerMoneyParser !== 'undefined') return TransferCandidateScannerMoneyParser.parse(value);
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        if (analyzer && typeof analyzer.parseMoney === 'function') return analyzer.parseMoney(value);
         const text = this.text(value).replace(/\s+/g, '').replace(',', '.');
         const match = text.match(/(\d+(?:\.\d+)?)/);
         if (!match) return null;
@@ -25430,110 +24729,24 @@ const TransferCandidateScanner = {
         }[character]));
     },
 
+    // Canonical market URL: current query preserved (filters/sort/orderby/
+    // ucs), `page` and fragment dropped. Internal indexes are zero-based:
+    // index 0 = canonical URL, index 1 = ?page=2 (pagination policy owns
+    // the validated single URL per logical page).
     baseUrl() {
         const url = new URL(location.href);
-        ['page', 'sort', 'orderby'].forEach(key => url.searchParams.delete(key));
+        url.searchParams.delete('page');
+        url.hash = '';
         return url.toString();
     },
 
-    pageUrl(page) {
-        const url = new URL(this.state.baseUrl || this.baseUrl());
-        url.searchParams.set('page', String(page));
+    pageUrl(page, baseUrlOverride) {
+        const index = Math.max(0, Number(page || 0));
+        const url = new URL(baseUrlOverride || this.state?.baseUrl || this.baseUrl());
+        url.searchParams.delete('page');
+        url.hash = '';
+        if (index > 0) url.searchParams.set('page', String(index + 1));
         return url.toString();
-    },
-
-    findTable(doc) {
-        return doc.querySelector('table.trans_market_offers') || [...doc.querySelectorAll('table')].find(table => {
-            const text = this.text(table.textContent).toLowerCase();
-            return text.includes('амплуа') && text.includes('цена') && table.querySelector('a[href*="player.php"]');
-        }) || null;
-    },
-
-    extractTotalPlayers(doc) {
-        const candidates = [...doc.querySelectorAll('h1,h2,h3,div,span,a')];
-        for (const element of candidates) {
-            const text = this.text(element.textContent);
-            const match = text.match(/Все\s+игроки\s*\((\d[\d\s]*)\)/i);
-            if (match) return Number(match[1].replace(/\s/g, '')) || 0;
-        }
-        const bodyMatch = this.text(doc.body?.textContent || '').match(/Все\s+игроки\s*\((\d[\d\s]*)\)/i);
-        return bodyMatch ? Number(bodyMatch[1].replace(/\s/g, '')) || 0 : 0;
-    },
-
-    detectTotalPages(doc, pageRows) {
-        const linkPages = [...doc.querySelectorAll('a[href*="page="]')]
-            .map(anchor => Number((anchor.getAttribute('href') || '').match(/[?&]page=(\d+)/)?.[1]))
-            .filter(Number.isFinite);
-        const fromLinks = linkPages.length ? Math.max(...linkPages) + 1 : 0;
-        const totalPlayers = this.extractTotalPlayers(doc);
-        const pageSize = pageRows.length;
-        const fromCount = totalPlayers > 0 && pageSize > 0 ? Math.ceil(totalPlayers / pageSize) : 0;
-        this.state.totalPlayers = totalPlayers || this.state.totalPlayers || 0;
-        this.state.pageSize = pageSize || this.state.pageSize || 0;
-        return Math.max(fromLinks, fromCount, 1);
-    },
-
-    headerMap(table) {
-        const header = [...table.querySelectorAll('tr')].find(row => {
-            const text = this.text(row.textContent).toLowerCase();
-            return text.includes('амплуа') && (text.includes('фамилия') || text.includes('имя'));
-        });
-        const cells = header ? [...header.querySelectorAll('td,th')].map(cell => this.text(cell.textContent).toLowerCase()) : [];
-        const find = (...terms) => {
-            const index = cells.findIndex(text => terms.some(term => text.includes(term)));
-            return index >= 0 ? index : null;
-        };
-        return {
-            pos: find('амплуа'), club: find('команда', 'клуб'), age: find('воз'), talent: find('тал'),
-            potential: find('пот'), skill: find('скилл', 'ск'), price: find('цена', 'сумма'),
-            end: find('дата окончания', 'оконч'), bids: find('предл', 'став')
-        };
-    },
-
-    parsePage(doc, page, pageUrl) {
-        const table = this.findTable(doc);
-        if (!table) return [];
-        const map = this.headerMap(table);
-        return [...table.querySelectorAll('tr')].map((rowElement, index) => {
-            const player = rowElement.querySelector('a[href*="player.php"][href*="id="]');
-            if (!player) return null;
-            const cells = [...rowElement.querySelectorAll('td')];
-            const cell = cellIndex => cellIndex == null ? null : cells[cellIndex] || null;
-            const value = cellIndex => this.text(cell(cellIndex)?.textContent || '');
-            const playerId = (player.getAttribute('href') || '').match(/[?&]id=(\d+)/)?.[1];
-            if (!playerId) return null;
-            const transferId = (rowElement.id || '').match(/tl-(\d+)/)?.[1] || this.text(cells[0]?.textContent || '').match(/\d{4,}/)?.[0] || '';
-            const potentialCell = cell(map.potential);
-            const potentialLevel = Number((potentialCell?.querySelector('img[src*="/potencial/"]')?.getAttribute('src') || '').match(/potencial\/(\d+)/)?.[1]) || null;
-            const priceCell = cell(map.price)?.cloneNode(true);
-            priceCell?.querySelectorAll('[title*="номинал"], img').forEach(node => node.remove());
-            const tm = rowElement.querySelector('.tm_field a[href*="transfermarkt"]');
-            const positions = value(map.pos).toUpperCase().match(/\b(GK|LD|CD|RD|DM|CM|AM|LM|RM|LW|RW|ST)\b/g) || [];
-            const row = {
-                key: transferId ? `transfer:${transferId}` : `player:${playerId}`,
-                transferId,
-                playerId,
-                page,
-                pageUrl,
-                originalIndex: index,
-                name: this.text(player.textContent),
-                playerUrl: new URL(player.getAttribute('href'), location.origin).toString(),
-                positions: [...new Set(positions)],
-                club: value(map.club),
-                age: this.number(value(map.age)),
-                talent: this.number(value(map.talent)),
-                potentialLevel,
-                potentialText: this.text(potentialCell?.querySelector('[title]')?.getAttribute('title') || ''),
-                scoutSkill: this.number(value(map.skill)),
-                price: this.money(priceCell?.textContent || value(map.price)),
-                bids: this.number(value(map.bids)),
-                endDateText: value(map.end),
-                tmUrl: tm?.href || '',
-                tmDisplayedValueEur: this.money(tm?.textContent || '')
-            };
-            row.preScore = this.preScore(row);
-            return row;
-        }).filter(Boolean);
     },
 
     preScore(row) {
@@ -25560,14 +24773,6 @@ const TransferCandidateScanner = {
         return [...map.values()];
     },
 
-    async fetchPage(page) {
-        const pageUrl = this.pageUrl(page);
-        const response = await fetch(pageUrl, { credentials: 'include', cache: 'no-store' });
-        if (!response.ok) throw new Error(`transfer_page_http_${response.status}`);
-        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-        return { doc, pageUrl };
-    },
-
     readMaxPrice() {
         const input = document.getElementById('slf-candidate-max-price');
         const maxPrice = this.money(input?.value || '') || 0;
@@ -25584,11 +24789,23 @@ const TransferCandidateScanner = {
             const maxPrice = this.readMaxPrice();
             if (!resume || !this.state.baseUrl) {
                 await this.clearRemoteSession();
+                // Fresh defaults BEFORE initialized totals: pagination init
+                // may have set totalPages/totalPlayers/pageSize on state;
+                // capture them, reset to defaults, then restore totals.
+                const initializedTotals = {
+                    totalPages: Number(this.state?.totalPages || 0),
+                    totalPlayers: Number(this.state?.totalPlayers || 0),
+                    pageSize: Number(this.state?.pageSize || 0)
+                };
                 this.state = this.defaults();
+                if (initializedTotals.totalPages > 0) this.state.totalPages = initializedTotals.totalPages;
+                if (initializedTotals.totalPlayers > 0) this.state.totalPlayers = initializedTotals.totalPlayers;
+                if (initializedTotals.pageSize > 0) this.state.pageSize = initializedTotals.pageSize;
                 this.state.baseUrl = this.baseUrl();
                 this.state.maxPrice = maxPrice;
                 this.rows = [];
                 this.finalRows = [];
+                this.rankingSourceRows = [];
                 this.saveMeta();
             }
 
@@ -25597,7 +24814,12 @@ const TransferCandidateScanner = {
             }
             if (this.stopRequested) return;
 
-            this.rows = this.dedupeRows(await this.readCollection(this.indexCollection));
+            const indexRows = await this.readCollection(this.indexCollection);
+            if (!Array.isArray(indexRows) || !indexRows.length) {
+                throw new Error('candidate_index_missing_or_malformed');
+            }
+            this.rows = this.dedupeRows(indexRows);
+            if (!this.rows.length) throw new Error('candidate_index_missing_or_malformed');
             this.state.indexedPlayers = this.rows.length;
             await this.enrichCandidates();
             if (this.stopRequested) return;
@@ -25616,43 +24838,6 @@ const TransferCandidateScanner = {
             this.saveMeta();
             this.render();
         }
-    },
-
-    async scanAllPages(resume) {
-        this.state.phase = 'scan';
-        let page = resume ? Number(this.state.nextPage || 0) : 0;
-        let previousSignature = '';
-
-        for (; !this.stopRequested; page++) {
-            const result = await this.fetchPage(page);
-            const pageRows = this.parsePage(result.doc, page, result.pageUrl);
-            if (!this.state.totalPages) this.state.totalPages = this.detectTotalPages(result.doc, pageRows);
-
-            const signature = pageRows.slice(0, 10).map(row => row.key).join('|');
-            if (!pageRows.length) break;
-            if (page > 0 && signature && signature === previousSignature) break;
-
-            this.status(`Сканирование страницы ${page + 1}/${this.state.totalPages || '?'}...`);
-            await this.appendCollection(this.indexCollection, pageRows, `candidate page ${page + 1}`);
-            this.state.scannedPages = Math.max(this.state.scannedPages, page + 1);
-            this.state.nextPage = page + 1;
-            this.state.indexedPlayers += pageRows.length;
-            this.saveMeta();
-            this.renderProgress();
-
-            previousSignature = signature;
-            if (this.state.totalPages && page + 1 >= this.state.totalPages) break;
-            await this.delay(250);
-        }
-
-        if (this.stopRequested) {
-            this.status('Сканирование остановлено. Прогресс сохранён на VPS.');
-            return;
-        }
-        this.state.phase = 'enrich';
-        this.status('Все страницы собраны. Загружаю временный индекс с VPS...');
-        this.saveMeta();
-        this.renderProgress();
     },
 
     eligibleRows() {
@@ -25866,65 +25051,17 @@ const TransferCandidateScanner = {
         `;
     }
 };
-
-TransferCandidateScanner.start();
 // <<< src/modules/transfer-analyzer/transfer-candidate-scanner.js
 
 
-// >>> src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js
-// Transfer Candidate Scanner: compact SLF/TM money parser
-// ============================================================
-
-if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner) {
-    TransferCandidateScanner.money = function parseCandidateMoney(value) {
-        const text = this.text(value).replace(',', '.');
-        const match = text.match(/(\d+(?:\.\d+)?)/);
-        if (!match) return null;
-
-        const amount = Number(match[1]);
-        if (!Number.isFinite(amount)) return null;
-
-        if (/млрд|billion|[0-9]\s*[bб](?:\s|$)/i.test(text)) return Math.round(amount * 1000000000);
-        if (/млн|million|[0-9]\s*[mм](?:\s|$)/i.test(text)) return Math.round(amount * 1000000);
-        if (/тыс|thousand|[0-9]\s*[kк](?:\s|$)/i.test(text)) return Math.round(amount * 1000);
-
-        return amount;
-    };
-}
-
-// ============================================================
-// <<< src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js
-
-
 // >>> src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js
-// Transfer Candidate Scanner pagination, URL, session and FM2026 row-identity policy
-// ==============================================================================
+// Transfer Candidate Scanner pagination, URL, session and FMX row policy
+// ======================================================================
+// Storage key/schema are declared once in the scanner base (v10); this
+// policy must not re-point them or overwrite an active session at load.
 
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.paginationPolicyApplied) {
     TransferCandidateScanner.paginationPolicyApplied = true;
-
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v9_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v9_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v3_meta',
-        'slf_transfer_candidate_scanner_v4_meta',
-        'slf_transfer_candidate_scanner_v5_meta',
-        'slf_transfer_candidate_scanner_v6_meta',
-        'slf_transfer_candidate_scanner_v7_meta',
-        'slf_transfer_candidate_scanner_v8_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    if (!TransferCandidateScanner.state || TransferCandidateScanner.state.schema !== TransferCandidateScanner.schema) {
-        TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-        TransferCandidateScanner.saveMeta();
-    }
 
     TransferCandidateScanner.errorText = function errorText(error) {
         if (error == null) return 'unknown_error';
@@ -26058,7 +25195,9 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         if (!detailUrl) throw new Error(`player_identity_missing_${row.key || 'unknown'}`);
 
         const doc = await this.fetchDocumentUrl(detailUrl);
-        const identity = this.resolvePlayerIdentityFromDocument(doc, row.name);
+        // Bounded detail fallback: prefer the transfer-detail player name.
+        const detailName = this.text(doc.querySelector('.trv__player-name')?.textContent || '');
+        const identity = this.resolvePlayerIdentityFromDocument(doc, detailName || row.name);
         if (!identity?.playerId) throw new Error(`player_identity_not_found_${row.transferId || row.key || 'unknown'}`);
 
         row.playerId = String(identity.playerId);
@@ -26067,164 +25206,177 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         return row;
     };
 
-    const headerMapOriginal = TransferCandidateScanner.headerMap;
-    TransferCandidateScanner.headerMap = function headerMapWithName(table) {
-        const map = headerMapOriginal.apply(this, arguments) || {};
-        if (map.name != null) return map;
-        const header = [...table.querySelectorAll('tr')].find(row => {
-            const text = this.text(row.textContent).toLowerCase();
-            return text.includes('амплуа') && (text.includes('фамилия') || text.includes('имя'));
+    // --- FMX page parsing (single shared extraction via CO1 parser) ---
+    TransferCandidateScanner.extractRowFlags = function extractRowFlags(rowEl) {
+        const nameCell = rowEl?.querySelector?.('[data-col="name"]') || null;
+        if (!nameCell) return [];
+        return [...nameCell.querySelectorAll('.flags')].map(el => {
+            const tokens = el.classList ? [...el.classList].filter(token => token !== 'flags') : [];
+            const title = this.text(el.getAttribute('title') || '');
+            return { tokens, title, alt: title };
         });
-        const cells = header ? [...header.querySelectorAll('td,th')].map(cell => this.text(cell.textContent).toLowerCase()) : [];
-        const index = cells.findIndex(text => text.includes('фамилия') || text.includes('имя'));
-        return { ...map, name: index >= 0 ? index : null };
     };
 
-    TransferCandidateScanner.parsePage = function parsePageWithFm2026RowIdentity(doc, page, pageUrl) {
-        const table = this.findTable(doc);
-        if (!table) return [];
-        const map = this.headerMap(table);
-
-        return [...table.querySelectorAll('tr')].map((rowElement, index) => {
-            const text = this.text(rowElement.textContent);
-            if (!text) return null;
-            const lower = text.toLowerCase();
-            if (lower.includes('амплуа') && (lower.includes('фамилия') || lower.includes('имя'))) return null;
-
-            const cells = [...rowElement.querySelectorAll('td')];
-            if (cells.length < 4) return null;
-            const cell = cellIndex => cellIndex == null ? null : cells[cellIndex] || null;
-            const value = cellIndex => this.text(cell(cellIndex)?.textContent || '');
-
-            const direct = this.findDirectPlayerAnchor(rowElement);
-            const detail = this.findTransferDetailAnchor(rowElement);
-            const rowIdTransfer = (rowElement.id || '').match(/(?:tl|transfer)[-_]?(\d+)/i)?.[1] || '';
-            const transferId = detail?.transferId || rowIdTransfer || '';
-            const playerId = direct?.playerId || '';
-            if (!playerId && !transferId) return null;
-
-            const potentialCell = cell(map.potential);
-            const potentialLevel = Number((potentialCell?.querySelector('img[src*="/potencial/"]')?.getAttribute('src') || '').match(/potencial\/(\d+)/)?.[1]) || null;
-            const priceCell = cell(map.price)?.cloneNode(true);
-            priceCell?.querySelectorAll('[title*="номинал"], img').forEach(node => node.remove());
-            const tm = rowElement.querySelector('.tm_field a[href*="transfermarkt"], a[href*="transfermarkt."]');
-            const positions = value(map.pos).toUpperCase().match(/\b(GK|LD|CD|RD|DM|CM|AM|LM|RM|LW|RW|ST)\b/g) || [];
-            const directLabel = this.text(direct?.anchor?.getAttribute('title') || direct?.anchor?.textContent || '');
-            const cellName = value(map.name);
-            const name = /[A-Za-zА-Яа-яЁё]/.test(cellName) ? cellName : directLabel;
-            const transferDetailUrl = detail?.anchor
-                ? new URL(detail.anchor.getAttribute('href') || '', location.origin).toString()
-                : transferId
-                    ? new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`, location.origin).toString()
+    TransferCandidateScanner.parsePage = function parsePageFmx(doc, page, pageUrl) {
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        if (!analyzer || typeof analyzer.findTransferTable !== 'function' ||
+            typeof analyzer.marketRowElements !== 'function' || typeof analyzer.parseRow !== 'function') {
+            throw new Error('fmx_parser_unavailable');
+        }
+        const root = analyzer.findTransferTable(doc);
+        if (!root) return [];
+        const rowEls = analyzer.marketRowElements(root);
+        return rowEls.map((rowEl, index) => {
+            const parsed = analyzer.parseRow(rowEl, index);
+            if (!parsed) {
+                // Transfer-only fallback: analyzer.parseRow drops rows
+                // without a player link, but a transfer id alone is enough
+                // to represent the row so resolvePlayerIdentity can use
+                // its bounded detail-page fallback.
+                const rowTransferId = (/^tl-(\d+)$/.exec(String(rowEl?.id || '')) || [])[1] || '';
+                const gotoAnchor = rowEl?.querySelector?.('[data-col="actions"]')?.querySelector?.('a.fmx-goto')
+                    || rowEl?.querySelector?.('a.fmx-goto') || null;
+                const hrefTransferId = gotoAnchor
+                    ? this.transferIdFromHref(gotoAnchor.getAttribute('href') || '')
                     : '';
+                const fallbackTransferId = rowTransferId || hrefTransferId || '';
+                if (!fallbackTransferId) return null;
+                const nameCell = rowEl?.querySelector?.('[data-col="name"]') || null;
+                const nameAnchor = nameCell?.querySelector?.('a') || null;
+                // Strip non-name decorations (.flags/img/.fmx-pin and the
+                // .fmx-today badge in a sibling .wide_format span) before
+                // reading text, so the fallback never yields "Name сегодня".
+                const cleanNameText = root => {
+                    if (!root) return '';
+                    if (typeof root.cloneNode !== 'function') return this.text(root.textContent || '');
+                    const clone = root.cloneNode(true);
+                    clone.querySelectorAll?.('.flags, img, .fmx-pin, .fxm-pin, .fmx-today').forEach(el => el.remove?.());
+                    const wideText = this.text(clone.querySelector?.('.wide_format')?.textContent || '');
+                    if (wideText) return wideText;
+                    const mobileText = this.text(clone.querySelector?.('.mobile_format')?.textContent || '');
+                    clone.querySelectorAll?.('.mobile_format').forEach(el => el.remove?.());
+                    return this.text(clone.textContent || '') || mobileText;
+                };
+                const fallbackName = cleanNameText(nameAnchor) || cleanNameText(nameCell);
+                const fallbackRow = {
+                    key: `transfer:${fallbackTransferId}`,
+                    transferId: fallbackTransferId,
+                    transferDetailUrl: new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(fallbackTransferId)}`, location.origin).toString(),
+                    playerId: '',
+                    playerUrl: '',
+                    page,
+                    pageUrl,
+                    originalIndex: index,
+                    name: fallbackName,
+                    positions: [],
+                    club: '',
+                    age: null,
+                    talent: null,
+                    potentialLevel: null,
+                    potentialText: '',
+                    scoutSkill: null,
+                    price: null,
+                    bids: null,
+                    endDateText: '',
+                    tmUrl: '',
+                    tmDisplayedValueEur: null,
+                    flags: this.extractRowFlags(rowEl)
+                };
+                fallbackRow.preScore = this.preScore(fallbackRow);
+                return fallbackRow;
+            }
+            const transferId = String(parsed.transferId || '');
+            const playerId = String(parsed.playerId || '');
+            if (!transferId && !playerId) return null;
+            // Canonicalize URLs: never serialize incidental query params
+            // (e.g. live `adv=...` tracking) from the FMX anchors.
+            const transferDetailUrl = transferId
+                ? new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`, location.origin).toString()
+                : '';
             const playerUrl = playerId
                 ? new URL(`/player.php?action=view&id=${encodeURIComponent(playerId)}`, location.origin).toString()
                 : '';
-
             const row = {
                 key: transferId ? `transfer:${transferId}` : `player:${playerId}`,
                 transferId,
                 transferDetailUrl,
                 playerId,
+                playerUrl,
                 page,
                 pageUrl,
                 originalIndex: index,
-                name: name || playerId || (transferId ? `Трансфер #${transferId}` : 'Игрок'),
-                playerUrl,
-                positions: [...new Set(positions)],
-                club: value(map.club),
-                age: this.number(value(map.age)),
-                talent: this.number(value(map.talent)),
-                potentialLevel,
-                potentialText: this.text(potentialCell?.querySelector('[title]')?.getAttribute('title') || ''),
-                scoutSkill: this.number(value(map.skill)),
-                price: this.money(priceCell?.textContent || value(map.price)),
-                bids: this.number(value(map.bids)),
-                endDateText: value(map.end),
-                tmUrl: tm?.href || '',
-                tmDisplayedValueEur: this.money(tm?.textContent || '')
+                name: parsed.name || '',
+                positions: parsed.positions || [],
+                club: parsed.club || '',
+                age: parsed.age ?? null,
+                talent: parsed.talent ?? null,
+                potentialLevel: parsed.potentialLevel ?? null,
+                potentialText: parsed.potentialText || '',
+                scoutSkill: parsed.scoutSkill ?? null,
+                price: parsed.slfPrice ?? null,
+                bids: parsed.slfBids ?? null,
+                endDateText: parsed.endDateText || '',
+                tmUrl: parsed.tmUrl || '',
+                tmDisplayedValueEur: parsed.tmDisplayedValueEur ?? null,
+                flags: this.extractRowFlags(rowEl)
             };
             row.preScore = this.preScore(row);
             return row;
         }).filter(Boolean);
     };
 
-    TransferCandidateScanner.hasNumericPagination = function hasNumericPagination(element) {
-        if (!element) return false;
-        return [...element.querySelectorAll('a[href], span, strong, b')]
-            .some(node => /^\d+$/.test(this.text(node.textContent)));
+    // --- Native mint-pager ---
+    TransferCandidateScanner.normalizePagerNumber = function normalizePagerNumber(value) {
+        const digits = String(value || '').replace(/[\s\u00a0\u202f\u2009]/g, '');
+        const n = Number(digits);
+        return Number.isFinite(n) ? n : null;
     };
 
-    TransferCandidateScanner.findPaginationContainer = function findPaginationContainer(doc) {
-        const explicit = [...doc.querySelectorAll('.transfers-ui__pages')]
-            .filter(element => this.hasNumericPagination(element));
-        if (explicit.length) return explicit[0];
-
-        return [...doc.querySelectorAll('div,nav,td,p,span')]
-            .filter(element => {
-                const text = this.text(element.textContent);
-                return /^Страницы\s*:/i.test(text) && text.length < 500 && this.hasNumericPagination(element);
-            })
-            .sort((a, b) => this.text(a.textContent).length - this.text(b.textContent).length)[0] || null;
+    TransferCandidateScanner.parsePagerInfo = function parsePagerInfo(doc) {
+        const pager = doc?.querySelector?.('nav.mint.mint-pager') || null;
+        if (!pager) return null;
+        const infoEl = pager.querySelector('.mint-pages__info');
+        if (!infoEl) throw new Error('mint_pager_info_missing');
+        const raw = String(infoEl.textContent || '')
+            .replace(/[\u00a0\u202f\u2009]/g, ' ')
+            .replace(/[–—−]/g, '-');
+        const match = raw.match(/(\d[\d\s]*)\s*-\s*(\d[\d\s]*)\s*из\s*(\d[\d\s]*)/i);
+        if (!match) throw new Error(`mint_pager_info_malformed:${this.text(raw)}`);
+        const start = this.normalizePagerNumber(match[1]);
+        const end = this.normalizePagerNumber(match[2]);
+        const total = this.normalizePagerNumber(match[3]);
+        if (!(start >= 1) || !(end >= start) || !(total >= end)) {
+            throw new Error(`mint_pager_info_malformed:${this.text(raw)}`);
+        }
+        const capacity = end - start + 1;
+        const totalPages = Math.ceil(total / capacity);
+        const currentEl = pager.querySelector('.mint-page--current, [aria-current="page"]');
+        const currentDisplay = currentEl ? Number(this.text(currentEl.textContent)) : null;
+        const terminalLinkMax = [...pager.querySelectorAll('a.mint-page[href*="page="]')]
+            .map(a => Number((a.getAttribute('href') || '').match(/[?&]page=(\d+)/)?.[1]))
+            .filter(Number.isFinite);
+        return {
+            start, end, total, capacity, totalPages,
+            currentDisplay: Number.isInteger(currentDisplay) && currentDisplay >= 1 ? currentDisplay : null,
+            terminalLinkMax: terminalLinkMax.length ? Math.max(...terminalLinkMax) : null
+        };
     };
 
-    TransferCandidateScanner.paginationEntries = function paginationEntries(doc) {
-        const container = this.findPaginationContainer(doc);
-        if (!container) return [];
-        return [...container.querySelectorAll('a[href]')].map(anchor => {
-            const label = this.text(anchor.textContent);
-            const displayPage = /^\d+$/.test(label) ? Number(label) : null;
-            if (!Number.isInteger(displayPage) || displayPage < 1) return null;
-            try {
-                const url = new URL(anchor.getAttribute('href') || '', location.href);
-                if (url.origin !== location.origin || url.pathname !== '/transfers.php') return null;
-                return { displayPage, url: url.toString() };
-            } catch (error) {
-                return null;
-            }
-        }).filter(Boolean);
+    TransferCandidateScanner.currentPageIndexFromDoc = function currentPageIndexFromDoc(doc) {
+        const info = this.parsePagerInfo(doc);
+        if (info?.currentDisplay != null) return info.currentDisplay - 1;
+        return null;
     };
 
-    TransferCandidateScanner.rememberPaginationLinks = function rememberPaginationLinks(doc) {
-        if (!(this.nativePageUrls instanceof Map)) this.nativePageUrls = new Map();
-        this.paginationEntries(doc).forEach(entry => this.nativePageUrls.set(entry.displayPage - 1, entry.url));
-    };
-
-    TransferCandidateScanner.paginationPairs = function paginationPairs(doc) {
-        return this.paginationEntries(doc).map(entry => {
-            const rawPage = Number(new URL(entry.url).searchParams.get('page'));
-            if (!Number.isInteger(rawPage) || rawPage < 0) return null;
-            return { displayPage: entry.displayPage, rawPage, offset: rawPage - (entry.displayPage - 1) };
-        }).filter(Boolean);
-    };
-
-    TransferCandidateScanner.detectPageParamOffset = function detectPageParamOffset(doc) {
-        const counts = new Map();
-        this.paginationPairs(doc).forEach(pair => {
-            if (pair.offset !== 0 && pair.offset !== 1) return;
-            counts.set(pair.offset, Number(counts.get(pair.offset) || 0) + 1);
-        });
-        if (!counts.size) return null;
-        return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
-    };
-
-    TransferCandidateScanner.extractLastPaginationPage = function extractLastPaginationPage(doc) {
-        const container = this.findPaginationContainer(doc);
-        if (!container) return -1;
-        const displayIndexes = [];
-        container.querySelectorAll('a[href], span, strong, b').forEach(element => {
-            const text = this.text(element.textContent);
-            if (/^\d+$/.test(text)) displayIndexes.push(Number(text) - 1);
-        });
-        if (displayIndexes.length) return Math.max(...displayIndexes);
-        const offset = Number.isInteger(this.pageParamOffset) ? this.pageParamOffset : 1;
-        const rawIndexes = this.paginationPairs(doc).map(pair => pair.rawPage - offset);
-        return rawIndexes.length ? Math.max(...rawIndexes) : -1;
+    TransferCandidateScanner.currentPageIndexFromLocation = function currentPageIndexFromLocation() {
+        const raw = Number(new URLSearchParams(location.search).get('page'));
+        return Number.isInteger(raw) && raw >= 2 ? raw - 1 : 0;
     };
 
     TransferCandidateScanner.canonicalMarketUrl = function canonicalMarketUrl() {
         const url = new URL(location.href);
         url.searchParams.delete('page');
+        url.hash = '';
         return url.toString();
     };
 
@@ -26232,67 +25384,29 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         return this.canonicalMarketUrl();
     };
 
-    TransferCandidateScanner.pageUrl = function pageUrlWithNativePagination(pageIndex) {
-        const index = Math.max(0, Number(pageIndex || 0));
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(index) : null;
-        if (nativeUrl) return nativeUrl;
-        const url = new URL(this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
-        url.searchParams.delete('page');
-        if (index > 0) {
-            const offset = Number.isInteger(this.pageParamOffset) ? this.pageParamOffset : 1;
-            url.searchParams.set('page', String(index + offset));
+    TransferCandidateScanner.normalizeMarketBaseUrl = function normalizeMarketBaseUrl(value) {
+        if (!value) return '';
+        try {
+            const url = new URL(value, location.origin);
+            url.searchParams.delete('page');
+            url.hash = '';
+            return url.toString();
+        } catch (error) {
+            return '';
         }
+    };
+
+    TransferCandidateScanner.pageUrl = function pageUrlSingleValidated(pageIndex, baseUrlOverride) {
+        const index = Math.max(0, Number(pageIndex || 0));
+        const url = new URL(baseUrlOverride || this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
+        url.searchParams.delete('page');
+        url.hash = '';
+        if (index > 0) url.searchParams.set('page', String(index + 1));
         return url.toString();
     };
 
-    TransferCandidateScanner.pageUrlCandidates = function pageUrlCandidates(pageIndex) {
-        const index = Math.max(0, Number(pageIndex || 0));
-        const result = [];
-        const add = value => {
-            if (!value) return;
-            try {
-                const normalized = new URL(value, location.origin).toString();
-                if (!result.includes(normalized)) result.push(normalized);
-            } catch (error) {}
-        };
-
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(index) : null;
-        if (nativeUrl) {
-            const native = new URL(nativeUrl, location.origin);
-            const raw = Number(native.searchParams.get('page'));
-            if (Number.isInteger(raw) && Number.isInteger(this.pageParamCorrection) && this.pageParamCorrection !== 0) {
-                const corrected = new URL(native.toString());
-                corrected.searchParams.set('page', String(Math.max(0, raw + this.pageParamCorrection)));
-                add(corrected.toString());
-            }
-            add(native.toString());
-            if (Number.isInteger(raw)) {
-                const plusOne = new URL(native.toString());
-                plusOne.searchParams.set('page', String(raw + 1));
-                add(plusOne.toString());
-                if (raw > 0) {
-                    const minusOne = new URL(native.toString());
-                    minusOne.searchParams.set('page', String(raw - 1));
-                    add(minusOne.toString());
-                }
-            }
-        }
-
-        const base = new URL(this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
-        base.searchParams.delete('page');
-        if (index > 0) {
-            const byDisplay = new URL(base.toString());
-            byDisplay.searchParams.set('page', String(index + 1));
-            add(byDisplay.toString());
-            const byIndex = new URL(base.toString());
-            byIndex.searchParams.set('page', String(index));
-            add(byIndex.toString());
-        }
-        return result;
-    };
-
     TransferCandidateScanner.pageSignature = function pageSignature(rows) {
-        const keys = (rows || []).map(row => row?.key).filter(Boolean);
+        const keys = [...new Set((rows || []).map(row => row?.key).filter(Boolean))].sort();
         return keys.length ? `${keys.length}:${keys.join('|')}` : '';
     };
 
@@ -26305,40 +25419,49 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         }
     };
 
-    TransferCandidateScanner.fetchLogicalPage = async function fetchLogicalPage(pageIndex, seenSignatures) {
-        const attempts = [];
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(pageIndex) : null;
-        const nativeRaw = nativeUrl ? Number(new URL(nativeUrl, location.origin).searchParams.get('page')) : null;
-
-        for (const pageUrl of this.pageUrlCandidates(pageIndex)) {
-            try {
-                const doc = await this.fetchDocumentUrl(pageUrl);
-                this.rememberPaginationLinks(doc);
-                const rows = this.parsePage(doc, pageIndex, pageUrl);
-                const signature = this.pageSignature(rows);
-                const duplicate = !!(signature && seenSignatures?.has(signature));
-                attempts.push(`${this.pageRequestLabel(pageUrl)}:${rows.length}${duplicate ? ':duplicate' : ''}`);
-                if (!rows.length || duplicate) continue;
-
-                const acceptedRaw = Number(new URL(pageUrl, location.origin).searchParams.get('page'));
-                if (Number.isInteger(nativeRaw) && Number.isInteger(acceptedRaw) && acceptedRaw !== nativeRaw) {
-                    this.pageParamCorrection = acceptedRaw - nativeRaw;
-                }
-                return { doc, pageUrl, pageRows: rows, signature };
-            } catch (error) {
-                attempts.push(`${this.pageRequestLabel(pageUrl)}:${this.errorText(error)}`);
+    TransferCandidateScanner.validateFetchedPage = function validateFetchedPage(doc, pageIndex, pageUrl) {
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        const root = analyzer && typeof analyzer.findTransferTable === 'function'
+            ? analyzer.findTransferTable(doc) : doc?.querySelector?.('.fmx-rows.fmx-market');
+        if (!root) throw new Error(`market_root_missing_page_${pageIndex + 1}`);
+        const pager = doc.querySelector?.('nav.mint.mint-pager') || null;
+        if (pager) {
+            const info = this.parsePagerInfo(doc);
+            if (info?.currentDisplay != null && info.currentDisplay !== pageIndex + 1) {
+                throw new Error(`wrong_page_expected_${pageIndex + 1}_got_${info.currentDisplay}`);
             }
+            if (info?.currentDisplay == null) {
+                throw new Error(`current_page_indicator_missing_page_${pageIndex + 1}`);
+            }
+        } else if (pageIndex > 0) {
+            throw new Error(`pager_missing_page_${pageIndex + 1}`);
         }
-        throw new Error(`Не удалось получить уникальную страницу рынка ${pageIndex + 1}/${this.state.totalPages || '?'}. Попытки: ${attempts.join(' | ')}`);
+        return root;
+    };
+
+    TransferCandidateScanner.fetchLogicalPage = async function fetchLogicalPage(pageIndex, seenSignatures, baseUrlOverride) {
+        const pageUrl = this.pageUrl(pageIndex, baseUrlOverride);
+        const doc = await this.fetchDocumentUrl(pageUrl);
+        this.validateFetchedPage(doc, pageIndex, pageUrl);
+        const pageRows = this.parsePage(doc, pageIndex, pageUrl);
+        if (!pageRows.length) throw new Error(`empty_market_page_${pageIndex + 1}`);
+        const signature = this.pageSignature(pageRows);
+        if (signature && seenSignatures?.has(signature)) {
+            throw new Error(`duplicate_market_page_${pageIndex + 1}`);
+        }
+        return { doc, pageUrl, pageRows, signature, baseUrl: this.normalizeMarketBaseUrl(pageUrl) };
     };
 
     TransferCandidateScanner.detectInitialTotalPages = function detectInitialTotalPages(doc, pageRows) {
-        const lastPageIndex = this.extractLastPaginationPage(doc);
-        if (lastPageIndex >= 0) return lastPageIndex + 1;
-        const totalPlayers = this.extractTotalPlayers(doc);
-        const firstPageSize = Number(pageRows?.length || 0);
-        if (totalPlayers > 0 && firstPageSize > 0) return Math.ceil(totalPlayers / firstPageSize);
-        return 1;
+        const info = this.parsePagerInfo(doc);
+        if (!info) return 1;
+        // Capacity from the native range (end-start+1), NOT DOM row count
+        // (pinned ads add rows). Terminal link only confirms; a truncated
+        // pager max is never treated as terminal over the range total.
+        if (!this.state) this.state = this.defaults();
+        this.state.totalPlayers = info.total;
+        this.state.pageSize = info.capacity;
+        return info.totalPages;
     };
 
     TransferCandidateScanner.detectTotalPages = function detectStableTotalPages() {
@@ -26347,40 +25470,62 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
 
     TransferCandidateScanner.runOriginal = TransferCandidateScanner.run;
     TransferCandidateScanner.run = async function runWithStablePagination(resume) {
-        const uiRows = this.parsePage(document, 0, location.href);
-        this.nativePageUrls = new Map();
-        this.pageParamCorrection = null;
-        this.rememberPaginationLinks(document);
-        this.pageParamOffset = this.detectPageParamOffset(document);
-        if (!Number.isInteger(this.pageParamOffset)) this.pageParamOffset = 1;
-        const uiTotalPages = this.detectInitialTotalPages(document, uiRows);
-        this.expectedCanonicalBaseUrl = this.canonicalMarketUrl();
-        this.fixedTotalPages = uiTotalPages;
+        const launchIndex = this.currentPageIndexFromLocation();
+        let initDoc = document;
+        let pagerInfo;
+        this._initialFirstPage = null;
+        const canonicalBaseUrl = this.canonicalMarketUrl();
+        this.expectedCanonicalBaseUrl = canonicalBaseUrl;
 
+        // Resolve the effective base BEFORE any page-1 fetch: a fresh run
+        // must never build URLs from a stale saved session, and a resume
+        // may use the saved base only after it verifies against the
+        // current canonical market URL.
+        let effectiveBaseUrl = canonicalBaseUrl;
         if (resume && this.state?.baseUrl) {
-            try {
-                const savedBase = new URL(this.state.baseUrl, location.origin);
-                const currentBase = new URL(this.expectedCanonicalBaseUrl, location.origin);
-                savedBase.searchParams.delete('page');
-                currentBase.searchParams.delete('page');
-                if (savedBase.toString() !== currentBase.toString()) {
-                    this.status('Выдача рынка изменилась. Нажми «Сбросить» и запусти новый поиск.');
-                    return;
-                }
-                const savedTotalPages = Number(this.state.totalPages || 0);
-                if (savedTotalPages > 0 && savedTotalPages !== uiTotalPages) {
-                    this.status(`Количество страниц изменилось: было ${savedTotalPages}, стало ${uiTotalPages}. Нажми «Сбросить».`);
-                    return;
-                }
-            } catch (error) {
-                this.status(`Ошибка проверки сессии: ${this.errorText(error)}`);
+            const savedNormalized = this.normalizeMarketBaseUrl(this.state.baseUrl);
+            const canonicalNormalized = this.normalizeMarketBaseUrl(canonicalBaseUrl);
+            if (!savedNormalized || savedNormalized !== canonicalNormalized) {
+                this._initialFirstPage = null;
+                this.status('Выдача рынка изменилась. Нажми «Сбросить» и запусти новый поиск.');
                 return;
             }
+            effectiveBaseUrl = this.state.baseUrl;
+        } else if (!resume) {
+            if (!this.state) this.state = this.defaults();
+            this.state.baseUrl = canonicalBaseUrl;
+            effectiveBaseUrl = canonicalBaseUrl;
         }
 
-        this.state.totalPages = uiTotalPages;
-        this.state.totalPlayers = this.extractTotalPlayers(document) || this.state.totalPlayers || 0;
-        this.state.pageSize = uiRows.length || this.state.pageSize || 0;
+        try {
+            if (launchIndex !== 0) {
+                // Launched on a non-first page: fetch canonical page 1 for
+                // initialization and reuse that fetch for the scan.
+                this._initialFirstPage = await this.fetchLogicalPage(0, new Set(), effectiveBaseUrl);
+                initDoc = this._initialFirstPage.doc;
+            }
+            pagerInfo = this.parsePagerInfo(initDoc);
+        } catch (error) {
+            this._initialFirstPage = null;
+            this.status(`Ошибка инициализации пагинации: ${this.errorText(error)}`);
+            return;
+        }
+        const uiTotalPages = pagerInfo ? pagerInfo.totalPages : 1;
+
+        if (resume && this.state?.baseUrl) {
+            // Freeze page count for a run: resume tolerates fluctuating
+            // player count, so a changed uiTotalPages does not abort.
+            this.fixedTotalPages = Number(this.state.totalPages || 0) || uiTotalPages;
+        } else {
+            this.fixedTotalPages = uiTotalPages;
+        }
+
+        // Fresh defaults are applied inside runOriginal BEFORE these
+        // initialized totals are restored (see scanner base run()).
+        if (!this.state) this.state = this.defaults();
+        this.state.totalPages = this.fixedTotalPages;
+        this.state.totalPlayers = pagerInfo ? pagerInfo.total : (this.state.totalPlayers || 0);
+        this.state.pageSize = pagerInfo ? pagerInfo.capacity : (this.state.pageSize || 0);
         this.saveMeta();
         return this.runOriginal(resume);
     };
@@ -26392,6 +25537,26 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         let page = resume ? Number(this.state.nextPage || 0) : 0;
         const seenSignatures = new Set();
 
+        if (resume && page > 0) {
+            // Resume reconstructs prior page signatures/keys from the VPS
+            // index collection (never starts empty).
+            const priorRows = await this.readCollection(this.indexCollection);
+            if (!Array.isArray(priorRows) || !priorRows.length) {
+                throw new Error('candidate_index_missing_on_resume');
+            }
+            const byPage = new Map();
+            priorRows.forEach(row => {
+                const p = Number(row?.page || 0);
+                if (!byPage.has(p)) byPage.set(p, []);
+                byPage.get(p).push(row);
+            });
+            byPage.forEach(rows => {
+                const sig = this.pageSignature(rows);
+                if (sig) seenSignatures.add(sig);
+            });
+            this.state.scannedPages = Math.max(Number(this.state.scannedPages || 0), page);
+        }
+
         if (page >= totalPages) {
             this.state.phase = 'enrich';
             this.status('Все страницы уже собраны. Загружаю временный индекс с VPS...');
@@ -26401,29 +25566,46 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         }
 
         for (; !this.stopRequested && page < totalPages; page++) {
-            let result;
             let pageRows;
             let signature;
-            if (page === 0) {
-                result = { doc: document, pageUrl: this.canonicalMarketUrl() };
-                pageRows = this.parsePage(document, page, result.pageUrl);
+            let pageUrl;
+            if (page === 0 && this._initialFirstPage) {
+                // Never reuse the init fetch across differing bases.
+                const cachedBase = this.normalizeMarketBaseUrl(
+                    this._initialFirstPage.baseUrl || this._initialFirstPage.pageUrl || '');
+                const expectedBase = this.normalizeMarketBaseUrl(
+                    this.state?.baseUrl || this.canonicalMarketUrl());
+                if (cachedBase && expectedBase && cachedBase !== expectedBase) {
+                    this._initialFirstPage = null;
+                }
+            }
+            if (page === 0 && this._initialFirstPage) {
+                pageRows = this._initialFirstPage.pageRows;
+                signature = this._initialFirstPage.signature;
+                pageUrl = this._initialFirstPage.pageUrl;
+                this._initialFirstPage = null;
+            } else if (page === 0 && this.currentPageIndexFromLocation() === 0) {
+                pageUrl = this.canonicalMarketUrl();
+                this.validateFetchedPage(document, 0, pageUrl);
+                pageRows = this.parsePage(document, 0, pageUrl);
                 signature = this.pageSignature(pageRows);
             } else {
                 const fetched = await this.fetchLogicalPage(page, seenSignatures);
-                result = { doc: fetched.doc, pageUrl: fetched.pageUrl };
                 pageRows = fetched.pageRows;
                 signature = fetched.signature;
+                pageUrl = fetched.pageUrl;
             }
 
             if (!pageRows.length) {
-                throw new Error(`Пустая страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(result.pageUrl)}. Нажми «Сбросить».`);
+                throw new Error(`Пустая страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(pageUrl)}. Нажми «Сбросить».`);
             }
             if (signature && seenSignatures.has(signature)) {
-                throw new Error(`Повторная страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(result.pageUrl)}. Нажми «Сбросить».`);
+                throw new Error(`Повторная страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(pageUrl)}. Нажми «Сбросить».`);
             }
 
             this.status(`Сканирование страницы ${page + 1}/${totalPages}: найдено ${pageRows.length}...`);
             await this.appendCollection(this.indexCollection, pageRows, `candidate page ${page + 1}`);
+            // Checkpoint nextPage only after successful append.
             this.state.scannedPages = Math.max(this.state.scannedPages, page + 1);
             this.state.nextPage = page + 1;
             this.state.indexedPlayers += pageRows.length;
@@ -26456,34 +25638,9 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.fullMarketPolicyApplied) {
     TransferCandidateScanner.fullMarketPolicyApplied = true;
 
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    const defaultsOriginal = TransferCandidateScanner.defaults;
+    // Storage key/schema (v10) are declared once in the scanner base;
+    // this policy must not re-point them or overwrite an active session.
     const mountOriginal = TransferCandidateScanner.mount;
-
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v7_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v7_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v3_meta',
-        'slf_transfer_candidate_scanner_v4_meta',
-        'slf_transfer_candidate_scanner_v5_meta',
-        'slf_transfer_candidate_scanner_v6_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    TransferCandidateScanner.defaults = function defaultsWithoutCandidateLimits() {
-        const state = defaultsOriginal.apply(this, arguments);
-        state.schema = this.schema;
-        state.maxPrice = 0;
-        return state;
-    };
-
-    TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-    TransferCandidateScanner.saveMeta();
 
     TransferCandidateScanner.removeInternalPriceControl = function removeInternalPriceControl() {
         const input = document.getElementById('slf-candidate-max-price');
@@ -26514,8 +25671,9 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
     TransferCandidateScanner.enrichCandidates = async function enrichAllCandidates() {
         const candidates = this.eligibleRows();
         if (!candidates.length) {
-            this.status('В текущей выдаче не найдено игроков для анализа.');
-            return;
+            // Missing/malformed index must not mark complete or clear
+            // remote progress (base run() guards completion on throw).
+            throw new Error('candidate_index_empty');
         }
 
         this.state.phase = 'enrich';
@@ -26603,9 +25761,8 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         element.textContent = `Этап: ${this.state.phase} · Страницы: ${this.state.scannedPages || 0}/${this.state.totalPages || '?'} · На VPS: ${this.state.indexedPlayers || 0} · Проанализировано: ${this.state.enrichedPlayers || 0}`;
     };
 
-    // The 2026 redesign ships the market as the same legacy table; the fmx-grid
-    // variant never shipped to production (audit 2026-10-14). The scanner table
-    // path (findTable/headerMap/parsePage) is the only market surface.
+    // FMX market surface is owned by the pagination policy parsePage
+    // (shared TransferMarketAnalyzer FMX extraction); no legacy table path.
 }
 // <<< src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js
 
@@ -26617,78 +25774,8 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.fourRankingPolicyApplied) {
     TransferCandidateScanner.fourRankingPolicyApplied = true;
 
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v10_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v10_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v7_meta',
-        'slf_transfer_candidate_scanner_v8_meta',
-        'slf_transfer_candidate_scanner_v9_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    if (!TransferCandidateScanner.state || TransferCandidateScanner.state.schema !== TransferCandidateScanner.schema) {
-        TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-        TransferCandidateScanner.saveMeta();
-    }
-
-    TransferCandidateScanner.cleanCandidateName = function cleanCandidateName(value) {
-        const text = this.text(value);
-        if (!text) return '';
-        const half = Math.floor(text.length / 2);
-        if (text.length % 2 === 0 && text.slice(0, half) === text.slice(half)) return text.slice(0, half).trim();
-        for (let split = 1; split < text.length; split++) {
-            const left = text.slice(0, split).trim();
-            const right = text.slice(split).trim();
-            if (left && right && (right === left || right.endsWith(left))) return left;
-        }
-        return text;
-    };
-
-    TransferCandidateScanner.extractCandidateName = function extractCandidateName(playerLink) {
-        if (!playerLink) return '';
-        const directText = [...playerLink.childNodes]
-            .filter(node => node.nodeType === Node.TEXT_NODE)
-            .map(node => node.textContent || '')
-            .join(' ');
-        return this.cleanCandidateName(directText || playerLink.getAttribute('title') || playerLink.textContent || '');
-    };
-
-    TransferCandidateScanner.extractCandidateFlags = function extractCandidateFlags(playerLink) {
-        const cell = playerLink?.closest('td');
-        if (!cell) return [];
-        return [...cell.querySelectorAll('img')]
-            .map(image => ({
-                src: image.getAttribute('src') || '',
-                alt: image.getAttribute('alt') || '',
-                title: image.getAttribute('title') || ''
-            }))
-            .filter(flag => flag.src && !/potencial|arrow|star|eye|today|icon/i.test(flag.src))
-            .map(flag => ({
-                src: new URL(flag.src, location.origin).toString(),
-                alt: this.text(flag.alt),
-                title: this.text(flag.title)
-            }));
-    };
-
-    const parsePageOriginal = TransferCandidateScanner.parsePage;
-    TransferCandidateScanner.parsePage = function parsePageWithPlayerPresentation(doc, page, pageUrl) {
-        const rows = parsePageOriginal.call(this, doc, page, pageUrl);
-        return rows.map(row => {
-            const playerLink = doc.querySelector(`a[href*="player.php"][href*="id=${row.playerId}"]`);
-            const cleanName = this.extractCandidateName(playerLink);
-            return {
-                ...row,
-                name: cleanName || this.cleanCandidateName(row.name) || row.playerId,
-                flags: this.extractCandidateFlags(playerLink)
-            };
-        });
-    };
+    // Storage key/schema (v10) are declared once in the scanner base;
+    // this policy must not re-point them or overwrite an active session.
 
     TransferCandidateScanner.rankingMode = 'young';
     TransferCandidateScanner.rankingSourceRows = [];
@@ -26853,7 +25940,25 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
     };
 
     TransferCandidateScanner.renderCandidateFlags = function renderCandidateFlags(flags) {
-        return (flags || []).map(flag => `<img src="${this.escape(flag.src)}" alt="${this.escape(flag.alt)}" title="${this.escape(flag.title || flag.alt)}" style="width:18px;height:12px;object-fit:cover;vertical-align:middle;margin-right:3px;">`).join('');
+        return (flags || []).map(flag => {
+            if (typeof flag === 'string') {
+                return `<span class="flags ${this.escape(flag)}" title="${this.escape(flag)}" style="display:inline-block;width:18px;height:12px;vertical-align:middle;margin-right:3px;"></span>`;
+            }
+            if (flag?.src) {
+                return `<img src="${this.escape(flag.src)}" alt="${this.escape(flag.alt || '')}" title="${this.escape(flag.title || flag.alt || '')}" style="width:18px;height:12px;object-fit:cover;vertical-align:middle;margin-right:3px;">`;
+            }
+            const tokens = Array.isArray(flag?.tokens) ? flag.tokens : String(flag?.className || '').split(/\s+/).filter(Boolean);
+            const title = flag?.title || flag?.alt || tokens.join(' ');
+            return `<span class="flags ${this.escape(tokens.join(' '))}" title="${this.escape(title)}" style="display:inline-block;width:18px;height:12px;vertical-align:middle;margin-right:3px;"></span>`;
+        }).join('');
+    };
+
+    const resetOriginal = TransferCandidateScanner.reset;
+    TransferCandidateScanner.reset = async function resetFourRanking() {
+        this.rankingSourceRows = [];
+        this.rows = [];
+        this.finalRows = [];
+        if (typeof resetOriginal === 'function') return resetOriginal.apply(this, arguments);
     };
 
     TransferCandidateScanner.render = function renderFourRankings() {
@@ -26913,57 +26018,12 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
 // <<< src/modules/transfer-analyzer/transfer-candidate-four-ranking-policy.js
 
 
-// >>> src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js
-// Purchase Forecast: full date column policy
-// ==========================================
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.renderPurchaseForecastRows = function renderPurchaseForecastRows(records) {
-        const box = document.getElementById('slf-purchase-forecast-list');
-        if (!box) return;
-
-        const rows = (records || []).slice(0, 80);
-        if (!rows.length) {
-            box.innerHTML = '<div style="color:#888;padding:6px 0;">Нет трансферов в текущей выборке.</div>';
-            return;
-        }
-
-        const columns = '68px minmax(0,1fr) 22px 22px 30px 66px';
-
-        box.innerHTML = `
-            <div style="display:grid;grid-template-columns:${columns};gap:4px;color:#888;font-size:10px;border-bottom:1px solid #333;padding:4px 0;">
-                <span>дата</span><span>игрок</span><span>в</span><span>т</span><span>ск</span><span>цена</span>
-            </div>
-            ${rows.map(record => {
-                const title = this.escapeForecastHtml([record.fromClub, record.toClub].filter(Boolean).join(' → '));
-                const name = this.escapeForecastHtml(record.playerName || record.playerId || 'Игрок');
-                const url = this.escapeForecastHtml(record.playerUrl || '#');
-
-                return `
-                    <div title="${title}" style="display:grid;grid-template-columns:${columns};gap:4px;align-items:center;border-bottom:1px solid #282828;padding:4px 0;">
-                        <span style="color:#aaa;white-space:nowrap;overflow:visible;text-overflow:clip;">${this.escapeForecastHtml(record.dateText || '')}</span>
-                        <a href="${url}" style="min-width:0;color:#d8e9ff;text-decoration:underline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${name}</a>
-                        <span>${record.age ?? '—'}</span>
-                        <span>${record.talent ?? '—'}</span>
-                        <span>${record.skill ?? '—'}</span>
-                        <span style="color:#fff;white-space:nowrap;">${this.formatPurchaseForecastPrice(record.price)}</span>
-                    </div>
-                `;
-            }).join('')}
-            ${(records || []).length > rows.length ? `<div style="color:#888;padding-top:5px;">Показано ${rows.length} из ${(records || []).length}.</div>` : ''}
-        `;
-    };
-}
-// <<< src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js
-
-
 // >>> src/modules/transfer-analyzer/transfer-tm-profile-guard.js
 // Transfer Analyzer: TM profile value guard
 // ============================================================
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer && !TransferMarketAnalyzer.slfTmProfileGuardApplied) {
     TransferMarketAnalyzer.slfTmProfileGuardApplied = true;
-    TransferMarketAnalyzer.snapshotCacheKey = 'slf_transfer_analysis_snapshot_cache_v2';
 
     const originalGetTmValueMarker = TransferMarketAnalyzer.getTmValueMarker;
     const originalGetValueTrendMarker = TransferMarketAnalyzer.getValueTrendMarker;
@@ -26972,25 +26032,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer && !
         return String(value || '').trim().length > 0;
     }
 
-    function positivePlayerId(value) {
-        const id = String(value || '').trim();
-        return /^\d+$/.test(id) && Number(id) > 0 ? id : '';
-    }
-
-    function playerIdFromRelativeUrl(value) {
-        const raw = String(value || '').trim();
-        if (!/^\/player\.php\?/i.test(raw)) return '';
-        if (!/(?:^|[?&])action=view(?:&|$)/i.test(raw)) return '';
-        return positivePlayerId(raw.match(/(?:^|[?&])id=(\d+)(?:&|$)/i)?.[1] || '');
-    }
-
-    TransferMarketAnalyzer.buildPurchaseForecastPlayerUrl = function buildSafePurchaseForecastPlayerUrl(playerId, playerUrl) {
-        const requestedId = positivePlayerId(playerId);
-        const urlId = playerIdFromRelativeUrl(playerUrl);
-        const id = requestedId || urlId;
-        if (!id) return '';
-        return `/player.php?action=view&id=${id}`;
-    };
 
     TransferMarketAnalyzer.hasValidTmProfileForValue = function hasValidTmProfileForValue(profile) {
         if (!profile || typeof profile !== 'object') return false;
@@ -27059,1397 +26100,19 @@ if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer && !TMEnrichme
         return '';
     };
 }
-
-// Real FM2026 transfer-market compatibility.
-// The 2026 redesign ships the market as the same legacy table; the fmx-grid variant
-// never shipped to production (audit 2026-10-14). This bridge only supplies the
-// market row identity helpers used by the legacy table path.
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer && !TransferMarketAnalyzer.fm2026VisibleRowIdentityBridgeApplied) {
-    TransferMarketAnalyzer.fm2026VisibleRowIdentityBridgeApplied = true;
-
-    const findTransferTableBeforeRealFm2026Grid = TransferMarketAnalyzer.findTransferTable;
-
-    TransferMarketAnalyzer.playerIdFromMarketHref = function playerIdFromMarketHref(value) {
-        if (!value) return '';
-        try {
-            const url = new URL(value, location.origin);
-            const path = url.pathname.toLowerCase();
-            if (!/(?:player|alter)\.php$/.test(path) && !/\/player\/\d+/.test(path)) return '';
-            for (const key of ['id', 'player_id', 'playerId', 'player']) {
-                const candidate = url.searchParams.get(key);
-                if (/^\d+$/.test(candidate || '')) return candidate;
-            }
-            return (path.match(/\/player\/(\d+)/) || [])[1] || '';
-        } catch (error) {
-            return '';
-        }
-    };
-
-    TransferMarketAnalyzer.transferIdFromMarketHref = function transferIdFromMarketHref(value) {
-        if (!value) return '';
-        try {
-            const url = new URL(value, location.origin);
-            if (url.pathname !== '/transfers.php') return '';
-            for (const key of ['transfer_id', 'transfer', 'tl']) {
-                const candidate = url.searchParams.get(key);
-                if (/^\d+$/.test(candidate || '')) return candidate;
-            }
-            const id = url.searchParams.get('id') || '';
-            return url.searchParams.get('action') === 'view' && /^\d+$/.test(id) ? id : '';
-        } catch (error) {
-            return '';
-        }
-    };
-
-    TransferMarketAnalyzer.findMarketRowIdentity = function findMarketRowIdentity(rowElement) {
-        const anchors = [...(rowElement?.querySelectorAll?.('a[href]') || [])];
-        const player = anchors
-            .map(anchor => ({ anchor, playerId: this.playerIdFromMarketHref(anchor.getAttribute('href') || '') }))
-            .filter(entry => entry.playerId)
-            .sort((a, b) => {
-                const aText = this.normalizeText(a.anchor.querySelector?.('.wide_format')?.textContent || a.anchor.getAttribute('title') || a.anchor.textContent || '');
-                const bText = this.normalizeText(b.anchor.querySelector?.('.wide_format')?.textContent || b.anchor.getAttribute('title') || b.anchor.textContent || '');
-                return Number(/[A-Za-zА-Яа-яЁё]/.test(bText)) - Number(/[A-Za-zА-Яа-яЁё]/.test(aText));
-            })[0] || null;
-        const detail = anchors
-            .map(anchor => ({ anchor, transferId: this.transferIdFromMarketHref(anchor.getAttribute('href') || '') }))
-            .find(entry => entry.transferId) || null;
-        const rowTransferId = (rowElement?.id || '').match(/(?:tl|transfer)[-_]?(\d+)/i)?.[1] || '';
-        const transferId = detail?.transferId || rowTransferId || '';
-        return {
-            playerId: player?.playerId || '',
-            playerAnchor: player?.anchor || null,
-            transferId,
-            transferDetailUrl: detail?.anchor
-                ? new URL(detail.anchor.getAttribute('href') || '', location.origin).toString()
-                : transferId
-                    ? new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`, location.origin).toString()
-                    : ''
-        };
-    };
-
-    TransferMarketAnalyzer.parseVisibleRowsCompat = function parseVisibleRowsCompat() {
-        const table = document.querySelector('table.trans_market_offers, table[data-slf-transfer-table]') || findTransferTableBeforeRealFm2026Grid.call(this);
-        if (!table) return [];
-        this.ensureAnalysisHeader(table);
-        const map = this.getHeaderMap(table);
-
-        return [...table.querySelectorAll('tr')].map((tr, index) => {
-            const original = this.parseRow(tr, index, map);
-            if (original) {
-                const identity = this.findMarketRowIdentity(tr);
-                original.transferId = original.transferId || identity.transferId;
-                original.transferDetailUrl = original.transferDetailUrl || identity.transferDetailUrl;
-                return original;
-            }
-
-            const text = this.normalizeText(tr.innerText || tr.textContent || '');
-            const lower = text.toLowerCase();
-            if (!text || (lower.includes('амплуа') && (lower.includes('фамилия') || lower.includes('имя')))) return null;
-            const cells = [...tr.querySelectorAll('td')];
-            if (cells.length < 4) return null;
-            const getCell = idx => idx == null ? null : cells[idx] || null;
-            const getText = idx => this.normalizeText(getCell(idx)?.innerText || getCell(idx)?.textContent || '');
-            const identity = this.findMarketRowIdentity(tr);
-            if (!identity.playerId && !identity.transferId) return null;
-
-            const priceInfo = this.parseTransferPriceCellInfo(tr, map);
-            const directLabel = this.normalizeText(identity.playerAnchor?.getAttribute('title') || identity.playerAnchor?.textContent || '');
-            const nameCell = getText(map.name);
-            const name = this.cleanPlayerName(/[A-Za-zА-Яа-яЁё]/.test(nameCell) ? nameCell : directLabel);
-            return {
-                rowEl: tr,
-                originalIndex: index,
-                playerId: String(identity.playerId || ''),
-                playerUrl: identity.playerId ? `/player.php?action=view&id=${encodeURIComponent(identity.playerId)}` : '',
-                transferId: identity.transferId,
-                transferDetailUrl: identity.transferDetailUrl,
-                name: name || identity.playerId || (identity.transferId ? `Трансфер #${identity.transferId}` : 'Игрок'),
-                positions: this.parsePositions(getText(map.pos) || text),
-                age: this.parseNumber(getText(map.age)),
-                talent: this.parseNumber(getText(map.talent)),
-                potentialText: getText(map.potential),
-                scoutSkill: this.parseNumber(getText(map.scoutSkill)),
-                slfPriceText: priceInfo.priceText,
-                slfPriceCellText: priceInfo.rawText,
-                slfPrice: priceInfo.currentPrice,
-                slfSecondaryPriceText: priceInfo.secondaryPriceText,
-                slfSecondaryPrice: priceInfo.secondaryPrice,
-                nominalRatio: priceInfo.nominalRatio,
-                nominalBase: priceInfo.nominalBase,
-                slfPriceSource: priceInfo.source,
-                slfPriceCellIndex: priceInfo.cellIndex,
-                slfBids: this.parseNumber(getText(map.bids)),
-                endDateText: getText(map.endDate),
-                tmUrl: '',
-                tmProfile: null,
-                tmValueEur: 0
-            };
-        }).filter(Boolean);
-    };
-
-    TransferMarketAnalyzer.resolveMarketRowIdentity = async function resolveMarketRowIdentity(row) {
-        if (/^\d+$/.test(String(row?.playerId || ''))) return row;
-        if (!row) throw new Error('transfer_row_missing');
-        let detailUrl = row.transferDetailUrl || '';
-        if (!detailUrl && row.transferId) {
-            detailUrl = new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(row.transferId)}`, location.origin).toString();
-        }
-        if (!detailUrl) throw new Error(`player_identity_missing_${row.transferId || 'unknown'}`);
-
-        const pageFetch = typeof unsafeWindow !== 'undefined' && typeof unsafeWindow.fetch === 'function'
-            ? unsafeWindow.fetch.bind(unsafeWindow)
-            : fetch.bind(window);
-        const response = await pageFetch(detailUrl, { credentials: 'include', cache: 'no-store' });
-        if (!response.ok) throw new Error(`transfer_detail_http_${response.status}`);
-        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-        const expectedName = this.normalizeText(row.name).toLowerCase();
-        const candidates = [...doc.querySelectorAll('a[href]')]
-            .map(anchor => {
-                const href = anchor.getAttribute('href') || '';
-                const playerId = this.playerIdFromMarketHref(href);
-                if (!playerId) return null;
-                const label = this.normalizeText(anchor.getAttribute('title') || anchor.textContent || '');
-                let score = 10;
-                if (label && /[A-Za-zА-Яа-яЁё]/.test(label)) score += 5;
-                if (expectedName && label.toLowerCase().includes(expectedName)) score += 30;
-                if (/player\.php/i.test(href)) score += 5;
-                return { playerId, label, score };
-            })
-            .filter(Boolean)
-            .sort((a, b) => b.score - a.score);
-        let playerId = candidates[0]?.playerId || '';
-        if (!playerId) {
-            const html = doc.documentElement?.innerHTML || '';
-            playerId = (html.match(/(?:player|alter)\.php[^"'<>]{0,180}?(?:[?&](?:id|player_id|playerId|player)=)(\d+)/i) || [])[1] || '';
-        }
-        if (!playerId) throw new Error(`player_identity_not_found_${row.transferId || 'unknown'}`);
-        row.playerId = String(playerId);
-        row.playerUrl = new URL(`/player.php?action=view&id=${encodeURIComponent(playerId)}`, location.origin).toString();
-        if (candidates[0]?.label && /[A-Za-zА-Яа-яЁё]/.test(candidates[0].label)) row.name = candidates[0].label;
-        row.rowEl?.setAttribute?.('data-slf-player-id', row.playerId);
-        return row;
-    };
-
-    const analyzeVisibleRowsBeforeFm2026Identity = TransferMarketAnalyzer.analyzeVisibleRows;
-    TransferMarketAnalyzer.analyzeVisibleRows = async function analyzeVisibleRowsAfterFm2026Identity() {
-        if (this.isHistoryPage?.()) return analyzeVisibleRowsBeforeFm2026Identity.apply(this, arguments);
-        if (this.slfLiveAnalysisRunning) return analyzeVisibleRowsBeforeFm2026Identity.apply(this, arguments);
-
-        const rows = this.parseVisibleRowsCompat();
-        if (!rows.length) {
-            this.setStatus?.('Игроки не найдены: структура строк рынка не распознана.');
-            return;
-        }
-
-        const injected = [];
-        let resolved = 0;
-        let failed = 0;
-        const button = document.getElementById('slf-transfer-analyze-visible');
-        const originalText = button?.textContent || '';
-        if (button) {
-            button.disabled = true;
-            button.textContent = 'Подготовка...';
-        }
-        this.setStatus?.(`Подготовка live: распознано ${rows.length} строк...`);
-
-        for (let index = 0; index < rows.length; index++) {
-            const row = rows[index];
-            try {
-                const resolvedRow = await this.resolveMarketRowIdentity(row);
-                if (!resolvedRow?.playerId) throw new Error('player_identity_empty');
-                resolved++;
-                if (!resolvedRow.rowEl.querySelector(`a[href*="player.php"][href*="id=${resolvedRow.playerId}"]`)) {
-                    const anchor = document.createElement('a');
-                    anchor.href = `/player.php?action=view&id=${encodeURIComponent(resolvedRow.playerId)}`;
-                    anchor.title = resolvedRow.name || resolvedRow.playerId;
-                    anchor.textContent = resolvedRow.name || resolvedRow.playerId;
-                    anchor.dataset.slfIdentityBridge = '1';
-                    anchor.style.display = 'none';
-                    resolvedRow.rowEl.appendChild(anchor);
-                    injected.push(anchor);
-                }
-            } catch (error) {
-                failed++;
-                console.warn('[SLF Transfer Analyzer] player identity resolve failed', row, error);
-            }
-            if ((index + 1) % 5 === 0 || index + 1 === rows.length) {
-                this.setStatus?.(`Подготовка live ${index + 1}/${rows.length}: resolved ${resolved}, errors ${failed}`);
-            }
-        }
-
-        if (button) {
-            button.disabled = false;
-            button.textContent = originalText || 'Анализировать видимых';
-        }
-        if (!resolved) {
-            injected.forEach(anchor => anchor.remove());
-            this.setStatus?.(`Не удалось определить игроков: строк ${rows.length}, errors ${failed}.`);
-            return;
-        }
-
-        try {
-            return await analyzeVisibleRowsBeforeFm2026Identity.apply(this, arguments);
-        } finally {
-            injected.forEach(anchor => anchor.remove());
-        }
-    };
-}
 // <<< src/modules/transfer-analyzer/transfer-tm-profile-guard.js
 
 
-// >>> src/modules/transfer-analyzer/transfer-my-bids-rank.js
-// Transfer Analyzer: my club bid rank chips
+// >>> src/modules/transfer-analyzer/transfer-workspace.js
+// Transfer workspace (fm2026): analyzer toolbar + candidate scanner
 // ============================================================
-// Adds a manual checker on /transfers.php?ucs=1 that loads transfer
-// detail pages and shows compact rank chips for configured user clubs.
-
-const TransferMyBidsRank = {
-    cacheKey: 'slf_my_bid_rank_cache_v1',
-    cacheTtlMs: 1000 * 60 * 30,
-    cacheMaxEntries: 300,
-    concurrency: 3,
-    isRunning: false,
-
-    teams: {
-        '23698': 'ЛУЧ',
-        '21473': 'КАР',
-        '18280': 'ПРШ',
-        '22962': 'БОА',
-        '79252': 'ЧЕС',
-        '19703': 'ЭЙР',
-        '105995': 'НОРТ'
-    },
-
-    isPage() {
-        if (!location.pathname.includes('/transfers.php')) return false;
-
-        const params = new URLSearchParams(location.search);
-        if (params.get('action') === 'view') return false;
-
-        return params.get('ucs') === '1';
-    },
-
-    start() {
-        if (!this.isPage()) return;
-
-        const run = () => this.mount();
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', run);
-        } else {
-            run();
-        }
-
-        window.addEventListener('load', run);
-        setTimeout(run, 800);
-        setTimeout(run, 2000);
-        setTimeout(run, 4000);
-    },
-
-    mount() {
-        if (!this.isPage()) return;
-
-        this.injectStyles();
-        this.wrapAnalyzerBadgeRenderers();
-        this.addToolbarButtons();
-        this.restoreAllVisibleBidChips();
-    },
-
-    injectStyles() {
-        if (document.getElementById('slf-my-bids-rank-style')) return;
-
-        const style = document.createElement('style');
-        style.id = 'slf-my-bids-rank-style';
-        style.textContent = `
-            .slf-my-bids-rank-wrap {
-                display:inline-flex;
-                flex-wrap:wrap;
-                gap:3px;
-                align-items:center;
-                margin-right:4px;
-            }
-            .slf-my-bids-rank-chip {
-                display:inline-flex;
-                align-items:center;
-                justify-content:center;
-                padding:1px 5px;
-                border-radius:4px;
-                border:1px solid #555;
-                background:#202020;
-                color:#ddd;
-                font-size:11px;
-                font-weight:bold;
-                line-height:1.2;
-                white-space:nowrap;
-            }
-            .slf-my-bids-rank-chip--lead {
-                border-color:#4b7d2d;
-                background:#173018;
-                color:#7cff7c;
-            }
-            .slf-my-bids-rank-chip--near {
-                border-color:#7a6422;
-                background:#302610;
-                color:#ffd76a;
-            }
-            .slf-my-bids-rank-chip--far {
-                border-color:#444;
-                background:#181818;
-                color:#aaa;
-            }
-            .slf-my-bids-rank-wrap[data-status="error"] {
-                opacity:0.72;
-            }
-        `;
-        document.head.appendChild(style);
-    },
-
-    wrapAnalyzerBadgeRenderers() {
-        if (typeof TransferMarketAnalyzer === 'undefined' || !TransferMarketAnalyzer) return;
-
-        const self = this;
-        const rowMethods = ['renderLoadingBadge', 'renderErrorBadge', 'renderRowBadge'];
-
-        rowMethods.forEach(methodName => {
-            const original = TransferMarketAnalyzer[methodName];
-            if (typeof original !== 'function' || original.__slfMyBidsRankWrapped) return;
-
-            const wrapped = function renderWithMyBidRanks(row, ...args) {
-                const result = original.call(this, row, ...args);
-                self.restoreBidChips(row);
-                return result;
-            };
-
-            wrapped.__slfMyBidsRankWrapped = true;
-            wrapped.__slfMyBidsRankOriginal = original;
-            TransferMarketAnalyzer[methodName] = wrapped;
-        });
-
-        const originalRenderCachedRows = TransferMarketAnalyzer.renderCachedRows;
-        if (
-            typeof originalRenderCachedRows === 'function' &&
-            !originalRenderCachedRows.__slfMyBidsRankWrapped
-        ) {
-            const wrappedRenderCachedRows = function renderCachedRowsWithMyBidRanks(...args) {
-                const result = originalRenderCachedRows.apply(this, args);
-                self.restoreAllVisibleBidChips();
-                return result;
-            };
-
-            wrappedRenderCachedRows.__slfMyBidsRankWrapped = true;
-            wrappedRenderCachedRows.__slfMyBidsRankOriginal = originalRenderCachedRows;
-            TransferMarketAnalyzer.renderCachedRows = wrappedRenderCachedRows;
-        }
-    },
-
-    addToolbarButtons() {
-        const toolbar = document.getElementById('slf-transfer-analyzer-toolbar');
-        if (!toolbar) return;
-
-        const status = document.getElementById('slf-transfer-status');
-        const insert = element => {
-            if (status && status.parentNode === toolbar) {
-                toolbar.insertBefore(element, status);
-            } else {
-                toolbar.appendChild(element);
-            }
-        };
-
-        let btn = document.getElementById('slf-my-bids-rank-check');
-        if (!btn) {
-            btn = document.createElement('button');
-            btn.id = 'slf-my-bids-rank-check';
-            btn.type = 'button';
-            btn.title = 'Проверить места ставок моих клубов на этой странице';
-            btn.onclick = () => this.checkVisibleRows();
-            insert(btn);
-        }
-        this.setCheckButtonRunning(this.isRunning);
-
-        if (!document.getElementById('slf-my-bids-rank-clear')) {
-            const clearBtn = document.createElement('button');
-            clearBtn.id = 'slf-my-bids-rank-clear';
-            clearBtn.type = 'button';
-            clearBtn.textContent = 'Сброс bid cache';
-            clearBtn.title = 'Очистить cache мест ставок';
-            clearBtn.onclick = () => {
-                this.clearCache();
-                this.restoreAllVisibleBidChips();
-                this.setStatus('Bid cache очищен.');
-            };
-            insert(clearBtn);
-        }
-    },
-
-    setCheckButtonRunning(running) {
-        const btn = document.getElementById('slf-my-bids-rank-check');
-        if (!btn) return;
-
-        btn.disabled = !!running;
-        btn.textContent = running ? 'Проверка ставок...' : 'Проверить ставки';
-        btn.setAttribute('aria-busy', running ? 'true' : 'false');
-    },
-
-    setStatus(text) {
-        if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer?.setStatus) {
-            TransferMarketAnalyzer.setStatus(text);
-            return;
-        }
-
-        const el = document.getElementById('slf-transfer-status');
-        if (el) el.textContent = text || '';
-    },
-
-    findTransferTable() {
-        if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer?.findTransferTable) {
-            return TransferMarketAnalyzer.findTransferTable();
-        }
-
-        const rows = [...document.querySelectorAll('tr')]
-            .filter(tr => this.parseTransferIdFromRow(tr));
-
-        return rows[0]?.closest('table') || null;
-    },
-
-    parseVisibleRows() {
-        const table = this.findTransferTable();
-        if (!table) return [];
-
-        return [...table.querySelectorAll('tr')]
-            .map((tr, index) => ({
-                rowEl: tr,
-                originalIndex: index,
-                transferId: this.parseTransferIdFromRow(tr)
-            }))
-            .filter(row => row.transferId);
-    },
-
-    parseTransferIdFromRow(tr) {
-        if (!tr) return '';
-
-        const links = [...tr.querySelectorAll('a[href]')];
-        const link = links.find(a => {
-            const href = a.getAttribute('href') || '';
-            return /transfers\.php/i.test(href) &&
-                /action=view/i.test(href) &&
-                /transfer_id=\d+/i.test(href);
-        }) || links.find(a => {
-            const href = a.getAttribute('href') || '';
-            return /action=view/i.test(href) && /transfer_id=\d+/i.test(href);
-        });
-
-        const href = link?.getAttribute('href') || '';
-        const match = href.match(/transfer_id=(\d+)/i);
-
-        return match ? match[1] : '';
-    },
-
-    async checkVisibleRows() {
-        if (this.isRunning) {
-            this.setStatus('Ставки: проверка уже выполняется.');
-            return;
-        }
-
-        const rows = this.parseVisibleRows();
-
-        if (!rows.length) {
-            this.setStatus('Ставки: строки не найдены.');
-            return;
-        }
-
-        this.isRunning = true;
-        this.setCheckButtonRunning(true);
-        this.restoreAllVisibleBidChips();
-
-        let completed = 0;
-        let failed = 0;
-        let matched = 0;
-
-        const tasks = rows.map(row => async () => {
-            const transferId = row.transferId || this.parseTransferIdFromRow(row.rowEl);
-            if (!transferId) return;
-
-            let state = null;
-
-            try {
-                state = await this.loadBidState(transferId);
-            } catch (error) {
-                failed++;
-                state = this.recordErrorState(transferId, error);
-                console.warn('[SLF My Bids Rank] failed', transferId, error);
-            } finally {
-                if (state?.items?.length) matched++;
-                if (state) this.renderBidState(row, state);
-                completed++;
-                this.setStatus(`Ставки: ${completed}/${rows.length} · найдено ${matched} · ошибок ${failed}`);
-            }
-        });
-
-        try {
-            this.setStatus(`Ставки: 0/${rows.length}`);
-            await this.runLimited(tasks, this.concurrency);
-            this.restoreAllVisibleBidChips();
-            this.setStatus(`Ставки проверены: ${completed}/${rows.length} · найдено ${matched} · ошибок ${failed}`);
-        } finally {
-            this.isRunning = false;
-            this.setCheckButtonRunning(false);
-            this.restoreAllVisibleBidChips();
-        }
-    },
-
-    async loadBidState(transferId) {
-        const html = await this.fetchDetailHtml(transferId);
-        const parsed = this.parseMyBidRanks(html);
-        const checkedAt = Date.now();
-        const state = {
-            status: parsed.status,
-            items: parsed.items,
-            checkedAt,
-            savedAt: checkedAt,
-            error: ''
-        };
-
-        if (state.status === 'success') state.lastSuccessAt = checkedAt;
-        this.setCachedState(transferId, state);
-        return state;
-    },
-
-    async fetchDetailHtml(transferId) {
-        const url = `/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`;
-        const response = await fetch(url, {
-            credentials: 'same-origin',
-            cache: 'no-store'
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
-        const html = await response.text();
-        if (!html || html.length < 200) {
-            throw new Error('bid_detail_html_incomplete');
-        }
-
-        return html;
-    },
-
-    parseMyBidRanks(htmlText) {
-        const text = String(htmlText || '');
-        if (!text.trim()) throw new Error('bid_detail_html_empty');
-
-        const doc = new DOMParser().parseFromString(text, 'text/html');
-        if (!doc?.documentElement || doc.querySelector('parsererror')) {
-            throw new Error('bid_detail_html_parse_failed');
-        }
-
-        const table = doc.querySelector('table.bet_table');
-        if (!table) {
-            throw new Error('bid_table_not_found');
-        }
-
-        const rows = [...table.querySelectorAll('tr.betline')];
-        const items = [];
-        let recognizedRows = 0;
-
-        rows.forEach((tr, index) => {
-            const rosterLink = [...tr.querySelectorAll('a[href]')].find(a => {
-                const href = a.getAttribute('href') || '';
-                return /roster\.php\?id=\d+/i.test(href);
-            });
-
-            const href = rosterLink?.getAttribute('href') || '';
-            const teamId = (href.match(/roster\.php\?id=(\d+)/i) || [])[1];
-            if (!teamId) return;
-
-            recognizedRows++;
-            if (!this.teams[teamId]) return;
-
-            items.push({
-                teamId,
-                label: this.teams[teamId],
-                rank: index + 1
-            });
-        });
-
-        if (rows.length && recognizedRows !== rows.length) {
-            throw new Error('bid_table_incomplete');
-        }
-
-        return {
-            status: items.length ? 'success' : 'confirmed_empty',
-            items
-        };
-    },
-
-    getOrCreateBidCell(row) {
-        const tr = row?.rowEl;
-        if (!tr) return null;
-
-        let cell = tr.querySelector('.slf-transfer-analysis-badge');
-
-        if (!cell && typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer?.getOrCreateBadgeCell) {
-            cell = TransferMarketAnalyzer.getOrCreateBadgeCell(row);
-        }
-
-        if (!cell) {
-            cell = document.createElement('td');
-            cell.className = 'slf-transfer-analysis-badge';
-            cell.style.cssText = `
-                box-sizing:border-box;
-                min-width:0;
-                width:auto;
-                font-size:11px;
-                line-height:1.12;
-                border-left:1px solid #444;
-                padding:3px 5px;
-                vertical-align:top;
-                white-space:normal;
-                position:relative;
-                overflow:visible;
-            `;
-            tr.appendChild(cell);
-        }
-
-        return cell;
-    },
-
-    normalizeState(value) {
-        if (!value || typeof value !== 'object') return null;
-
-        const items = Array.isArray(value.items) ? value.items : [];
-        const checkedAt = Number(value.checkedAt || value.savedAt || 0);
-        const savedAt = Number(value.savedAt || checkedAt || 0);
-        let status = String(value.status || '');
-
-        if (!['success', 'confirmed_empty', 'error'].includes(status)) {
-            status = items.length ? 'success' : 'confirmed_empty';
-        }
-
-        return {
-            status,
-            items,
-            checkedAt,
-            savedAt,
-            lastSuccessAt: Number(value.lastSuccessAt || (status === 'success' ? checkedAt : 0)),
-            error: String(value.error || '')
-        };
-    },
-
-    restoreBidChips(row) {
-        const transferId = row?.transferId || this.parseTransferIdFromRow(row?.rowEl);
-        let state = transferId ? this.getCachedState(transferId) : null;
-        
-        if (!state && row?.rowEl?.dataset?.slfMyBidsRankState) {
-            try {
-                state = this.normalizeState(JSON.parse(row.rowEl.dataset.slfMyBidsRankState));
-            } catch (e) {
-                delete row.rowEl.dataset.slfMyBidsRankState;
-            }
-        }
-
-        if (!state && row?.rowEl?.dataset?.slfMyBidsRankItems) {
-            try {
-                state = this.normalizeState({
-                    status: 'success',
-                    items: JSON.parse(row.rowEl.dataset.slfMyBidsRankItems || '[]'),
-                    checkedAt: Date.now(),
-                    savedAt: Date.now()
-                });
-            } catch (e) {
-                delete row.rowEl.dataset.slfMyBidsRankItems;
-            }
-        }
-
-        if (state) this.renderBidState(row, state);
-    },
-
-    restoreAllVisibleBidChips() {
-        if (!this.isPage()) return;
-
-        this.parseVisibleRows().forEach(row => this.restoreBidChips(row));
-    },
-
-    renderBidState(row, value) {
-        const state = this.normalizeState(value);
-        if (!state) return;
-
-        const cell = this.getOrCreateBidCell(row);
-        if (!cell) return;
-
-        let wrap = cell.querySelector('.slf-my-bids-rank-wrap');
-
-        if (row?.rowEl?.dataset) {
-            row.rowEl.dataset.slfMyBidsRankState = JSON.stringify(state);
-            delete row.rowEl.dataset.slfMyBidsRankItems;
-        }
-
-        if (!state.items.length) {
-            if (wrap) wrap.remove();
-            return;
-        }
-
-        if (!wrap) {
-            wrap = document.createElement('span');
-            wrap.className = 'slf-my-bids-rank-wrap';
-            cell.insertBefore(wrap, cell.firstChild);
-        }
-
-        wrap.dataset.status = state.status;
-        wrap.title = state.status === 'error'
-            ? `Последний успешный результат сохранён; обновление не удалось${state.error ? `: ${state.error}` : ''}`
-            : `Проверено ${state.checkedAt ? new Date(state.checkedAt).toLocaleTimeString() : ''}`.trim();
-        wrap.innerHTML = '';
-
-        state.items.forEach(item => {
-            const chip = document.createElement('span');
-            const rank = Number(item.rank || 0);
-            const level = rank === 1 ? 'lead' : rank <= 3 ? 'near' : 'far';
-
-            chip.className = `slf-my-bids-rank-chip slf-my-bids-rank-chip--${level}`;
-            chip.textContent = `${item.label} #${rank || '?'}`;
-            wrap.appendChild(chip);
-        });
-    },
-
-    renderBidChips(row, items) {
-        const now = Date.now();
-        this.renderBidState(row, {
-            status: Array.isArray(items) && items.length ? 'success' : 'confirmed_empty',
-            items: Array.isArray(items) ? items : [],
-            checkedAt: now,
-            savedAt: now
-        });
-    },
-
-    loadCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.cacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveCache(cache) {
-        try {
-            const entries = Object.entries(cache || {})
-                .map(([key, value]) => [key, this.normalizeState(value)])
-                .filter(([, value]) => value && Number(value.savedAt || value.checkedAt || 0))
-                .sort((a, b) => Number(b[1].savedAt || 0) - Number(a[1].savedAt || 0))
-                .slice(0, this.cacheMaxEntries);
-
-            localStorage.setItem(this.cacheKey, JSON.stringify(Object.fromEntries(entries)));
-        } catch (e) {
-            console.warn('[SLF My Bids Rank] cache save failed', e);
-        }
-    },
-
-    getCachedState(transferId, options = {}) {
-        const cache = this.loadCache();
-        const state = this.normalizeState(cache[String(transferId || '')]);
-        if (!state) return null;
-
-        const timestamp = Number(state.savedAt || state.checkedAt || 0);
-        if (!options.allowExpired && (!timestamp || Date.now() - timestamp > this.cacheTtlMs)) {
-            return null;
-        }
-
-        return state;
-    },
-
-    setCachedState(transferId, value) {
-        const key = String(transferId || '');
-        if (!key) return;
-
-        const cache = this.loadCache();
-        const state = this.normalizeState(value);
-        if (!state) return;
-
-        state.savedAt = Date.now();
-        if (!state.checkedAt) state.checkedAt = state.savedAt;
-        cache[key] = state;
-        this.saveCache(cache);
-    },
-
-    recordErrorState(transferId, error) {
-        const previous = this.getCachedState(transferId, { allowExpired: true });
-        const checkedAt = Date.now();
-        const items = Array.isArray(previous?.items) ? previous.items : [];
-        const state = {
-            status: 'error',
-            items,
-            checkedAt,
-            savedAt: checkedAt,
-            lastSuccessAt: Number(previous?.lastSuccessAt || (previous?.status === 'success' ? previous.checkedAt : 0)),
-            error: String(error?.message || error || 'unknown')
-        };
-
-        this.setCachedState(transferId, state);
-        return state;
-    },
-
-    getCached(transferId) {
-        const state = this.getCachedState(transferId);
-        return state ? state.items : null;
-    },
-
-    setCached(transferId, items) {
-        const now = Date.now();
-        this.setCachedState(transferId, {
-            status: Array.isArray(items) && items.length ? 'success' : 'confirmed_empty',
-            items: Array.isArray(items) ? items : [],
-            checkedAt: now,
-            savedAt: now,
-            lastSuccessAt: Array.isArray(items) && items.length ? now : 0,
-            error: ''
-        });
-    },
-
-    clearCache() {
-        localStorage.removeItem(this.cacheKey);
-        this.parseVisibleRows().forEach(row => {
-            const wrap = row?.rowEl?.querySelector('.slf-my-bids-rank-wrap');
-            if (wrap) wrap.remove();
-            if (row?.rowEl?.dataset) {
-                delete row.rowEl.dataset.slfMyBidsRankState;
-                delete row.rowEl.dataset.slfMyBidsRankItems;
-            }
-        });
-    },
-
-    async runLimited(tasks, limit) {
-        const queue = Array.isArray(tasks) ? tasks.slice() : [];
-        const workerCount = Math.max(1, Number(limit || 1));
-        const workers = Array.from({ length: workerCount }, async () => {
-            while (queue.length) {
-                const task = queue.shift();
-                await task();
-            }
-        });
-
-        await Promise.all(workers);
-    }
-};
-
-TransferMyBidsRank.start();
-// <<< src/modules/transfer-analyzer/transfer-my-bids-rank.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js
-// Transfer Analyzer: bid cache page policy
-// ============================================================
-
-if (typeof TransferMyBidsRank !== 'undefined' && TransferMyBidsRank) {
-    const clearButtonId = 'slf-my-bids-rank-clear';
-    const originalAddToolbarButtons = TransferMyBidsRank.addToolbarButtons;
-
-    // Keep the last-known bid-rank cache across page reloads. The main module
-    // owns TTL, bounded storage, explicit force refresh and manual clearing.
-    TransferMyBidsRank.addToolbarButtons = function addToolbarButtonsWithoutClearButton() {
-        originalAddToolbarButtons.call(this);
-        document.getElementById(clearButtonId)?.remove();
-    };
-
-    // Covers the case where the original module mounted synchronously before
-    // this policy module was evaluated.
-    document.getElementById(clearButtonId)?.remove();
-}
-
-// ============================================================
-// <<< src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js
-// Transfer history VPS sync runtime
-// =================================
-
-if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
-    TransferMarketAnalyzer.historyFullSyncRunning = false;
-    TransferMarketAnalyzer.historyFullSyncStopRequested = false;
-    TransferMarketAnalyzer.historyVpsRowsMemoryCache = null;
-    TransferMarketAnalyzer.historyVpsRowsPromise = null;
-
-    try { localStorage.removeItem('slf_transfer_history_vps_records_cache_v1'); } catch (e) {}
-
-    TransferMarketAnalyzer.findTransferTable = function findTransferTable() {
-        const candidates = [...document.querySelectorAll('table')]
-            .map(table => ({ table, score: this.scoreTransferTable(table), rows: table.querySelectorAll('tr').length, links: this.getPlayerLinksIn(table).length }))
-            .filter(x => x.score > 0 && x.links > 0)
-            .sort((a, b) => b.score - a.score);
-        if (candidates[0]) return candidates[0].table;
-
-        const tableMap = new Map();
-        this.getPlayerLinksIn(document).forEach(a => {
-            for (let node = a; node && node !== document.body; node = node.parentElement) {
-                if (node.tagName?.toLowerCase() === 'table' && !this.isWrapperTable(node)) {
-                    tableMap.set(node, (tableMap.get(node) || 0) + 1);
-                    break;
-                }
-            }
-        });
-
-        return [...tableMap.entries()]
-            .map(([table, count]) => ({ table, count, rows: table.querySelectorAll('tr').length }))
-            .filter(x => x.count >= 3)
-            .sort((a, b) => b.count !== a.count ? b.count - a.count : a.rows - b.rows)[0]?.table || null;
-    };
-
-    TransferMarketAnalyzer.getHeaderMap = function getHeaderMap(table) {
-        const row = this.findHeaderRow(table);
-        const cells = row ? [...row.querySelectorAll('td, th')].map(c => this.normalizeLower(c.innerText)) : [];
-        const find = (...needles) => {
-            const normalized = needles.map(n => this.normalizeLower(n));
-            const idx = cells.findIndex(text => normalized.some(n => text.includes(n)));
-            return idx >= 0 ? idx : null;
-        };
-
-        return {
-            id: find('#', 'id'),
-            pos: find('амплуа'),
-            name: find('фамилия', 'имя'),
-            club: find('команда', 'клуб'),
-            age: find('возраст', 'воз'),
-            talent: find('талант', 'тал'),
-            potential: find('потенциал', 'пот'),
-            scoutSkill: find('скилл', 'ск'),
-            price: find('цена', 'сумма'),
-            date: find('дата'),
-            fromClub: find('откуда'),
-            toClub: find('куда'),
-            transferSum: find('сумма'),
-            sellerManager: find('от кого'),
-            buyerManager: find('кому'),
-            transferType: find('тип'),
-            endDate: find('дата окончания', 'оконч'),
-            bids: find('предл', 'став')
-        };
-    };
-
-    TransferMarketAnalyzer.parseVisibleRows = function parseVisibleRows() {
-        const table = this.findTransferTable();
-        if (!table) return [];
-        this.ensureAnalysisHeader(table);
-        const map = this.getHeaderMap(table);
-        return [...table.querySelectorAll('tr')].map((tr, index) => this.parseRow(tr, index, map)).filter(Boolean);
-    };
-
-    TransferMarketAnalyzer.parseHistoryVisibleRows = function parseHistoryVisibleRows() {
-        const table = this.findTransferTable();
-        if (!table) return [];
-        this.ensureAnalysisHeader(table);
-        const map = this.getHeaderMap(table);
-        return [...table.querySelectorAll('tr')].map((tr, index) => this.parseHistoryRow(tr, index, map)).filter(Boolean);
-    };
-
-    TransferMarketAnalyzer.loadHistoryVpsCache = function loadHistoryVpsCache() {
-        return { rows: Array.isArray(this.historyVpsRowsMemoryCache) ? this.historyVpsRowsMemoryCache : [] };
-    };
-
-    TransferMarketAnalyzer.saveHistoryVpsCache = function saveHistoryVpsCache(rows) {
-        this.historyVpsRowsMemoryCache = Array.isArray(rows) ? rows : [];
-        try { localStorage.removeItem('slf_transfer_history_vps_records_cache_v1'); } catch (e) {}
-    };
-
-    TransferMarketAnalyzer.loadHistoryVpsRows = async function loadHistoryVpsRows() {
-        if (Array.isArray(this.historyVpsRowsMemoryCache)) return this.historyVpsRowsMemoryCache;
-        if (this.historyVpsRowsPromise) return this.historyVpsRowsPromise;
-
-        const indexCollection = `${CONFIG.COLLECTIONS.TRANSFER_HISTORY}?view=index`;
-        this.historyVpsRowsPromise = Api.getPromise(indexCollection, 'transfer_history index')
-            .then(result => {
-                const rows = this.normalizeHistoryVpsRows(result.data);
-                this.saveHistoryVpsCache(rows);
-                return rows;
-            })
-            .finally(() => { this.historyVpsRowsPromise = null; });
-
-        return this.historyVpsRowsPromise;
-    };
-
-    TransferMarketAnalyzer.isHistoryRowLocallySubmitted = function isHistoryRowLocallySubmitted(row, alreadySubmitted) {
-        if (!row) return false;
-        const keySource = this.buildHistoryEventKeySource(row);
-        const eventKey = row.historyEventKey || '';
-        return !!(
-            (eventKey && alreadySubmitted?.[eventKey]) ||
-            Object.values(alreadySubmitted || {}).some(item => item &&
-                String(item.playerId || '') === String(row.playerId || '') &&
-                this.normalizeText(item.dateText || '') === this.normalizeText(row.transferDateText || '') &&
-                Number(item.price || 0) === Number(row.salePrice || 0)) ||
-            (keySource && row.rowEl?.dataset?.slfHistoryEventKeySource === keySource)
-        );
-    };
-
-    TransferMarketAnalyzer.isHistoryRowSyncedInVps = function isHistoryRowSyncedInVps(row, alreadySubmitted) {
-        return this.isHistoryRowLocallySubmitted(row, alreadySubmitted);
-    };
-
-    TransferMarketAnalyzer.getCurrentHistoryPageIndex = function getCurrentHistoryPageIndex() {
-        const pid = Number(new URLSearchParams(location.search || '').get('pid') || 0);
-        return Number.isFinite(pid) && pid > 0 ? Math.floor(pid) : 0;
-    };
-
-    TransferMarketAnalyzer.buildHistoryPageUrl = function buildHistoryPageUrl(pageIndex, baseUrl = location.href) {
-        const url = new URL(baseUrl, location.origin);
-        url.searchParams.set('action', 'history');
-        if (Number(pageIndex || 0) <= 0) url.searchParams.delete('pid');
-        else url.searchParams.set('pid', String(Math.floor(Number(pageIndex))));
-        return url.toString();
-    };
-
-    TransferMarketAnalyzer.findHistoryTableInDocument = function findHistoryTableInDocument(doc) {
-        if (!doc) return null;
-        const direct = doc.querySelector('#trans_history #list');
-        if (direct) return direct;
-
-        return [...doc.querySelectorAll('table')]
-            .map(table => {
-                const text = this.normalizeLower(table.innerText || table.textContent || '');
-                const links = [...table.querySelectorAll('a[href]')].filter(a => /player\.php/i.test(a.getAttribute('href') || '') && /id=\d+/i.test(a.getAttribute('href') || '')).length;
-                const score = (text.includes('амплуа') ? 4 : 0) + (text.includes('сумма') ? 4 : 0) + (text.includes('откуда') ? 2 : 0) + (text.includes('куда') ? 2 : 0) + Math.min(links, 20);
-                return { table, links, score };
-            })
-            .filter(x => x.score > 8 && x.links > 0)
-            .sort((a, b) => b.score - a.score)[0]?.table || null;
-    };
-
-    TransferMarketAnalyzer.parseHistoryRowsFromDocument = function parseHistoryRowsFromDocument(doc) {
-        const table = this.findHistoryTableInDocument(doc);
-        if (!table) return [];
-        const map = this.getHeaderMap(table);
-        return [...(table.querySelector('tbody') || table).querySelectorAll('tr')]
-            .map((tr, index) => this.parseHistoryRow(tr, index, map))
-            .filter(Boolean);
-    };
-
-    TransferMarketAnalyzer.getHistoryTotalTransfersFromDocument = function getHistoryTotalTransfersFromDocument(doc) {
-        const match = this.normalizeText(doc?.body?.innerText || '').match(/Найдено\s+трансферов:\s*([\d'`\s]+)/i);
-        const value = match ? Number(String(match[1]).replace(/[^\d]/g, '')) : 0;
-        return Number.isFinite(value) && value > 0 ? value : null;
-    };
-
-    TransferMarketAnalyzer.getHistoryPageCountFromSelects = function getHistoryPageCountFromSelects(doc) {
-        return [...(doc?.querySelectorAll('select') || [])]
-            .map(select => [...select.querySelectorAll('option')].map(option => ({ value: Number(option.value), label: this.normalizeText(option.textContent || '') })))
-            .filter(items => items.length > 1 && items.every(item => Number.isFinite(item.value) && item.value >= 0 && /^\d+$/.test(item.label)))
-            .map(items => Math.max(Math.max(...items.map(item => item.value)) + 1, Math.max(...items.map(item => Number(item.label)))))
-            .sort((a, b) => b - a)[0] || null;
-    };
-
-    TransferMarketAnalyzer.getHistoryPageCountFromLinks = function getHistoryPageCountFromLinks(doc) {
-        const pids = [...(doc?.querySelectorAll('a[href*="transfers.php"][href*="action=history"]') || [])]
-            .map(a => { try { return Number(new URL(a.getAttribute('href') || '', location.origin).searchParams.get('pid')); } catch (e) { return NaN; } })
-            .filter(value => Number.isFinite(value) && value >= 0);
-        return pids.length ? Math.max(...pids) + 1 : null;
-    };
-
-    TransferMarketAnalyzer.determineHistoryPageCount = function determineHistoryPageCount(doc, rows) {
-        const fromSelect = this.getHistoryPageCountFromSelects(doc);
-        if (fromSelect) return fromSelect;
-        const total = this.getHistoryTotalTransfersFromDocument(doc);
-        const rowCount = Array.isArray(rows) && rows.length ? rows.length : this.parseHistoryRowsFromDocument(doc).length;
-        if (total && rowCount) return Math.max(1, Math.ceil(total / rowCount));
-        return this.getHistoryPageCountFromLinks(doc) || 1;
-    };
-
-    TransferMarketAnalyzer.fetchHistoryPageDocument = async function fetchHistoryPageDocument(pageIndex) {
-        const url = this.buildHistoryPageUrl(pageIndex);
-        const response = await fetch(url, { credentials: 'include', cache: 'no-store' });
-        if (!response.ok) throw new Error(`history_page_http_${response.status}`);
-        return { doc: new DOMParser().parseFromString(await response.text(), 'text/html'), url };
-    };
-
-    TransferMarketAnalyzer.sleepHistorySync = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-    TransferMarketAnalyzer.applyHistoryEventSourceUrl = function applyHistoryEventSourceUrl(event, row) {
-        if (event && row?.historySourceUrl) {
-            event.source = event.source || {};
-            event.source.url = row.historySourceUrl;
-        }
-        return event;
-    };
-
-    TransferMarketAnalyzer.renderHistoryLocalBadge = function renderHistoryLocalBadge(row) {
-        this.renderHistorySyncStatus(row, 'LOCAL', 'neutral');
-    };
-
-    TransferMarketAnalyzer.getHistorySafeApiError = function getHistorySafeApiError(error) {
-        const status = Number(error?.status || 0);
-        return {
-            kind: String(error?.kind || 'unknown'),
-            status: Number.isFinite(status) ? status : 0
-        };
-    };
-
-    TransferMarketAnalyzer.formatHistorySafeApiError = function formatHistorySafeApiError(error) {
-        const safe = error?.kind ? error : this.getHistorySafeApiError(error);
-        return safe.status ? `${safe.kind}/${safe.status}` : safe.kind;
-    };
-
-    TransferMarketAnalyzer.processHistoryRowsForVps = async function processHistoryRowsForVps(rows, options = {}) {
-        const renderRows = options.renderRows !== false;
-        const alreadySubmitted = options.alreadySubmitted || this.loadHistorySyncedKeys();
-        const vpsIndex = options.vpsIndex || null;
-        const hasRealVpsIndex = !!vpsIndex;
-        const pageLabel = options.pageLabel || 'видимые строки';
-        const eventsToSend = [];
-        const eventRows = [];
-        const pendingRows = [];
-        let vpsMatched = 0, localSkipped = 0, localPending = 0, failed = 0;
-        let sent = 0, sendFailed = 0, sendError = null;
-
-        for (const row of rows || []) {
-            const eventKeySource = this.buildHistoryEventKeySource(row);
-            const eventKey = await this.hashText(eventKeySource);
-            row.historyEventKey = eventKey;
-            if (row.rowEl?.dataset) row.rowEl.dataset.slfHistoryEventKeySource = eventKeySource;
-
-            const vpsMatch = hasRealVpsIndex ? this.findHistoryVpsMatch(row, vpsIndex) : null;
-            const localSubmitted = this.isHistoryRowLocallySubmitted(row, alreadySubmitted);
-
-            if (vpsMatch) {
-                vpsMatched++;
-                if (renderRows) this.renderHistoryVpsBadge(row, vpsMatch);
-            } else if (!hasRealVpsIndex && localSubmitted) {
-                localSkipped++;
-                if (renderRows) this.renderHistoryLocalBadge(row);
-            } else {
-                if (hasRealVpsIndex && localSubmitted) localPending++;
-                pendingRows.push(row);
-            }
-        }
-
-        if (!pendingRows.length) {
-            const localText = localSkipped || localPending ? `, local ${localSkipped + localPending}` : '';
-            this.setStatus(`История ${pageLabel}: строк ${rows.length}, реально в VPS ${vpsMatched}${localText}, новых к отправке 0.`);
-            return { rows: rows.length, prepared: 0, sent, sendFailed, sendError, vpsMatched, localSkipped, localPending, failed };
-        }
-
-        const localText = localPending ? `, local pending ${localPending}` : '';
-        this.setStatus(`История ${pageLabel}: строк ${rows.length}, реально в VPS ${vpsMatched}${localText}, к отправке ${pendingRows.length}.`);
-
-        for (let i = 0; i < pendingRows.length; i++) {
-            if (this.historyFullSyncStopRequested) break;
-            const row = pendingRows[i];
-            const tmCached = TMEnrichmentLayer.peekBySlfPlayerId(row.playerId);
-            const alterCached = SLFAlterLayer.peekByPlayerId(row.playerId);
-            this.setStatus(`История ${pageLabel} · ${i + 1}/${pendingRows.length}: ${tmCached && alterCached ? 'cache' : 'анализ'} ${row.name || row.playerId}`);
-            if (renderRows) this.renderHistorySyncStatus(row, '… VPS', 'pending');
-
-            try {
-                const tmResult = tmCached || await TMEnrichmentLayer.getBySlfPlayerId(row.playerId);
-                let slfAlter = alterCached || null;
-                if (!slfAlter) {
-                    try { slfAlter = await SLFAlterLayer.getByPlayerId(row.playerId); }
-                    catch (alterError) { console.warn('[SLF Transfer History] alter.php failed', row.playerId, alterError); }
-                }
-
-                row.tmUrl = tmResult.tmUrl || '';
-                row.tmProfile = tmResult.tmProfile || null;
-                row.tmValueEur = row.tmProfile?.marketValueEur || row.tmProfile?.lastKnownMarketValueEur || 0;
-                row.slfAlter = slfAlter;
-                eventsToSend.push(this.applyHistoryEventSourceUrl(await this.buildTransferHistoryEvent(row, tmResult, slfAlter), row));
-                eventRows.push(row);
-                if (renderRows) this.renderHistorySyncStatus(row, 'QUEUED', 'pending');
-            } catch (e) {
-                failed++;
-                console.error('[SLF Transfer History] row failed', row, e);
-                if (renderRows) this.renderHistorySyncStatus(row, 'ERR', 'error');
-                try {
-                    const fallback = this.applyHistoryEventSourceUrl(await this.buildTransferHistoryEvent(row, {
-                        playerId: row.playerId,
-                        slfUrl: row.playerUrl,
-                        tmUrl: '',
-                        tmProfile: null,
-                        error: String(e?.message || e || 'history_analysis_failed')
-                    }, null), row);
-                    fallback.analysisFailed = true;
-                    fallback.analysisError = String(e?.message || e || 'unknown');
-                    eventsToSend.push(fallback);
-                    eventRows.push(row);
-                    if (renderRows) this.renderHistorySyncStatus(row, 'QUEUED', 'pending');
-                } catch (eventError) {
-                    console.warn('[SLF Transfer History] fallback event build failed', row.playerId, eventError);
-                }
-            }
-        }
-
-        if (eventsToSend.length) {
-            try {
-                await this.sendTransferHistoryEvents(eventsToSend);
-                sent = eventsToSend.length;
-                Object.assign(alreadySubmitted, this.loadHistorySyncedKeys());
-                if (renderRows) eventRows.forEach(row => this.renderHistorySyncStatus(row, 'POST OK', 'neutral'));
-            } catch (error) {
-                sendFailed = eventsToSend.length;
-                sendError = this.getHistorySafeApiError(error);
-                if (renderRows) eventRows.forEach(row => this.renderHistorySyncStatus(row, 'ERR', 'error'));
-                console.warn('[SLF Transfer History] VPS POST failed', sendError);
-            }
-        }
-
-        return { rows: rows.length, prepared: eventsToSend.length, sent, sendFailed, sendError, vpsMatched, localSkipped, localPending, failed };
-    };
-
-    TransferMarketAnalyzer.analyzeHistoryVisibleRows = async function analyzeHistoryVisibleRows() {
-        const rows = this.parseHistoryVisibleRows();
-        if (!rows.length) return this.setStatus('История трансферов: строки не найдены.');
-
-        let vpsIndex = null;
-        let vpsIndexError = null;
-        try { vpsIndex = this.indexHistoryVpsRows(await this.loadHistoryVpsRows()); }
-        catch (error) {
-            vpsIndexError = this.getHistorySafeApiError(error);
-            console.warn('[SLF Transfer History] VPS index load failed, local skip only', vpsIndexError);
-        }
-
-        const stats = await this.processHistoryRowsForVps(rows, { alreadySubmitted: this.loadHistorySyncedKeys(), vpsIndex, pageLabel: 'видимых', renderRows: true });
-        const localText = stats.localSkipped || stats.localPending ? `, local ${stats.localSkipped + stats.localPending}` : '';
-        const sendErrorText = stats.sendError ? `, POST ошибка ${this.formatHistorySafeApiError(stats.sendError)}` : '';
-        const vpsIndexText = vpsIndexError ? `, VPS index недоступен (${this.formatHistorySafeApiError(vpsIndexError)}), local-only` : '';
-        const errors = stats.failed + stats.sendFailed + (vpsIndexError ? 1 : 0);
-        this.setStatus(`История готова: отправлено ${stats.sent}, реально в VPS ${stats.vpsMatched}${localText}${sendErrorText}${vpsIndexText}, ошибок ${errors}.`);
-    };
-
-    TransferMarketAnalyzer.addHistoryFullSyncControls = function addHistoryFullSyncControls() {
-        if (!this.isHistoryPage() || document.getElementById('slf-transfer-history-all-pages')) return;
-        const analyzeButton = document.getElementById('slf-transfer-analyze-visible');
-        if (!analyzeButton?.parentNode) return;
-
-        const allButton = document.createElement('button');
-        allButton.id = 'slf-transfer-history-all-pages';
-        allButton.textContent = 'Собрать все страницы';
-        allButton.title = 'Фоном пройти все страницы текущего wid и текущих фильтров. Первая страница идет без pid, дальше pid=1..N.';
-
-        const stopButton = document.createElement('button');
-        stopButton.id = 'slf-transfer-history-stop';
-        stopButton.textContent = 'Стоп';
-        stopButton.disabled = true;
-        stopButton.title = 'Остановить фоновый сбор после текущего запроса/строки.';
-
-        analyzeButton.insertAdjacentElement('afterend', allButton);
-        allButton.insertAdjacentElement('afterend', stopButton);
-        allButton.onclick = () => this.analyzeHistoryAllPages();
-        stopButton.onclick = () => {
-            this.historyFullSyncStopRequested = true;
-            this.setStatus('История all pages: остановка после текущего запроса/строки...');
-        };
-    };
-
-    TransferMarketAnalyzer.setHistoryFullSyncControlsRunning = function setHistoryFullSyncControlsRunning(running) {
-        const allButton = document.getElementById('slf-transfer-history-all-pages');
-        const stopButton = document.getElementById('slf-transfer-history-stop');
-        const visibleButton = document.getElementById('slf-transfer-analyze-visible');
-        if (allButton) allButton.disabled = !!running;
-        if (visibleButton) visibleButton.disabled = !!running;
-        if (stopButton) stopButton.disabled = !running;
-    };
-
-    TransferMarketAnalyzer.analyzeHistoryAllPages = async function analyzeHistoryAllPages() {
-        if (this.historyFullSyncRunning) return this.setStatus('История all pages: сбор уже выполняется.');
-
-        this.historyFullSyncRunning = true;
-        this.historyFullSyncStopRequested = false;
-        this.setHistoryFullSyncControlsRunning(true);
-
-        const alreadySubmitted = this.loadHistorySyncedKeys();
-        const currentPageIndex = this.getCurrentHistoryPageIndex();
-        const totals = { pages: 0, rows: 0, prepared: 0, sent: 0, sendFailed: 0, vpsMatched: 0, localSkipped: 0, localPending: 0, failed: 0, pageErrors: 0, vpsIndexErrors: 0 };
-
-        try {
-            const currentRows = this.parseHistoryVisibleRows();
-            const pageCount = this.determineHistoryPageCount(document, currentRows);
-            totals.pages = pageCount;
-            this.setStatus(`История all pages: загружаю VPS index, страниц ${pageCount}...`);
-
-            let vpsIndex = null;
-            let vpsIndexError = null;
-            try { vpsIndex = this.indexHistoryVpsRows(await this.loadHistoryVpsRows()); }
-            catch (error) {
-                vpsIndexError = this.getHistorySafeApiError(error);
-                totals.vpsIndexErrors = 1;
-                console.warn('[SLF Transfer History] VPS index load failed, local skip only', vpsIndexError);
-                this.setStatus(`История all pages: VPS index недоступен (${this.formatHistorySafeApiError(vpsIndexError)}), продолжаю в local-only режиме.`);
-            }
-
-            for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
-                if (this.historyFullSyncStopRequested) break;
-                const pageNo = pageIndex + 1;
-
-                try {
-                    let doc = document;
-                    let url = location.href;
-                    if (pageIndex !== currentPageIndex) {
-                        this.setStatus(`История all pages: загружаю страницу ${pageNo}/${pageCount}...`);
-                        ({ doc, url } = await this.fetchHistoryPageDocument(pageIndex));
-                    }
-
-                    const rows = this.parseHistoryRowsFromDocument(doc);
-                    rows.forEach(row => { row.historySourceUrl = url; });
-                    const stats = await this.processHistoryRowsForVps(rows, { alreadySubmitted, vpsIndex, pageLabel: `страница ${pageNo}/${pageCount}`, renderRows: doc === document });
-
-                    totals.rows += stats.rows;
-                    totals.prepared += stats.prepared;
-                    totals.sent += stats.sent;
-                    totals.sendFailed += stats.sendFailed;
-                    totals.vpsMatched += stats.vpsMatched;
-                    totals.localSkipped += stats.localSkipped;
-                    totals.localPending += stats.localPending;
-                    totals.failed += stats.failed;
-                    const errors = totals.failed + totals.sendFailed + totals.pageErrors + totals.vpsIndexErrors;
-                    const postErrorText = stats.sendError ? ` · POST ${this.formatHistorySafeApiError(stats.sendError)}` : '';
-                    const vpsIndexText = vpsIndexError ? ` · VPS index ${this.formatHistorySafeApiError(vpsIndexError)}` : '';
-                    this.setStatus(`История all pages: ${pageNo}/${pageCount} · строк ${totals.rows} · отправлено ${totals.sent} · VPS ${totals.vpsMatched} · local ${totals.localSkipped + totals.localPending} · ошибок ${errors}${postErrorText}${vpsIndexText}`);
-                } catch (pageError) {
-                    totals.pageErrors++;
-                    console.warn('[SLF Transfer History] page failed', pageIndex, pageError);
-                    this.setStatus(`История all pages: ошибка страницы ${pageNo}/${pageCount}; продолжаю.`);
-                }
-
-                if (!this.historyFullSyncStopRequested && pageIndex < pageCount - 1) await this.sleepHistorySync(500);
-            }
-
-            const errors = totals.failed + totals.sendFailed + totals.pageErrors + totals.vpsIndexErrors;
-            const vpsIndexText = vpsIndexError ? `, VPS index недоступен (${this.formatHistorySafeApiError(vpsIndexError)}), local-only` : '';
-            this.setStatus(`${this.historyFullSyncStopRequested ? 'История all pages остановлена' : 'История all pages готова'}: страниц ${totals.pages}, строк ${totals.rows}, отправлено ${totals.sent}, реально в VPS ${totals.vpsMatched}, local ${totals.localSkipped + totals.localPending}${vpsIndexText}, ошибок ${errors}.`);
-        } finally {
-            this.historyFullSyncRunning = false;
-            this.historyFullSyncStopRequested = false;
-            this.setHistoryFullSyncControlsRunning(false);
-        }
-    };
-
-    const addToolbarOriginal = TransferMarketAnalyzer.addToolbar;
-    TransferMarketAnalyzer.addToolbar = function addToolbarHistorySync() {
-        const result = addToolbarOriginal.apply(this, arguments);
-        this.addHistoryFullSyncControls();
-        return result;
-    };
-
-    TransferMarketAnalyzer.mount = function mountTransferAnalyzer() {
-        if (!this.isPage()) return;
-        this.addToolbar();
-        if (this.isHistoryPage()) {
-            this.hydrateHistoryFromVps().catch(error => console.warn('[SLF Transfer History] VPS hydrate failed', error));
-            return;
-        }
-        this.addPurchaseForecastPanel?.();
-        this.clearAllTransferAnalysisState?.();
-        this.setStatus?.('Live-only режим: нажми "Анализировать видимых", чтобы загрузить TM/SLF данные.');
-    };
-}
-// <<< src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js
-
-
-// >>> src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js
-// Transfer history visible-analysis cleanup
-// =========================================
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     const WORKSPACE_ID = 'slf-transfer-workspace';
     const STYLE_ID = 'slf-transfer-workspace-style';
     const STATUS_ID = 'slf-transfer-workspace-status';
     let adaptTimer = 0;
+    let workspaceObserver = null;
 
     function isFm2026() {
         return document.documentElement?.dataset?.slfDesign === 'fm2026' ||
@@ -28470,7 +26133,6 @@ html[data-slf-design="fm2026"] .slf-transfer-scanner-head,html[data-slf-design="
 html[data-slf-design="fm2026"] .slf-transfer-workspace-title{display:inline-flex!important;align-items:center;gap:6px;margin:0 5px 0 0!important;color:var(--slf-accent2,#43f58c)!important;font-size:12px!important;font-weight:750!important;line-height:1.2!important;white-space:nowrap}
 html[data-slf-design="fm2026"] .slf-transfer-workspace-title::before{content:"";width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--slf-accent,#2bd97c);box-shadow:0 0 9px rgba(43,217,124,.65)}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel label{display:inline-flex!important;align-items:center!important;gap:5px!important;margin:0!important;color:var(--slf-muted,#8b93ab)!important;font-size:10px!important;white-space:nowrap}
-html[data-slf-design="fm2026"] #slf-candidate-max-price{width:84px!important;min-height:26px!important;height:26px!important;margin:0!important;padding:3px 7px!important;font-size:11px!important}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button{min-height:26px!important;height:26px!important;padding:3px 8px!important;border-radius:8px!important;font-size:10.5px!important;line-height:1!important;white-space:nowrap}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button:disabled,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button:disabled{opacity:.42!important;cursor:not-allowed!important}
 html[data-slf-design="fm2026"] #slf-candidate-scan,html[data-slf-design="fm2026"] #slf-transfer-analyze-visible{color:#07130c!important;background:linear-gradient(180deg,var(--slf-accent2,#43f58c),#1fb863)!important;border-color:transparent!important}
@@ -28486,19 +26148,8 @@ html[data-slf-design="fm2026"] #${STATUS_ID}>*{min-width:0;margin:0!important;co
 html[data-slf-design="fm2026"] #${STATUS_ID}>*+*{padding-left:12px;border-left:1px solid rgba(139,147,171,.16)}
 html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-transfer-workspace-solo{display:flex!important;align-items:center!important;flex-wrap:wrap!important;gap:6px!important;width:100%!important;margin:0 0 14px!important;padding:10px 14px!important;background:linear-gradient(180deg,rgba(28,33,50,.98),rgba(23,27,41,.98))!important;border:1px solid var(--slf-border,#38415f)!important;border-radius:14px!important}
 html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-transfer-workspace-solo #slf-transfer-status{flex:1 1 260px;min-width:180px;margin-left:auto!important;color:var(--slf-muted,#8b93ab)!important;font-size:10.5px!important;text-align:right!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-row.slf-transfer-forecast-layout{grid-template-columns:minmax(0,1fr) minmax(360px,410px)!important;gap:12px!important;margin-bottom:14px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{width:auto!important;min-width:0!important;max-width:410px!important;margin:0!important;padding:10px 11px!important;background:linear-gradient(135deg,rgba(43,217,124,.09),transparent 42%),var(--slf-bg,#171b29)!important;border:1px solid var(--slf-border,#38415f)!important;border-radius:14px!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.035)!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:first-child{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;margin:0 0 7px!important;color:var(--slf-accent2,#43f58c)!important;font-size:12.5px!important;line-height:1.2!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:first-child::after{content:"VPS History";padding:2px 7px;color:var(--slf-muted,#8b93ab);background:rgba(139,147,171,.08);border:1px solid rgba(139,147,171,.16);border-radius:999px;font-size:9px;font-weight:600}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(2){grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:5px!important;margin-bottom:5px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(3){grid-template-columns:62px 62px minmax(0,1fr)!important;gap:5px!important;margin-bottom:6px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast label{color:var(--slf-muted,#8b93ab)!important;font-size:9.5px!important;line-height:1.15!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast input,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast select,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast button{min-height:28px!important;height:28px!important;margin-top:2px!important;padding:4px 7px!important;font-size:11.5px!important;border-radius:8px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(4){grid-template-columns:74px repeat(2,minmax(0,1fr))!important;gap:5px!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(4)>div{min-height:46px;padding:5px 7px!important;border-radius:9px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design="fm2026"] #slf-purchase-forecast-median,html[data-slf-design="fm2026"] #slf-purchase-forecast-p75{font-size:15px!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-note{margin-top:5px!important;font-size:9.5px!important}
-@media(max-width:1220px){html[data-slf-design="fm2026"] #slf-purchase-forecast-row.slf-transfer-forecast-layout{grid-template-columns:minmax(0,1fr)!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{width:100%!important;max-width:none!important}}
 @media(max-width:900px){html[data-slf-design="fm2026"] #${WORKSPACE_ID}{grid-template-columns:minmax(0,1fr);grid-template-areas:"analyzer" "scanner" "status"}html[data-slf-design="fm2026"] #${WORKSPACE_ID}>#slf-transfer-analyzer-toolbar{border-right:0!important;border-bottom:1px solid rgba(139,147,171,.16)!important}html[data-slf-design="fm2026"] .slf-transfer-workspace-title{width:auto}}
-@media(prefers-reduced-motion:reduce){html[data-slf-design="fm2026"] #${WORKSPACE_ID},html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{transition:none!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){html[data-slf-design="fm2026"] #${WORKSPACE_ID}{transition:none!important;animation:none!important}}
         `;
         (document.head || document.documentElement).appendChild(style);
     }
@@ -28547,25 +26198,51 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
     }
 
     function wrapWorkspace(candidate, toolbar) {
-        if (!candidate || !toolbar) {
+        if (!toolbar && !candidate) return;
+        const wrapper = document.querySelector('.content-ui__wrapper');
+        const marketCard = document.querySelector('.fmx-card--market');
+        let workspace = document.getElementById(WORKSPACE_ID);
+
+        const anchorParent = marketCard?.parentElement;
+        if (wrapper && marketCard && wrapper.contains(marketCard) && anchorParent) {
+            if (!workspace) {
+                workspace = document.createElement('section');
+                workspace.id = WORKSPACE_ID;
+                workspace.className = 'slf-ui slf-transfer-workspace';
+                workspace.dataset.slfMount = 'fm2026-transfer-content';
+            }
+            // Sibling before the market card, never inside the native grid.
+            // marketCard is a deep descendant of wrapper (wrapper > table >
+            // ... > div.fmx > div.fmx-card--market), not a direct child, so
+            // insert into its actual parent.
+            if (workspace.parentElement !== anchorParent || workspace.nextElementSibling !== marketCard) {
+                anchorParent.insertBefore(workspace, marketCard);
+            }
+        } else if (candidate && toolbar) {
+            const root = wrapper || candidate.parentElement;
+            if (!root?.contains(candidate) || !root.contains(toolbar)) return;
+            if (!workspace) {
+                const first = candidate.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING ? candidate : toolbar;
+                workspace = document.createElement('section');
+                workspace.id = WORKSPACE_ID;
+                workspace.className = 'slf-ui slf-transfer-workspace';
+                workspace.dataset.slfMount = 'fm2026-transfer-content';
+                first.parentNode.insertBefore(workspace, first);
+            }
+        } else {
             toolbar?.classList.add('slf-transfer-workspace-solo');
             return;
         }
-        const root = document.querySelector('.content-ui__wrapper') || candidate.parentElement;
-        if (!root?.contains(candidate) || !root.contains(toolbar)) return;
-        let workspace = document.getElementById(WORKSPACE_ID);
-        if (!workspace) {
-            const first = candidate.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING ? candidate : toolbar;
-            workspace = document.createElement('section');
-            workspace.id = WORKSPACE_ID;
-            workspace.className = 'slf-ui slf-transfer-workspace';
-            workspace.dataset.slfMount = 'fm2026-transfer-content';
-            first.parentNode.insertBefore(workspace, first);
+
+        // Deterministic order: toolbar (analyzer) before scanner panel.
+        if (toolbar && toolbar.parentElement !== workspace) workspace.insertBefore(toolbar, candidate?.parentElement === workspace ? candidate : null);
+        if (candidate && candidate.parentElement !== workspace) workspace.appendChild(candidate);
+        if (toolbar && candidate && toolbar.parentElement === workspace && candidate.parentElement === workspace &&
+            (toolbar.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) {
+            workspace.insertBefore(toolbar, candidate);
         }
-        if (toolbar.parentElement !== workspace) workspace.appendChild(toolbar);
-        if (candidate.parentElement !== workspace) workspace.appendChild(candidate);
-        ensureWorkspaceStatus(workspace);
-        toolbar.classList.remove('slf-transfer-workspace-solo');
+        if (candidate) ensureWorkspaceStatus(workspace);
+        toolbar?.classList.remove('slf-transfer-workspace-solo');
     }
 
     function adapt() {
@@ -28576,8 +26253,8 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
         adaptCandidate(candidate);
         adaptToolbar(toolbar);
         wrapWorkspace(candidate, toolbar);
-        document.getElementById('slf-purchase-forecast-row')?.classList.add('slf-transfer-forecast-layout');
-        document.getElementById('slf-purchase-forecast-panel')?.classList.add('slf-transfer-workspace-forecast');
+        const workspace = document.getElementById(WORKSPACE_ID);
+        if (workspace && toolbar && workspace.contains(toolbar)) workspaceObserver?.disconnect();
     }
 
     function scheduleAdapt() {
@@ -28586,28 +26263,36 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
     }
 
     const addToolbarOriginal = TransferMarketAnalyzer.addToolbar;
-    TransferMarketAnalyzer.addToolbar = function addToolbarWithoutHistoryVisibleAnalysis() {
+    TransferMarketAnalyzer.addToolbar = function addToolbarWithWorkspace() {
         const result = addToolbarOriginal.apply(this, arguments);
-        if (this.isHistoryPage()) document.getElementById('slf-transfer-analyze-visible')?.remove();
         scheduleAdapt();
         return result;
     };
-    delete TransferMarketAnalyzer.analyzeHistoryVisibleRows;
 
-    const addForecastOriginal = TransferMarketAnalyzer.addPurchaseForecastPanel;
-    if (typeof addForecastOriginal === 'function') {
-        TransferMarketAnalyzer.addPurchaseForecastPanel = function addCompactPurchaseForecastPanel() {
-            const result = addForecastOriginal.apply(this, arguments);
-            scheduleAdapt();
-            return result;
-        };
+    // Idempotent adaptation on scanner mount/render (scanner loads before
+    // this module in bundle order, so its facade is already defined).
+    if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner) {
+        ['mount', 'render'].forEach(method => {
+            const original = TransferCandidateScanner[method];
+            if (typeof original !== 'function' || original.__slfWorkspaceWrapped) return;
+            const wrapped = function wrappedWithWorkspace() {
+                const result = original.apply(this, arguments);
+                scheduleAdapt();
+                return result;
+            };
+            wrapped.__slfWorkspaceWrapped = true;
+            TransferCandidateScanner[method] = wrapped;
+        });
     }
 
     if (!window.__slfTransferWorkspaceObserverInstalled) {
         window.__slfTransferWorkspaceObserverInstalled = true;
         const install = () => {
-            const root = document.querySelector('.content-ui__wrapper') || document.body;
-            if (root && window.MutationObserver) new MutationObserver(scheduleAdapt).observe(root, { childList: true, subtree: true });
+            const root = document.querySelector('.content-ui__wrapper');
+            if (root && window.MutationObserver && !workspaceObserver) {
+                workspaceObserver = new MutationObserver(scheduleAdapt);
+                workspaceObserver.observe(root, { childList: true, subtree: true });
+            }
             scheduleAdapt();
         };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true });
@@ -28617,7 +26302,7 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
         setTimeout(scheduleAdapt, 2200);
     }
 }
-// <<< src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js
+// <<< src/modules/transfer-analyzer/transfer-workspace.js
 
 
 // >>> src/modules/team-management/training-reference-guide.js
@@ -33320,6 +31005,7 @@ const App = {
         // В 4.4.4 при удалении Team4 Analyzer этот вызов был случайно потерян,
         // поэтому панель на transfers.php не монтировалась.
         TransferMarketAnalyzer.start();
+        if (typeof TransferCandidateScanner !== 'undefined') { try { TransferCandidateScanner.start(); } catch (error) { console.warn('[SLF] transfer-candidate-scanner failed; continuing startup', error); } }
 
         // 2026-12-09 (#495): weekly form training disabled by owner decision — the site form on the main page is sufficient.
         // Kept for reference; do not start. See specs/495-disable-weekly-form-training/.
@@ -33354,15 +31040,15 @@ App.start();
 
     // BEGIN SLF FINAL RUNTIME VERSION EXPORT
     var SLF_VERSION_INFO = {
-        version: '4.4.404',
-        scriptVersion: '4.4.404',
+        version: '4.4.414',
+        scriptVersion: '4.4.414',
         releaseChannel: 'github-tampermonkey',
         updateURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.meta.js',
         downloadURL: 'https://raw.githubusercontent.com/MostDef2000/SLF/release/releases/latest.user.js'
     };
     var SLF_RUNTIME_TARGET = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     SLF_RUNTIME_TARGET.SLF = Object.assign({}, SLF_RUNTIME_TARGET.SLF || {}, {
-        scriptVersion: '4.4.404',
+        scriptVersion: '4.4.414',
         versionInfo: SLF_VERSION_INFO
     });
     // END SLF FINAL RUNTIME VERSION EXPORT
