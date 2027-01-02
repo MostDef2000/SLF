@@ -1503,3 +1503,59 @@ test('fetchDesktopObservation: a throwing DOM team-id capture is classified inva
     );
     assert.equal(fetchCalls, 0, 'a failed DOM team-id capture must not reach the network');
 });
+
+// #523: the shared generation starts at zero and the fresh advisor transaction
+// increments it before preflight, invalidating the previous action generation.
+test('UI #523 generation initializes and fresh request increments it', async () => {
+    const run = createUiRealm();
+    assert.equal(run.internals.ensureRecommendationGeneration(), 0);
+    const answer = await run.internals.requestLlmSecondOpinionFresh({ mode: 'button', gameId: 'g-1' });
+    assert.equal(answer && answer.available, true);
+    assert.equal(run.context.STATE.recommendationGeneration, 1);
+});
+
+// #523: an advisor response that arrives after the rule token was applied is
+// dropped. The pre-request thinking placeholder may remain, but the late model
+// answer itself must never be mounted.
+test('UI #523 late advisor answer after application is dropped', async () => {
+    const run = createUiRealm();
+    let resolveAdvisor = null;
+    run.context.Api.postJson = (collection, payload) => {
+        if (collection === 'advisor') {
+            run.order.push('advisor');
+            run.advisorCalls.push({ collection, payload });
+            return new Promise(resolve => {
+                resolveAdvisor = () => resolve({
+                    available: true,
+                    adviceId: 'late-advice',
+                    preset: 'Emery_BalancedBase_v11',
+                    presetLabel: 'Emery Balanced Base',
+                    confidence: 'medium',
+                    reason: 'late-model-reason',
+                    model: 'test-model',
+                    latencyMs: 1200
+                });
+            });
+        }
+        return Promise.resolve({});
+    };
+
+    const pending = run.internals.requestLlmSecondOpinionFresh({ mode: 'button', gameId: 'g-1' });
+    for (let i = 0; i < 20 && !resolveAdvisor; i += 1) {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.ok(resolveAdvisor, 'advisor request reached the pending mock');
+    run.context.STATE.finalTacticRecommendation = {
+        token: 'late-token', generation: run.context.STATE.recommendationGeneration
+    };
+    run.context.STATE.finalTacticApplyToken = 'late-token';
+    run.context.STATE.finalTacticApplyStatus = 'applied';
+    resolveAdvisor();
+    const answer = await pending;
+    assert.equal(answer, null, 'late answer is not returned as a fresh answer');
+    const mountedAnswers = (run.answerPanel.children || []).filter(node =>
+        node && !node.removed && node.id === 'slf-llm-second-opinion-answer');
+    assert.equal(mountedAnswers.some(node => String(node.html || '').includes('late-model-reason')), false,
+        'late model answer is not mounted');
+    assert.ok(run.logs.some(line => line.includes('поздно')), 'late-answer drop is logged');
+});

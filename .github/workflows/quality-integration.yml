@@ -122,6 +122,7 @@ jobs:
           node --check tools/test-dave56-etalon-apply-contract.mjs
           node --check tools/test-dave56-etalon-panel.mjs
           node --check tools/test-final-tactic-merge.mjs
+          node --check tools/test-tactic-mismatch.mjs
           node --check tools/test-tactic-dropdown-mount.mjs
           node --check tools/test-loan-limit-fm2026.mjs
           node --check tools/test-boot-continuation.mjs
@@ -188,6 +189,7 @@ jobs:
           node tools/test-dave56-etalon-apply-contract.mjs
           node tools/test-dave56-etalon-panel.mjs
           node tools/test-final-tactic-merge.mjs
+          node tools/test-tactic-mismatch.mjs
           node tools/test-tactic-dropdown-mount.mjs
           node tools/test-loan-limit-fm2026.mjs
           node tools/test-boot-continuation.mjs

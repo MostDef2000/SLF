@@ -125,7 +125,7 @@
         if ((c.scoreState === 'losing' && c.minute >= 45) || c.attackNeed >= 38) return win('controlled_chase');
         blocked('controlled_chase', 'погоня не подтверждена (счёт/минута/потребность в голе)');
         const strengthGap = Number(c.strengthGap ?? c.myStrengthGap ?? 0);
-        if (c.transitionThreat || (Number.isFinite(strengthGap) && strengthGap <= -8) || has(c, 'opponent_stronger')) return win('pressure_escape');
+        if (c.transitionThreat || (Number.isFinite(strengthGap) && strengthGap <= -8 && c.openingMismatchCandidate !== true) || has(c, 'opponent_stronger')) return win('pressure_escape');
         blocked('pressure_escape', 'угроза переходов или силовое отставание не подтверждены');
         return win('default_start');
     }
@@ -310,6 +310,17 @@
     engine.run = function runTacticalSuiteV11(snapshot, context = {}) {
         const result = originalRun(snapshot, context) || {};
         const mergedContext = Object.assign({}, result?.moment?.context || {}, context);
+        // #523: equal-strength passive opening candidate — the ONLY context
+        // allowed to skip the numeric-gap pressure_escape fallback below and
+        // reach default_start. Computed by the shared pure helper (no
+        // duplicated logic); slight advantage never sets the flag.
+        try {
+            const mismatchModel = typeof window !== 'undefined' ? window.SLFTacticMismatchModel : null;
+            if (mismatchModel && typeof mismatchModel.equalGapException === 'function'
+                && mismatchModel.equalGapException(snapshot, mergedContext)) {
+                mergedContext.openingMismatchCandidate = true;
+            }
+        } catch (_) { /* the flag is advisory for classification only */ }
         const selected = choose(mergedContext, snapshot);
         result.schema = SCHEMA;
         result.situationKey = selected.situation;

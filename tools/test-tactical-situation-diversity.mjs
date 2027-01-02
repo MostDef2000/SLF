@@ -52,6 +52,7 @@ context.window.SLFCurrentActionHintEngine={
 context.globalThis=context;
 vm.createContext(context);
 vm.runInContext(source('src/modules/tactics-presets/active-preset-registry.js'),context,{filename:'active-preset-registry.js'});
+vm.runInContext(source('src/modules/strategy-data-recommendations/tactic-mismatch-model.js'),context,{filename:'tactic-mismatch-model.js'});
 vm.runInContext(source('src/modules/tactics-presets/tactic-preset-direction-policy.js'),context,{filename:'tactic-preset-direction-policy.js'});
 const registry=context.window.SLFActivePresetRegistry;
 const policy=context.window.SLFTacticDirectionPolicy;
@@ -330,5 +331,34 @@ assert.match(aliasOut,/coach preset alias migration: OK/,'old saved v10 names re
 
 const syncOut=execFileSync(process.execPath,['tools/sync-active-preset-inventory.mjs','--check'],{cwd:fileURLToPath(root),encoding:'utf8'});
 assert.match(syncOut,/ok: .*active-preset-inventory-v3\.json in sync/,'active-preset inventory must be in sync with the registry');
+
+// #523: the shared equal-only opening exception changes classification only
+// for an owned, live, passive draw in the opening window.
+const openingDefault = {
+ def_line:'2',press_line:'2',def_width:'1',press_intense:'2',
+ build_type:'2',build_temp:'1',build_long:'1',build_fast:'1',style:'3',
+ pass_risk:'2',dribble:'1',cross:'1',corner:'1',shot:'1',priority:[]
+};
+function openingDecision({minute=12,current=openingDefault,ownership='own',gap=-41,mode='equal',bucket='near_equal'}={}){
+ const snapshot={gameId:'opening',status:'live',matchOwnership:ownership,currentTactic:JSON.parse(JSON.stringify(current)),tacticTelemetry:{}};
+ const context={minute,scoreState:'draw',score:{state:'draw'},strengthGap:gap,
+  strengthContext:{known:true,mode,bucket,strengthGap:gap},attackNeed:20,myBad:10,lowBadActions:true,signals:[]};
+ const decision=engine.run(snapshot,context);
+ return {snapshot,context,decision};
+}
+{
+ const equal=openingDecision();
+ assert.equal(equal.decision.situationKey,'default_start','equal passive opening reaches default_start');
+ assert.equal(equal.decision.classifiedSituation,'default_start');
+ const late=openingDecision({minute:20});
+ assert.equal(late.decision.situationKey,'pressure_escape','equal outside opening keeps pressure_escape');
+ const nonPassive=openingDecision({current:{...openingDefault,build_temp:'2'}});
+ assert.equal(nonPassive.decision.situationKey,'pressure_escape','non-passive opening keeps pressure_escape');
+ const foreign=openingDecision({ownership:'foreign'});
+ assert.equal(foreign.decision.situationKey,'pressure_escape','foreign opening keeps pressure_escape');
+ const slight=openingDecision({gap:150,mode:'advantage',bucket:'slight_advantage'});
+ assert.equal(slight.decision.situationKey,'default_start','slight advantage does not trigger the negative-gap fallback');
+ assert.equal(context.window.SLFTacticMismatchModel.equalGapException(slight.snapshot,slight.context),false,'slight advantage never sets the equal-only flag');
+}
 
 console.log('tactical suite v12 fixed lineup + Tactical Lab v1 P03 validation contracts: OK');

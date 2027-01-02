@@ -377,6 +377,226 @@
         return delta.map(item => `${FINAL_CONTROL_LABELS[item.key] || item.key} ${item.from ?? '?'}→${item.to}`).join(' · ');
     }
 
+    // #523: shared request generation. Every fresh advisor request bumps it
+    // and invalidates the previous generation's actions (rule slot + all
+    // apply buttons); a late response whose generation no longer matches is
+    // dropped instead of resurrecting an apply control.
+    function ensureRecommendationGeneration() {
+        if (typeof STATE === 'undefined' || !STATE) return 0;
+        if (typeof STATE.recommendationGeneration !== 'number' || !Number.isFinite(STATE.recommendationGeneration)) {
+            STATE.recommendationGeneration = 0;
+        }
+        return STATE.recommendationGeneration;
+    }
+
+    // #523: token-wide button collection. Both rule surfaces share
+    // data-token; every lifecycle transition updates ALL same-token buttons.
+    // The clicked button is always included (test harnesses use detached
+    // fake buttons that querySelectorAll cannot see).
+    function recommendationButtonsForToken(token, extraBtn) {
+        const out = [];
+        const seen = new Set();
+        const push = btn => { if (btn && !seen.has(btn)) { seen.add(btn); out.push(btn); } };
+        if (extraBtn) push(extraBtn);
+        if (typeof document !== 'undefined' && document) {
+            for (const id of ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn']) {
+                try { push(document.getElementById(id)); } catch (_) { /* stub DOM */ }
+            }
+            try {
+                if (token && typeof document.querySelectorAll === 'function') {
+                    const safeToken = String(token).replace(/["\\]/g, '');
+                    document.querySelectorAll(`[data-token="${safeToken}"]`).forEach(push);
+                }
+            } catch (_) { /* stub DOM */ }
+        }
+        if (!token) return out;
+        return out.filter(btn => !btn.dataset || !btn.dataset.token || String(btn.dataset.token) === String(token));
+    }
+
+    function setRecommendationButtonsState(token, text, disabled, extraBtn) {
+        for (const btn of recommendationButtonsForToken(token, extraBtn)) {
+            if (text !== null && text !== undefined) btn.textContent = text;
+            if (disabled !== null && disabled !== undefined) btn.disabled = disabled;
+        }
+    }
+
+    function disableLlmAnswerButtons() {
+        if (typeof document === 'undefined' || !document) return;
+        for (const id of ['slf-llm-apply-btn', 'slf-llm-apply-adjust']) {
+            try { const node = document.getElementById(id); if (node) node.disabled = true; } catch (_) { /* stub DOM */ }
+        }
+        try {
+            if (typeof document.querySelectorAll === 'function') {
+                document.querySelectorAll('#slf-llm-apply-btn, #slf-llm-apply-adjust')
+                    .forEach(node => { node.disabled = true; });
+            }
+        } catch (_) { /* stub DOM */ }
+    }
+
+    function findRuleRecommendationSlot(panel) {
+        if (typeof document !== 'undefined' && document) {
+            try {
+                const node = document.getElementById('slf-rule-recommendation-slot');
+                if (node) return node;
+            } catch (_) { /* stub DOM */ }
+        }
+        let host = panel || null;
+        if (!host && typeof document !== 'undefined' && document) {
+            try { host = document.getElementById('slf-parser-recommendation'); } catch (_) { host = null; }
+        }
+        const children = host && host.children ? Array.from(host.children) : [];
+        return children.find(node => node && node.id === 'slf-rule-recommendation-slot') || null;
+    }
+
+    function clearRuleRecommendationSlot() {
+        try {
+            const slot = findRuleRecommendationSlot();
+            if (slot && typeof slot.remove === 'function') slot.remove();
+        } catch (_) { /* slot cleanup is best-effort */ }
+    }
+
+    // #523 A1: mount the preflight-built rule hint into its own slot sibling
+    // inside #slf-parser-recommendation. Only the slot node is replaced —
+    // answer/chat nodes are never touched.
+    function mountRuleRecommendationSlot(html) {
+        if (typeof document === 'undefined' || !document || !html) return false;
+        const panel = document.getElementById('slf-parser-recommendation');
+        if (!panel) return false;
+        const slot = document.createElement('div');
+        slot.id = 'slf-rule-recommendation-slot';
+        slot.innerHTML = html;
+        const existing = findRuleRecommendationSlot(panel);
+        // #523 CO5 (F1): RecommendationEngine.update() can leave a block with
+        // #slf-final-tactic-apply-btn as a direct panel child; mounting the
+        // slot (same block html) would duplicate that id. Remove any other
+        // direct child carrying the final apply button, preserving the LLM
+        // answer/chat/lab nodes and the old slot (handled below).
+        try {
+            const preservedIds = ['slf-llm-second-opinion-answer', 'slf-llm-chat', 'slf-tactical-lab-panel'];
+            const children = panel.children ? Array.from(panel.children) : [];
+            for (const child of children) {
+                if (!child || child === existing || child === slot) continue;
+                if (preservedIds.includes(child.id)) continue;
+                let carriesFinalButton = child.id === 'slf-final-tactic-apply-btn';
+                if (!carriesFinalButton) {
+                    try {
+                        carriesFinalButton = !!(child.querySelector
+                            && child.querySelector('#slf-final-tactic-apply-btn'));
+                    } catch (_) { carriesFinalButton = false; }
+                }
+                if (!carriesFinalButton) {
+                    try {
+                        carriesFinalButton = String(child.innerHTML || child.html || '')
+                            .includes('slf-final-tactic-apply-btn');
+                    } catch (_) { carriesFinalButton = false; }
+                }
+                if (!carriesFinalButton) continue;
+                try {
+                    if (typeof child.remove === 'function') child.remove();
+                    else if (typeof panel.removeChild === 'function') panel.removeChild(child);
+                } catch (_) { /* defensive: stub DOMs may lack removal */ }
+            }
+        } catch (_) { /* defensive: never block the slot mount */ }
+        try {
+            if (existing && existing !== slot && typeof panel.replaceChild === 'function'
+                && existing.parentElement === panel) {
+                panel.replaceChild(slot, existing);
+            } else if (existing && typeof existing.remove === 'function') {
+                existing.remove();
+                panel.appendChild(slot);
+            } else {
+                panel.appendChild(slot);
+            }
+        } catch (_) {
+            try { panel.appendChild(slot); } catch (__) { return false; }
+        }
+        return true;
+    }
+
+    function disablePreviousRecommendationActions() {
+        clearRuleRecommendationSlot();
+        if (typeof document === 'undefined' || !document) return;
+        const ids = ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn', 'slf-llm-apply-btn', 'slf-llm-apply-adjust'];
+        for (const id of ids) {
+            try { const node = document.getElementById(id); if (node) node.disabled = true; } catch (_) { /* stub DOM */ }
+        }
+        try {
+            if (typeof document.querySelectorAll === 'function') {
+                document.querySelectorAll('#slf-final-tactic-apply-btn, #slf-rule-recommend-apply-btn, #slf-llm-apply-btn, #slf-llm-apply-adjust')
+                    .forEach(node => { node.disabled = true; });
+            }
+        } catch (_) { /* stub DOM */ }
+    }
+
+    // #523: cheap reliable ownership recheck at apply/mount time. A freshly
+    // built snapshot is authoritative when available; otherwise fall back to
+    // the stored last snapshot, then to the ownership recorded on the
+    // recommendation itself. A null build is not evidence of foreignness.
+    function snapshotIsForeignForRec(rec) {
+        try {
+            if (typeof SnapshotEngine !== 'undefined' && SnapshotEngine && typeof SnapshotEngine.build === 'function') {
+                const fresh = normalizeForeignSnapshot(SnapshotEngine.build());
+                if (fresh && typeof fresh === 'object') return fresh.matchOwnership === 'foreign';
+            }
+        } catch (_) { /* fall through to stored snapshot */ }
+        const stored = (typeof STATE !== 'undefined' && STATE && STATE.lastRecommendationSnapshot) || null;
+        if (stored && typeof stored === 'object') return stored.matchOwnership === 'foreign';
+        return !!(rec && rec.foreign === true);
+    }
+
+    // #523 A3: fail-closed stale check before ANY rule apply. Returns a
+    // reason string, or null when the apply may proceed.
+    function finalTacticStaleReason(btn, rec) {
+        if (!rec || !btn || !btn.dataset || btn.dataset.token !== rec.token) return 'token';
+        const generation = ensureRecommendationGeneration();
+        if (String(rec.generation) !== String(generation)) return 'generation';
+        if (btn.dataset.generation !== undefined && btn.dataset.generation !== null
+            && String(btn.dataset.generation) !== String(generation)) return 'generation';
+        if (rec.gameId && currentMatchId() !== String(rec.gameId)) return 'game';
+        if (rec.controlsSignature !== undefined && rec.controlsSignature !== null
+            && llmControlsSignature(safeGetCurrentTactic()) !== rec.controlsSignature) return 'controls';
+        if (snapshotIsForeignForRec(rec)) return 'foreign';
+        if (typeof STATE !== 'undefined' && STATE && STATE.finalTacticApplyToken === rec.token
+            && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'failed_unverified')) {
+            return 'status';
+        }
+        return null;
+    }
+
+    // #523 A2: the ruleAction for the LLM answer's local apply button — only
+    // for an owned actionable mismatch whose token is still idle/valid.
+    function buildRuleAction(snapshot) {
+        if (typeof STATE === 'undefined' || !STATE) return null;
+        const rec = STATE.finalTacticRecommendation;
+        const mismatch = snapshot && snapshot.ruleDecision ? snapshot.ruleDecision.tacticMismatch : null;
+        if (!rec || !mismatch || typeof mismatch.message !== 'string' || !mismatch.message) return null;
+        if (snapshot.matchOwnership === 'foreign') return null;
+        if (String(rec.generation) !== String(ensureRecommendationGeneration())) return null;
+        if (STATE.finalTacticApplyToken === rec.token
+            && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'applying'
+                || STATE.finalTacticApplyStatus === 'failed_unverified')) return null;
+        if (rec.gameId && currentMatchId() && currentMatchId() !== String(rec.gameId)) return null;
+        if (rec.controlsSignature !== undefined && rec.controlsSignature !== null
+            && llmControlsSignature(safeGetCurrentTactic()) !== rec.controlsSignature) return null;
+        if (snapshotIsForeignForRec(rec)) return null;
+        return { token: rec.token, generation: rec.generation, message: mismatch.message };
+    }
+
+    function invalidateRuleRecommendationButtons() {
+        const rec = (typeof STATE !== 'undefined' && STATE) ? STATE.finalTacticRecommendation : null;
+        if (rec && rec.token) {
+            setRecommendationButtonsState(rec.token, 'Применено ✓', true, null);
+            return;
+        }
+        if (typeof document === 'undefined' || !document) return;
+        for (const id of ['slf-final-tactic-apply-btn', 'slf-rule-recommend-apply-btn']) {
+            try {
+                const node = document.getElementById(id);
+                if (node) { node.disabled = true; node.textContent = 'Применено ✓'; }
+            } catch (_) { /* stub DOM */ }
+        }
+    }
+
     function finalTacticRenderState(snapshot, rec) {
         const vector = finalTacticApplyVector(rec);
         if (!vector) return null;
@@ -394,6 +614,13 @@
         if (typeof STATE !== 'undefined' && STATE?.tacticControlBridgeApplyInProgress) {
             return { status: 'idle', label: 'Применить', disabled: true, title: 'Идёт применение тактики — подождите' };
         }
+        // #523: an unverified-rollback lock for THIS token keeps the rebuilt
+        // button disabled; a fresh token (new render) replaces the lock.
+        if (typeof STATE !== 'undefined' && STATE && STATE.finalTacticApplyStatus === 'failed_unverified'
+            && STATE.finalTacticApplyToken && STATE.finalTacticRecommendation
+            && STATE.finalTacticApplyToken === STATE.finalTacticRecommendation.token) {
+            return { status: 'failed_unverified', label: '⚠ Откат не подтверждён', disabled: true, title: 'Откат не подтверждён — обновите подсказку' };
+        }
         return { status: 'idle', label: 'Применить', disabled: false, title: 'Применить итоговую рекомендацию одним кликом' };
     }
 
@@ -409,7 +636,10 @@
             vector,
             source: String(rec.source || ''),
             ids: Array.isArray(rec.etalonIds) ? rec.etalonIds.filter(Boolean).slice() : [],
-            gameId: snapshot?.gameId ?? null,
+            gameId: String(snapshot?.gameId || ''),
+            generation: ensureRecommendationGeneration(),
+            controlsSignature: llmControlsSignature(safeGetCurrentTactic()),
+            foreign: snapshot?.matchOwnership === 'foreign',
             minute: snapshot?.minute ?? snapshot?.effectiveMinute ?? null,
             ts: Date.now()
         };
@@ -545,7 +775,12 @@
 
             const state = finalTacticRenderState(snapshot, rec);
             if (typeof STATE !== 'undefined' && STATE) {
-                STATE.finalTacticApplyStatus = state?.status === 'already_applied' ? 'already_applied' : 'idle';
+                STATE.finalTacticApplyStatus = state?.status === 'already_applied'
+                    ? 'already_applied'
+                    : (state?.status === 'failed_unverified' ? 'failed_unverified' : 'idle');
+                if (STATE.finalTacticApplyStatus !== 'failed_unverified') {
+                    STATE.finalTacticApplyToken = recommendation.token;
+                }
             }
 
             const title = '<b style="color:#75ff75;">Рекомендация:</b> ';
@@ -559,7 +794,7 @@
             const btnStyle = 'padding:4px 8px;background:#345;color:#fff;border:1px solid #79a;'
                 + 'border-radius:3px;cursor:pointer;margin-top:5px;'
                 + (state?.disabled ? 'opacity:.55;cursor:not-allowed;' : '');
-            const button = `<button id="slf-final-tactic-apply-btn" type="button" data-token="${etalonEscape(recommendation.token)}"`
+            const button = `<button id="slf-final-tactic-apply-btn" type="button" data-token="${etalonEscape(recommendation.token)}" data-generation="${etalonEscape(recommendation.generation)}"`
                 + ` title="${etalonEscape(state?.title || '')}"`
                 + `${state?.disabled ? ' disabled' : ''} style="${btnStyle}">${etalonEscape(state?.label || 'Применить')}</button>`;
 
@@ -574,8 +809,14 @@
                 + `${extras.decisionHtml || ''}${extras.candidateHtml || ''}`
                 + finalTacticHintsHtml(snapshot, rec);
 
+            // #523: the mismatch verdict rides ABOVE the Δ line, prominent.
+            // No mismatch → empty string, markup stays byte-identical.
+            const mismatchMessage = (typeof snapshot?.ruleDecision?.tacticMismatch?.message === 'string'
+                && snapshot.ruleDecision.tacticMismatch.message)
+                ? snapshot.ruleDecision.tacticMismatch.message : '';
             return `<div style="line-height:1.4;margin-top:5px;border-top:1px solid #333;padding-top:5px;">`
                 + `${title}${etalonEscape(buildFinalTacticTitle(rec))}`
+                + `${mismatchMessage ? `<div style="color:#ffd76a;font-weight:bold;">${etalonEscape(mismatchMessage)}</div>` : ''}`
                 + `${delta ? `<div>Δ: ${etalonEscape(delta)}</div>` : ''}`
                 + `${button}${finalTacticMoreDetailsHtml(moreRows)}</div>`;
         } catch (_) {
@@ -587,7 +828,10 @@
         if (typeof STATE === 'undefined' || !STATE) return;
         const rec = STATE.finalTacticRecommendation;
 
-        if (!rec || !btn || btn.dataset.token !== rec.token) {
+        // #523 A3/A4: fail-closed stale recheck (token, generation, game,
+        // controls incl. priority, ownership, terminal status) before ANY
+        // bridge call. The clicked button is disabled and logged honestly.
+        if (finalTacticStaleReason(btn, rec)) {
             if (btn) {
                 btn.disabled = true;
                 btn.textContent = 'Данные устарели — ↻ Подсказка';
@@ -602,10 +846,11 @@
 
         // The merged vector carries all 14 controls + priority; the source
         // names the etalon ids and the base preset/current tactic.
+        const token = rec.token;
         const source = rec.source;
         STATE.finalTacticApplyStatus = 'applying';
-        btn.disabled = true;
-        btn.textContent = 'Применяю…';
+        STATE.finalTacticApplyToken = token;
+        setRecommendationButtonsState(token, 'Применяю…', true, btn);
 
         let result = null;
         try {
@@ -616,20 +861,22 @@
         }
 
         const reenableAfterRollbackNote = () => {
-            // Keep the rollback notice visible for 5s, then restore the idle button.
+            // Keep the rollback notice visible for 5s, then restore the idle
+            // buttons token-wide if this token is still the current one.
             setTimeout(() => {
-                if (STATE.finalTacticApplyStatus === 'failed_rolled_back' && btn.isConnected
-                    && btn.dataset.token === (STATE.finalTacticRecommendation?.token || null)) {
-                    btn.disabled = false;
-                    btn.textContent = 'Применить';
+                if (STATE.finalTacticApplyStatus === 'failed_rolled_back'
+                    && STATE.finalTacticRecommendation?.token === token) {
+                    setRecommendationButtonsState(token, 'Применить', false, btn);
                 }
             }, 5000);
         };
 
         if (result?.ok && !result.failures?.length && !result.mismatches?.length) {
             STATE.finalTacticApplyStatus = 'applied';
-            btn.textContent = 'Применено ✓';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применено ✓', true, btn);
+            // #523: the sibling LLM action is invalidated by a rule apply.
+            disableLlmAnswerButtons();
             UI.addParserLog('Рекомендация применена (readback подтверждён)');
             UI.updateParserStatus('Рекомендация применена (readback подтверждён)');
             return;
@@ -642,8 +889,8 @@
         if (reason === 'preflight_failed') {
             // Nothing was changed — allow an immediate retry.
             STATE.finalTacticApplyStatus = 'failed_rolled_back';
-            btn.disabled = false;
-            btn.textContent = 'Применить';
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применить', false, btn);
             UI.addParserLog(`Не удалось: нет элементов ${failureKeys || '?'} — ничего не менялось`);
             UI.updateParserStatus('Рекомендация: предпроверка не пройдена, ничего не менялось');
             return;
@@ -652,8 +899,8 @@
         if (reason === 'post_apply_rolled_back' || reason === 'exception_rolled_back'
             || applicationStatus === 'apply_failed_rolled_back') {
             STATE.finalTacticApplyStatus = 'failed_rolled_back';
-            btn.textContent = 'Отклонено — откачено';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Отклонено — откачено', true, btn);
             UI.addParserLog('Изменение отклонено страницей, тактика откачена');
             UI.updateParserStatus('Изменение отклонено страницей, тактика откачена');
             reenableAfterRollbackNote();
@@ -661,10 +908,11 @@
         }
 
         if (reason === 'rollback_unverified' || applicationStatus === 'apply_failed_unverified') {
-            // Unsafe state: keep the button disabled until a fresh hint render.
+            // Unsafe state: keep ALL same-token buttons disabled until a
+            // fresh recommendation generation/token replaces them.
             STATE.finalTacticApplyStatus = 'failed_unverified';
-            btn.textContent = '⚠ Откат не подтверждён';
-            btn.disabled = true;
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, '⚠ Откат не подтверждён', true, btn);
             UI.addParserLog('⚠ Откат не подтверждён — проверьте тактику вручную');
             UI.updateParserStatus('⚠ Откат не подтверждён — проверьте тактику вручную');
             return;
@@ -672,15 +920,15 @@
 
         if (reason === 'apply_in_progress') {
             STATE.finalTacticApplyStatus = 'idle';
-            btn.disabled = false;
-            btn.textContent = 'Применить';
+            STATE.finalTacticApplyToken = token;
+            setRecommendationButtonsState(token, 'Применить', false, btn);
             UI.addParserLog('Рекомендация: применение тактики уже выполняется — попробуйте ещё раз');
             return;
         }
 
         STATE.finalTacticApplyStatus = 'failed_rolled_back';
-        btn.disabled = false;
-        btn.textContent = 'Применить';
+        STATE.finalTacticApplyToken = token;
+        setRecommendationButtonsState(token, 'Применить', false, btn);
         UI.addParserLog(`Рекомендация: применение не подтверждено (${reason})`);
         UI.updateParserStatus('Рекомендация: применение не подтверждено');
     }
@@ -690,8 +938,15 @@
         document.__slfFinalTacticApplyDelegation = true;
         document.addEventListener('click', event => {
             const btn = event?.target?.closest ? event.target.closest('#slf-final-tactic-apply-btn') : null;
-            if (!btn) return;
-            void applyFinalTactic(btn);
+            if (btn) {
+                void applyFinalTactic(btn);
+                return;
+            }
+            // #523 A2: the LLM answer's local rule button reuses the same
+            // token-bound apply path. Separate closest() call — harnesses
+            // mock exact selectors.
+            const ruleBtn = event?.target?.closest ? event.target.closest('#slf-rule-recommend-apply-btn') : null;
+            if (ruleBtn) void applyFinalTactic(ruleBtn);
         });
     }
 
@@ -955,6 +1210,20 @@
         const partial = settings.partial === true;
         // #471: the chat path marks its failures with a «Повторить» control.
         const chat = settings.chat === true;
+        // #523 A3: generation captured for this request (the fresh path bumps
+        // it before preflight and passes it down; direct callers capture the
+        // current generation). A late response whose generation moved on —
+        // or whose rule token was applied/applying/unverified-locked while
+        // the advisor was in flight — is dropped, never mounted.
+        const requestGeneration = (settings.generation !== undefined && settings.generation !== null)
+            ? settings.generation : ensureRecommendationGeneration();
+        const isLateAnswer = () => {
+            if (String(requestGeneration) !== String(ensureRecommendationGeneration())) return true;
+            const recNow = (typeof STATE !== 'undefined' && STATE) ? STATE.finalTacticRecommendation : null;
+            return !!(recNow && STATE.finalTacticApplyToken === recNow.token
+                && (STATE.finalTacticApplyStatus === 'applied' || STATE.finalTacticApplyStatus === 'applying'
+                    || STATE.finalTacticApplyStatus === 'failed_unverified'));
+        };
         const snapshot = freshSnapshot
             || (typeof STATE !== 'undefined' && STATE.lastRecommendationSnapshot)
             || null;
@@ -990,9 +1259,24 @@
                 payload,
                 partial
             });
-            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload }));
+            if (isLateAnswer()) {
+                UI.addParserLog('Совет LLM: ответ пришёл поздно (данные устарели) — не показан');
+                return null;
+            }
+            // #523 A2: local rule-apply button only for an owned actionable
+            // mismatch whose token is still idle/valid at mount time.
+            let ruleAction = buildRuleAction(snapshot);
+            if (!ruleAction && ruleDecision && ruleDecision.tacticMismatch) {
+                ruleAction = buildRuleAction(Object.assign({}, snapshot || {}, { ruleDecision }));
+            }
+            if (typeof STATE !== 'undefined' && STATE) STATE.llmAnswerGeneration = requestGeneration;
+            LLMSecondOpinion.mountAnswer(LLMSecondOpinion.renderAnswer(answer, { partial, payload, ruleAction, generation: requestGeneration }));
             return answer || null;
         } catch (error) {
+            if (isLateAnswer()) {
+                UI.addParserLog('Совет LLM: ответ пришёл поздно (данные устарели) — не показан');
+                return null;
+            }
             console.error('[SLF] LLM second opinion request failed', error);
             const errorHtml = LLMSecondOpinion.renderAnswer({
                 available: false,
@@ -1179,7 +1463,7 @@
         // Rules run on the fresh snapshot; the payload then reads the live
         // controls. If controls or the selected foreign side moved across the
         // checkpoint, rules and payload would describe different tactics/sides.
-        buildManualRecommendationHtml(snapshot);
+        const recommendationHtml = buildManualRecommendationHtml(snapshot);
         const partial = !snapshot.ruleDecision;
 
         const controlsAfter = llmControlsSignature(safeGetCurrentTactic());
@@ -1187,7 +1471,7 @@
         if (controlsAfter !== controlsBefore || targetAfter !== targetBefore) {
             throw slfMatchRefreshError('stale_tactic', 'tactics changed during refresh');
         }
-        return { snapshot, partial };
+        return { snapshot, partial, recommendationHtml };
     }
 
     let llmRefreshBusy = false;
@@ -1217,6 +1501,11 @@
 
         llmRefreshBusy = true;
         llmChatBusy = true;
+        // #523 A3: bump the shared generation BEFORE preflight and invalidate
+        // the previous generation's actions (rule slot + all apply buttons).
+        const requestGeneration = ensureRecommendationGeneration() + 1;
+        if (typeof STATE !== 'undefined' && STATE) STATE.recommendationGeneration = requestGeneration;
+        disablePreviousRecommendationActions();
         setLlmControlsBusy(true);
         renderLlmChatWindow(gameId);
         try {
@@ -1229,11 +1518,25 @@
                 return null;
             }
 
+            // #523 A1: mount the preflight-built rule hint into its slot
+            // right after preflight success (visible even if the advisor
+            // request later fails). Only for an owned actionable mismatch;
+            // otherwise ensure no stale slot remains. No second
+            // make/preflight/checkpoint/telemetry run.
+            if (preflight.snapshot?.ruleDecision?.tacticMismatch
+                && preflight.snapshot.ruleDecision.finalTactic?.vector
+                && preflight.snapshot.matchOwnership !== 'foreign') {
+                mountRuleRecommendationSlot(preflight.recommendationHtml);
+            } else {
+                clearRuleRecommendationSlot();
+            }
+
             // Separate stage: the advisor's own error classification (inside
             // requestLlmSecondOpinion) is preserved unchanged.
             const answer = await requestLlmSecondOpinion(preflight.snapshot, dialog, {
                 partial: preflight.partial,
-                chat
+                chat,
+                generation: requestGeneration
             });
             if (chat && answer && answer.available === true) {
                 const summary = typeof answer.reason === 'string' && answer.reason.trim()
@@ -1299,6 +1602,17 @@
         return requestLlmSecondOpinionFresh({ mode: 'retry', gameId, dialog });
     }
 
+    // #523 A3: an LLM answer button carries the generation of the request
+    // that mounted it. If the shared generation has moved on, the answer is
+    // stale — disable and log, never apply. Buttons without a generation
+    // (legacy/direct mounts) skip the check.
+    function llmBtnGenerationStale(btn) {
+        const gen = btn && btn.dataset ? btn.dataset.generation : undefined;
+        if (gen === undefined || gen === null || String(gen) === '') return false;
+        if (typeof STATE === 'undefined' || !STATE || typeof STATE.recommendationGeneration !== 'number') return false;
+        return String(gen) !== String(STATE.recommendationGeneration);
+    }
+
     // Ф2a (#441): one-click apply of the suggested preset. Runs ONLY on an
     // explicit click (event delegation below) — no timers, no auto-apply,
     // no auto-retry. Success = UI readback confirmed by applyPresetAsync;
@@ -1307,6 +1621,11 @@
         const presetId = (btn && btn.dataset && btn.dataset.slfLlmApplyPreset) || '';
         if (!presetId || typeof applyPresetAsync !== 'function') return;
         if (btn.dataset.slfApplyInFlight === '1') return;
+        if (llmBtnGenerationStale(btn)) {
+            btn.disabled = true;
+            UI.addParserLog('Данные устарели — обновите подсказку');
+            return;
+        }
         // #510: independent structural re-check at the click boundary (the
         // button data is not trusted on its own): the preset must belong to
         // the originating request's catalog and the active registry. A
@@ -1339,6 +1658,8 @@
         if (applied) {
             btn.disabled = true;
             btn.textContent = 'Применено ✓ (подтверждено в интерфейсе)';
+            // #523: the sibling rule recommendation is invalidated.
+            invalidateRuleRecommendationButtons();
             UI.addParserLog('Пресет из совета LLM применён (readback подтверждён)');
             if (adviceId) void reportLlmApplyEvent(adviceId, true);
             return;
@@ -1398,6 +1719,11 @@
     // and final-tactic applies use. Honest failure reporting, never success.
     async function applyLlmSuggestedAdjust(btn) {
         if (!btn || btn.dataset?.slfApplyInFlight === '1') return;
+        if (llmBtnGenerationStale(btn)) {
+            btn.disabled = true;
+            UI.addParserLog('Данные устарели — обновите подсказку');
+            return;
+        }
         const changes = parseLlmAdjustChanges(btn);
         if (!changes || !changes.length) {
             UI.addParserLog('Совет LLM: список изменений не прочитан — ничего не применено');
@@ -1443,6 +1769,8 @@
         if (result?.ok && !result.failures?.length && !result.mismatches?.length) {
             btn.disabled = true;
             btn.textContent = 'Применено ✓ (подтверждено в интерфейсе)';
+            // #523: the sibling rule recommendation is invalidated.
+            invalidateRuleRecommendationButtons();
             UI.addParserLog('Точечная подстройка из совета LLM применена (readback подтверждён)');
             if (adviceId) void reportLlmApplyEvent(adviceId, true);
             return;
@@ -1536,7 +1864,17 @@
             retryLlmChatTurn,
             llmDialogForGame,
             rememberLlmDialogTurn,
-            llmRefreshErrorText
+            llmRefreshErrorText,
+            // #523: lifecycle internals for the test harness (same seam).
+            applyFinalTactic,
+            finalTacticStaleReason,
+            buildRuleAction,
+            mountRuleRecommendationSlot,
+            clearRuleRecommendationSlot,
+            setRecommendationButtonsState,
+            invalidateRuleRecommendationButtons,
+            disablePreviousRecommendationActions,
+            ensureRecommendationGeneration
         };
     }
 })();

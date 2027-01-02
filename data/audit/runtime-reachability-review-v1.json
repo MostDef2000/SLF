@@ -477,6 +477,14 @@
       ]
     },
     {
+      "file": "src/modules/strategy-data-recommendations/tactic-mismatch-model.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Issue #523: pure live tactic-mismatch classifier (ruleDecision.tacticMismatch, slf_tactic_mismatch_v1); consumed by re-plan-engine.js (computeTacticMismatch) and tactic-preset-direction-policy.js (equalGapException); registered in src/app/bundle-order.json dependency audit (requires NativeTemplateMapping runtime, hostCapabilities window).",
+        "Active production module; the word 'legacy' appears only in the guards for legacy etalon scenarios s1–s6 (hasLegacyEtalonScenario / LEGACY_SCENARIO_IDS). Covered by tools/test-tactic-mismatch.mjs."
+      ]
+    },
+    {
       "file": "src/modules/strategy-data-recommendations/re-plan-engine.js",
       "classification": "ACTIVE",
       "evidence": [

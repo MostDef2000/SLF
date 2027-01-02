@@ -101,6 +101,17 @@ MAX_ATTACK_MISSING_CHARS = 60
 ATTACK_CANON_STATUSES = ("matched", "ambiguous", "missing_inputs", "no_match")
 ATTACK_CANON_IDS = ("equal_start", "opp_high_defense", "opp_bus", "need_goal_late", "protect_lead")
 ATTACK_CANON_KEYS = ("pass_risk", "dribble", "cross", "corner", "shot")
+# #523: live tactic-mismatch verdict (CO1 classifier), advisory context only.
+TACTIC_MISMATCH_REASONS = ("passive_opening", "passive_chasing", "reckless_protection")
+TACTIC_MISMATCH_STRENGTH_MODES = ("equal", "advantage", "disadvantage", "unknown")
+TACTIC_MISMATCH_KEYS = ("reason", "strengthMode", "targetPresetId", "targetVector", "changedControls")
+TACTIC_MISMATCH_CONTROL_KEYS = (
+    "def_line", "press_line", "def_width", "press_intense",
+    "build_type", "build_temp", "build_long", "build_fast",
+    "style", "pass_risk", "dribble", "cross", "corner", "shot",
+)
+MAX_TACTIC_MISMATCH_PRESET_CHARS = 100
+MAX_TACTIC_MISMATCH_CHANGED = 15
 # The five manual settings carried by a canon vector. #510: the canon is
 # advisory context only; these values are reference data for the prompt,
 # never an action veto over the model's answer.
@@ -561,6 +572,95 @@ def _clean_attack_canon_reference(raw):
     }
 
 
+def _clean_tactic_mismatch(raw):
+    """Clean the #523 tactic-mismatch channel or raise AdvisorValidationError.
+
+    Fail-closed like _clean_canon_reference: exactly the five bounded keys,
+    enum reason/strengthMode, a complete 14-control target vector in domain
+    plus a unique-direction priority list, and a bounded changedControls
+    list. Returns None when the field is absent (legacy prompt unchanged).
+    Advisory context only — it never vetoes the model's action.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise AdvisorValidationError("tacticMismatch must be an object or null")
+    for key in raw:
+        if key not in TACTIC_MISMATCH_KEYS:
+            raise AdvisorValidationError(f"tacticMismatch has unknown key {key}")
+    for key in TACTIC_MISMATCH_KEYS:
+        if key not in raw:
+            raise AdvisorValidationError(f"tacticMismatch must carry {key}")
+
+    reason = raw.get("reason")
+    if not isinstance(reason, str) or reason not in TACTIC_MISMATCH_REASONS:
+        raise AdvisorValidationError(
+            "tacticMismatch.reason must be one of " + ", ".join(TACTIC_MISMATCH_REASONS))
+    strength_mode = raw.get("strengthMode")
+    if not isinstance(strength_mode, str) or strength_mode not in TACTIC_MISMATCH_STRENGTH_MODES:
+        raise AdvisorValidationError(
+            "tacticMismatch.strengthMode must be one of "
+            + ", ".join(TACTIC_MISMATCH_STRENGTH_MODES))
+
+    preset_id = raw.get("targetPresetId")
+    if not isinstance(preset_id, str):
+        raise AdvisorValidationError("tacticMismatch.targetPresetId must be a string")
+    preset_id = preset_id.strip()
+    if not preset_id or len(preset_id) > MAX_TACTIC_MISMATCH_PRESET_CHARS:
+        raise AdvisorValidationError(
+            f"tacticMismatch.targetPresetId must be 1..{MAX_TACTIC_MISMATCH_PRESET_CHARS} chars")
+    if any(ord(char) < 32 or ord(char) == 127 for char in preset_id):
+        raise AdvisorValidationError("tacticMismatch.targetPresetId must be printable without newlines")
+
+    vector_raw = raw.get("targetVector")
+    if not isinstance(vector_raw, dict):
+        raise AdvisorValidationError("tacticMismatch.targetVector must be an object")
+    for key in vector_raw:
+        if key not in TACTIC_MISMATCH_CONTROL_KEYS and key != "priority":
+            raise AdvisorValidationError(f"tacticMismatch.targetVector has unknown key {key}")
+    vector = {}
+    for key in TACTIC_MISMATCH_CONTROL_KEYS:
+        if key not in vector_raw:
+            raise AdvisorValidationError(f"tacticMismatch.targetVector must carry {key}")
+        if not _valid_control_value(key, vector_raw.get(key)):
+            raise AdvisorValidationError(f"tacticMismatch.targetVector.{key} is out of range")
+        vector[key] = vector_raw[key].strip()
+    priority_raw = vector_raw.get("priority")
+    if not isinstance(priority_raw, list):
+        raise AdvisorValidationError("tacticMismatch.targetVector.priority must be a list")
+    priority = []
+    for direction in priority_raw:
+        if direction not in PRIORITY_DIRECTIONS or direction in priority:
+            raise AdvisorValidationError(
+                "tacticMismatch.targetVector.priority entries must be unique left/center/right")
+        priority.append(direction)
+    vector["priority"] = priority
+
+    changed_raw = raw.get("changedControls")
+    if not isinstance(changed_raw, list):
+        raise AdvisorValidationError("tacticMismatch.changedControls must be a list")
+    if not changed_raw:
+        raise AdvisorValidationError("tacticMismatch.changedControls must be a non-empty list")
+    if len(changed_raw) > MAX_TACTIC_MISMATCH_CHANGED:
+        raise AdvisorValidationError(
+            f"tacticMismatch.changedControls must have at most {MAX_TACTIC_MISMATCH_CHANGED} items")
+    allowed_changed = set(TACTIC_MISMATCH_CONTROL_KEYS) | {"priority"}
+    changed = []
+    for key in changed_raw:
+        if not isinstance(key, str) or key not in allowed_changed or key in changed:
+            raise AdvisorValidationError(
+                "tacticMismatch.changedControls entries must be unique allowed control keys")
+        changed.append(key)
+
+    return {
+        "reason": reason,
+        "strengthMode": strength_mode,
+        "targetPresetId": preset_id,
+        "targetVector": vector,
+        "changedControls": changed,
+    }
+
+
 def validate_context(data):
     """Return a cleaned context dict or raise AdvisorValidationError."""
     if not isinstance(data, dict):
@@ -725,6 +825,8 @@ def validate_context(data):
     canon_reference = _clean_canon_reference(data.get("canonReference"))
     # #518: attack-canon reference, additive sibling channel (absent → None).
     attack_canon_reference = _clean_attack_canon_reference(data.get("attackCanonReference"))
+    # #523: tactic-mismatch verdict, additive sibling channel (absent → None).
+    tactic_mismatch = _clean_tactic_mismatch(data.get("tacticMismatch"))
 
     context = {
         "schema": "slf_llm_advisor_request_v1",
@@ -739,6 +841,7 @@ def validate_context(data):
         # and validation stay byte-identical in that case.
         "canonReference": canon_reference,
         "attackCanonReference": attack_canon_reference,
+        "tacticMismatch": tactic_mismatch,
         "currentControls": current_controls,
         "dialog": dialog,
         # #461: partial mode keeps ruleDecision=None all the way to the prompt.
@@ -1281,6 +1384,32 @@ def _render_attack_canon_reference(attack):
     return "\n".join(lines) + "\n"
 
 
+def _render_tactic_mismatch(mismatch):
+    """Render the #523 tactic-mismatch channel as its own prompt section.
+
+    Returns "" when absent, so the legacy prompt keeps its exact bytes.
+    Advisory context only — never a veto over the model's action.
+    """
+    if not mismatch:
+        return ""
+    vector = mismatch.get("targetVector") or {}
+    ordered = {key: vector[key] for key in TACTIC_MISMATCH_CONTROL_KEYS if key in vector}
+    if "priority" in vector:
+        ordered["priority"] = vector["priority"]
+    lines = [
+        "Замечание правил к текущей тактике (tacticMismatch):",
+        "Причина: " + str(mismatch.get("reason") or "—"),
+        "Режим силы: " + str(mismatch.get("strengthMode") or "—"),
+        "Целевой пресет правил: " + str(mismatch.get("targetPresetId") or "—"),
+        "Целевой вектор правил: " + json.dumps(ordered, ensure_ascii=False),
+        "Изменяемые ползунки: " + ", ".join(mismatch.get("changedControls") or []),
+        "Учти это замечание правил при рекомендации по ситуации; обычная "
+        "проверка switch/adjust по-прежнему применяется, а замечание само "
+        "по себе ничего не запрещает и не применяет.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def build_messages(context, enrichment=""):
     catalog_lines = "\n".join(
         f"- {entry['id']} | {entry['label']}"
@@ -1325,6 +1454,7 @@ def build_messages(context, enrichment=""):
     situation = {k: context[k] for k in ("gameId", "minute", "bucket", "score", "currentPreset", "signals")}
     canon_text = _render_canon_reference(context.get("canonReference"))
     attack_canon_text = _render_attack_canon_reference(context.get("attackCanonReference"))
+    tactic_mismatch_text = _render_tactic_mismatch(context.get("tacticMismatch"))
     user_payload = (
         "Ситуация (JSON): " + json.dumps(situation, ensure_ascii=False) + "\n"
         "Подсказки тренеров: " + hints_text + "\n"
@@ -1332,6 +1462,7 @@ def build_messages(context, enrichment=""):
         + controls_text
         + canon_text
         + attack_canon_text
+        + tactic_mismatch_text
         + "Каталог пресетов:\n" + catalog_lines + "\n"
     )
     if enrichment:

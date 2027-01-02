@@ -124,6 +124,7 @@ jobs:
           node tools/test-dave56-etalon-apply-contract.mjs
           node tools/test-dave56-etalon-panel.mjs
           node tools/test-final-tactic-merge.mjs
+          node tools/test-tactic-mismatch.mjs
           node tools/test-tactic-dropdown-mount.mjs
           node tools/test-loan-limit-fm2026.mjs
           node tools/test-boot-continuation.mjs
