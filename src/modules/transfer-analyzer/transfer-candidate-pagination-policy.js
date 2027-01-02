@@ -1,31 +1,10 @@
-// Transfer Candidate Scanner pagination, URL, session and FM2026 row-identity policy
-// ==============================================================================
+// Transfer Candidate Scanner pagination, URL, session and FMX row policy
+// ======================================================================
+// Storage key/schema are declared once in the scanner base (v10); this
+// policy must not re-point them or overwrite an active session at load.
 
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.paginationPolicyApplied) {
     TransferCandidateScanner.paginationPolicyApplied = true;
-
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v9_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v9_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v3_meta',
-        'slf_transfer_candidate_scanner_v4_meta',
-        'slf_transfer_candidate_scanner_v5_meta',
-        'slf_transfer_candidate_scanner_v6_meta',
-        'slf_transfer_candidate_scanner_v7_meta',
-        'slf_transfer_candidate_scanner_v8_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    if (!TransferCandidateScanner.state || TransferCandidateScanner.state.schema !== TransferCandidateScanner.schema) {
-        TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-        TransferCandidateScanner.saveMeta();
-    }
 
     TransferCandidateScanner.errorText = function errorText(error) {
         if (error == null) return 'unknown_error';
@@ -159,7 +138,9 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         if (!detailUrl) throw new Error(`player_identity_missing_${row.key || 'unknown'}`);
 
         const doc = await this.fetchDocumentUrl(detailUrl);
-        const identity = this.resolvePlayerIdentityFromDocument(doc, row.name);
+        // Bounded detail fallback: prefer the transfer-detail player name.
+        const detailName = this.text(doc.querySelector('.trv__player-name')?.textContent || '');
+        const identity = this.resolvePlayerIdentityFromDocument(doc, detailName || row.name);
         if (!identity?.playerId) throw new Error(`player_identity_not_found_${row.transferId || row.key || 'unknown'}`);
 
         row.playerId = String(identity.playerId);
@@ -168,164 +149,177 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         return row;
     };
 
-    const headerMapOriginal = TransferCandidateScanner.headerMap;
-    TransferCandidateScanner.headerMap = function headerMapWithName(table) {
-        const map = headerMapOriginal.apply(this, arguments) || {};
-        if (map.name != null) return map;
-        const header = [...table.querySelectorAll('tr')].find(row => {
-            const text = this.text(row.textContent).toLowerCase();
-            return text.includes('амплуа') && (text.includes('фамилия') || text.includes('имя'));
+    // --- FMX page parsing (single shared extraction via CO1 parser) ---
+    TransferCandidateScanner.extractRowFlags = function extractRowFlags(rowEl) {
+        const nameCell = rowEl?.querySelector?.('[data-col="name"]') || null;
+        if (!nameCell) return [];
+        return [...nameCell.querySelectorAll('.flags')].map(el => {
+            const tokens = el.classList ? [...el.classList].filter(token => token !== 'flags') : [];
+            const title = this.text(el.getAttribute('title') || '');
+            return { tokens, title, alt: title };
         });
-        const cells = header ? [...header.querySelectorAll('td,th')].map(cell => this.text(cell.textContent).toLowerCase()) : [];
-        const index = cells.findIndex(text => text.includes('фамилия') || text.includes('имя'));
-        return { ...map, name: index >= 0 ? index : null };
     };
 
-    TransferCandidateScanner.parsePage = function parsePageWithFm2026RowIdentity(doc, page, pageUrl) {
-        const table = this.findTable(doc);
-        if (!table) return [];
-        const map = this.headerMap(table);
-
-        return [...table.querySelectorAll('tr')].map((rowElement, index) => {
-            const text = this.text(rowElement.textContent);
-            if (!text) return null;
-            const lower = text.toLowerCase();
-            if (lower.includes('амплуа') && (lower.includes('фамилия') || lower.includes('имя'))) return null;
-
-            const cells = [...rowElement.querySelectorAll('td')];
-            if (cells.length < 4) return null;
-            const cell = cellIndex => cellIndex == null ? null : cells[cellIndex] || null;
-            const value = cellIndex => this.text(cell(cellIndex)?.textContent || '');
-
-            const direct = this.findDirectPlayerAnchor(rowElement);
-            const detail = this.findTransferDetailAnchor(rowElement);
-            const rowIdTransfer = (rowElement.id || '').match(/(?:tl|transfer)[-_]?(\d+)/i)?.[1] || '';
-            const transferId = detail?.transferId || rowIdTransfer || '';
-            const playerId = direct?.playerId || '';
-            if (!playerId && !transferId) return null;
-
-            const potentialCell = cell(map.potential);
-            const potentialLevel = Number((potentialCell?.querySelector('img[src*="/potencial/"]')?.getAttribute('src') || '').match(/potencial\/(\d+)/)?.[1]) || null;
-            const priceCell = cell(map.price)?.cloneNode(true);
-            priceCell?.querySelectorAll('[title*="номинал"], img').forEach(node => node.remove());
-            const tm = rowElement.querySelector('.tm_field a[href*="transfermarkt"], a[href*="transfermarkt."]');
-            const positions = value(map.pos).toUpperCase().match(/\b(GK|LD|CD|RD|DM|CM|AM|LM|RM|LW|RW|ST)\b/g) || [];
-            const directLabel = this.text(direct?.anchor?.getAttribute('title') || direct?.anchor?.textContent || '');
-            const cellName = value(map.name);
-            const name = /[A-Za-zА-Яа-яЁё]/.test(cellName) ? cellName : directLabel;
-            const transferDetailUrl = detail?.anchor
-                ? new URL(detail.anchor.getAttribute('href') || '', location.origin).toString()
-                : transferId
-                    ? new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`, location.origin).toString()
+    TransferCandidateScanner.parsePage = function parsePageFmx(doc, page, pageUrl) {
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        if (!analyzer || typeof analyzer.findTransferTable !== 'function' ||
+            typeof analyzer.marketRowElements !== 'function' || typeof analyzer.parseRow !== 'function') {
+            throw new Error('fmx_parser_unavailable');
+        }
+        const root = analyzer.findTransferTable(doc);
+        if (!root) return [];
+        const rowEls = analyzer.marketRowElements(root);
+        return rowEls.map((rowEl, index) => {
+            const parsed = analyzer.parseRow(rowEl, index);
+            if (!parsed) {
+                // Transfer-only fallback: analyzer.parseRow drops rows
+                // without a player link, but a transfer id alone is enough
+                // to represent the row so resolvePlayerIdentity can use
+                // its bounded detail-page fallback.
+                const rowTransferId = (/^tl-(\d+)$/.exec(String(rowEl?.id || '')) || [])[1] || '';
+                const gotoAnchor = rowEl?.querySelector?.('[data-col="actions"]')?.querySelector?.('a.fmx-goto')
+                    || rowEl?.querySelector?.('a.fmx-goto') || null;
+                const hrefTransferId = gotoAnchor
+                    ? this.transferIdFromHref(gotoAnchor.getAttribute('href') || '')
                     : '';
+                const fallbackTransferId = rowTransferId || hrefTransferId || '';
+                if (!fallbackTransferId) return null;
+                const nameCell = rowEl?.querySelector?.('[data-col="name"]') || null;
+                const nameAnchor = nameCell?.querySelector?.('a') || null;
+                // Strip non-name decorations (.flags/img/.fmx-pin and the
+                // .fmx-today badge in a sibling .wide_format span) before
+                // reading text, so the fallback never yields "Name сегодня".
+                const cleanNameText = root => {
+                    if (!root) return '';
+                    if (typeof root.cloneNode !== 'function') return this.text(root.textContent || '');
+                    const clone = root.cloneNode(true);
+                    clone.querySelectorAll?.('.flags, img, .fmx-pin, .fxm-pin, .fmx-today').forEach(el => el.remove?.());
+                    const wideText = this.text(clone.querySelector?.('.wide_format')?.textContent || '');
+                    if (wideText) return wideText;
+                    const mobileText = this.text(clone.querySelector?.('.mobile_format')?.textContent || '');
+                    clone.querySelectorAll?.('.mobile_format').forEach(el => el.remove?.());
+                    return this.text(clone.textContent || '') || mobileText;
+                };
+                const fallbackName = cleanNameText(nameAnchor) || cleanNameText(nameCell);
+                const fallbackRow = {
+                    key: `transfer:${fallbackTransferId}`,
+                    transferId: fallbackTransferId,
+                    transferDetailUrl: new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(fallbackTransferId)}`, location.origin).toString(),
+                    playerId: '',
+                    playerUrl: '',
+                    page,
+                    pageUrl,
+                    originalIndex: index,
+                    name: fallbackName,
+                    positions: [],
+                    club: '',
+                    age: null,
+                    talent: null,
+                    potentialLevel: null,
+                    potentialText: '',
+                    scoutSkill: null,
+                    price: null,
+                    bids: null,
+                    endDateText: '',
+                    tmUrl: '',
+                    tmDisplayedValueEur: null,
+                    flags: this.extractRowFlags(rowEl)
+                };
+                fallbackRow.preScore = this.preScore(fallbackRow);
+                return fallbackRow;
+            }
+            const transferId = String(parsed.transferId || '');
+            const playerId = String(parsed.playerId || '');
+            if (!transferId && !playerId) return null;
+            // Canonicalize URLs: never serialize incidental query params
+            // (e.g. live `adv=...` tracking) from the FMX anchors.
+            const transferDetailUrl = transferId
+                ? new URL(`/transfers.php?action=view&transfer_id=${encodeURIComponent(transferId)}`, location.origin).toString()
+                : '';
             const playerUrl = playerId
                 ? new URL(`/player.php?action=view&id=${encodeURIComponent(playerId)}`, location.origin).toString()
                 : '';
-
             const row = {
                 key: transferId ? `transfer:${transferId}` : `player:${playerId}`,
                 transferId,
                 transferDetailUrl,
                 playerId,
+                playerUrl,
                 page,
                 pageUrl,
                 originalIndex: index,
-                name: name || playerId || (transferId ? `Трансфер #${transferId}` : 'Игрок'),
-                playerUrl,
-                positions: [...new Set(positions)],
-                club: value(map.club),
-                age: this.number(value(map.age)),
-                talent: this.number(value(map.talent)),
-                potentialLevel,
-                potentialText: this.text(potentialCell?.querySelector('[title]')?.getAttribute('title') || ''),
-                scoutSkill: this.number(value(map.skill)),
-                price: this.money(priceCell?.textContent || value(map.price)),
-                bids: this.number(value(map.bids)),
-                endDateText: value(map.end),
-                tmUrl: tm?.href || '',
-                tmDisplayedValueEur: this.money(tm?.textContent || '')
+                name: parsed.name || '',
+                positions: parsed.positions || [],
+                club: parsed.club || '',
+                age: parsed.age ?? null,
+                talent: parsed.talent ?? null,
+                potentialLevel: parsed.potentialLevel ?? null,
+                potentialText: parsed.potentialText || '',
+                scoutSkill: parsed.scoutSkill ?? null,
+                price: parsed.slfPrice ?? null,
+                bids: parsed.slfBids ?? null,
+                endDateText: parsed.endDateText || '',
+                tmUrl: parsed.tmUrl || '',
+                tmDisplayedValueEur: parsed.tmDisplayedValueEur ?? null,
+                flags: this.extractRowFlags(rowEl)
             };
             row.preScore = this.preScore(row);
             return row;
         }).filter(Boolean);
     };
 
-    TransferCandidateScanner.hasNumericPagination = function hasNumericPagination(element) {
-        if (!element) return false;
-        return [...element.querySelectorAll('a[href], span, strong, b')]
-            .some(node => /^\d+$/.test(this.text(node.textContent)));
+    // --- Native mint-pager ---
+    TransferCandidateScanner.normalizePagerNumber = function normalizePagerNumber(value) {
+        const digits = String(value || '').replace(/[\s\u00a0\u202f\u2009]/g, '');
+        const n = Number(digits);
+        return Number.isFinite(n) ? n : null;
     };
 
-    TransferCandidateScanner.findPaginationContainer = function findPaginationContainer(doc) {
-        const explicit = [...doc.querySelectorAll('.transfers-ui__pages')]
-            .filter(element => this.hasNumericPagination(element));
-        if (explicit.length) return explicit[0];
-
-        return [...doc.querySelectorAll('div,nav,td,p,span')]
-            .filter(element => {
-                const text = this.text(element.textContent);
-                return /^Страницы\s*:/i.test(text) && text.length < 500 && this.hasNumericPagination(element);
-            })
-            .sort((a, b) => this.text(a.textContent).length - this.text(b.textContent).length)[0] || null;
+    TransferCandidateScanner.parsePagerInfo = function parsePagerInfo(doc) {
+        const pager = doc?.querySelector?.('nav.mint.mint-pager') || null;
+        if (!pager) return null;
+        const infoEl = pager.querySelector('.mint-pages__info');
+        if (!infoEl) throw new Error('mint_pager_info_missing');
+        const raw = String(infoEl.textContent || '')
+            .replace(/[\u00a0\u202f\u2009]/g, ' ')
+            .replace(/[–—−]/g, '-');
+        const match = raw.match(/(\d[\d\s]*)\s*-\s*(\d[\d\s]*)\s*из\s*(\d[\d\s]*)/i);
+        if (!match) throw new Error(`mint_pager_info_malformed:${this.text(raw)}`);
+        const start = this.normalizePagerNumber(match[1]);
+        const end = this.normalizePagerNumber(match[2]);
+        const total = this.normalizePagerNumber(match[3]);
+        if (!(start >= 1) || !(end >= start) || !(total >= end)) {
+            throw new Error(`mint_pager_info_malformed:${this.text(raw)}`);
+        }
+        const capacity = end - start + 1;
+        const totalPages = Math.ceil(total / capacity);
+        const currentEl = pager.querySelector('.mint-page--current, [aria-current="page"]');
+        const currentDisplay = currentEl ? Number(this.text(currentEl.textContent)) : null;
+        const terminalLinkMax = [...pager.querySelectorAll('a.mint-page[href*="page="]')]
+            .map(a => Number((a.getAttribute('href') || '').match(/[?&]page=(\d+)/)?.[1]))
+            .filter(Number.isFinite);
+        return {
+            start, end, total, capacity, totalPages,
+            currentDisplay: Number.isInteger(currentDisplay) && currentDisplay >= 1 ? currentDisplay : null,
+            terminalLinkMax: terminalLinkMax.length ? Math.max(...terminalLinkMax) : null
+        };
     };
 
-    TransferCandidateScanner.paginationEntries = function paginationEntries(doc) {
-        const container = this.findPaginationContainer(doc);
-        if (!container) return [];
-        return [...container.querySelectorAll('a[href]')].map(anchor => {
-            const label = this.text(anchor.textContent);
-            const displayPage = /^\d+$/.test(label) ? Number(label) : null;
-            if (!Number.isInteger(displayPage) || displayPage < 1) return null;
-            try {
-                const url = new URL(anchor.getAttribute('href') || '', location.href);
-                if (url.origin !== location.origin || url.pathname !== '/transfers.php') return null;
-                return { displayPage, url: url.toString() };
-            } catch (error) {
-                return null;
-            }
-        }).filter(Boolean);
+    TransferCandidateScanner.currentPageIndexFromDoc = function currentPageIndexFromDoc(doc) {
+        const info = this.parsePagerInfo(doc);
+        if (info?.currentDisplay != null) return info.currentDisplay - 1;
+        return null;
     };
 
-    TransferCandidateScanner.rememberPaginationLinks = function rememberPaginationLinks(doc) {
-        if (!(this.nativePageUrls instanceof Map)) this.nativePageUrls = new Map();
-        this.paginationEntries(doc).forEach(entry => this.nativePageUrls.set(entry.displayPage - 1, entry.url));
-    };
-
-    TransferCandidateScanner.paginationPairs = function paginationPairs(doc) {
-        return this.paginationEntries(doc).map(entry => {
-            const rawPage = Number(new URL(entry.url).searchParams.get('page'));
-            if (!Number.isInteger(rawPage) || rawPage < 0) return null;
-            return { displayPage: entry.displayPage, rawPage, offset: rawPage - (entry.displayPage - 1) };
-        }).filter(Boolean);
-    };
-
-    TransferCandidateScanner.detectPageParamOffset = function detectPageParamOffset(doc) {
-        const counts = new Map();
-        this.paginationPairs(doc).forEach(pair => {
-            if (pair.offset !== 0 && pair.offset !== 1) return;
-            counts.set(pair.offset, Number(counts.get(pair.offset) || 0) + 1);
-        });
-        if (!counts.size) return null;
-        return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
-    };
-
-    TransferCandidateScanner.extractLastPaginationPage = function extractLastPaginationPage(doc) {
-        const container = this.findPaginationContainer(doc);
-        if (!container) return -1;
-        const displayIndexes = [];
-        container.querySelectorAll('a[href], span, strong, b').forEach(element => {
-            const text = this.text(element.textContent);
-            if (/^\d+$/.test(text)) displayIndexes.push(Number(text) - 1);
-        });
-        if (displayIndexes.length) return Math.max(...displayIndexes);
-        const offset = Number.isInteger(this.pageParamOffset) ? this.pageParamOffset : 1;
-        const rawIndexes = this.paginationPairs(doc).map(pair => pair.rawPage - offset);
-        return rawIndexes.length ? Math.max(...rawIndexes) : -1;
+    TransferCandidateScanner.currentPageIndexFromLocation = function currentPageIndexFromLocation() {
+        const raw = Number(new URLSearchParams(location.search).get('page'));
+        return Number.isInteger(raw) && raw >= 2 ? raw - 1 : 0;
     };
 
     TransferCandidateScanner.canonicalMarketUrl = function canonicalMarketUrl() {
         const url = new URL(location.href);
         url.searchParams.delete('page');
+        url.hash = '';
         return url.toString();
     };
 
@@ -333,67 +327,29 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         return this.canonicalMarketUrl();
     };
 
-    TransferCandidateScanner.pageUrl = function pageUrlWithNativePagination(pageIndex) {
-        const index = Math.max(0, Number(pageIndex || 0));
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(index) : null;
-        if (nativeUrl) return nativeUrl;
-        const url = new URL(this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
-        url.searchParams.delete('page');
-        if (index > 0) {
-            const offset = Number.isInteger(this.pageParamOffset) ? this.pageParamOffset : 1;
-            url.searchParams.set('page', String(index + offset));
+    TransferCandidateScanner.normalizeMarketBaseUrl = function normalizeMarketBaseUrl(value) {
+        if (!value) return '';
+        try {
+            const url = new URL(value, location.origin);
+            url.searchParams.delete('page');
+            url.hash = '';
+            return url.toString();
+        } catch (error) {
+            return '';
         }
+    };
+
+    TransferCandidateScanner.pageUrl = function pageUrlSingleValidated(pageIndex, baseUrlOverride) {
+        const index = Math.max(0, Number(pageIndex || 0));
+        const url = new URL(baseUrlOverride || this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
+        url.searchParams.delete('page');
+        url.hash = '';
+        if (index > 0) url.searchParams.set('page', String(index + 1));
         return url.toString();
     };
 
-    TransferCandidateScanner.pageUrlCandidates = function pageUrlCandidates(pageIndex) {
-        const index = Math.max(0, Number(pageIndex || 0));
-        const result = [];
-        const add = value => {
-            if (!value) return;
-            try {
-                const normalized = new URL(value, location.origin).toString();
-                if (!result.includes(normalized)) result.push(normalized);
-            } catch (error) {}
-        };
-
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(index) : null;
-        if (nativeUrl) {
-            const native = new URL(nativeUrl, location.origin);
-            const raw = Number(native.searchParams.get('page'));
-            if (Number.isInteger(raw) && Number.isInteger(this.pageParamCorrection) && this.pageParamCorrection !== 0) {
-                const corrected = new URL(native.toString());
-                corrected.searchParams.set('page', String(Math.max(0, raw + this.pageParamCorrection)));
-                add(corrected.toString());
-            }
-            add(native.toString());
-            if (Number.isInteger(raw)) {
-                const plusOne = new URL(native.toString());
-                plusOne.searchParams.set('page', String(raw + 1));
-                add(plusOne.toString());
-                if (raw > 0) {
-                    const minusOne = new URL(native.toString());
-                    minusOne.searchParams.set('page', String(raw - 1));
-                    add(minusOne.toString());
-                }
-            }
-        }
-
-        const base = new URL(this.state?.baseUrl || this.canonicalMarketUrl(), location.origin);
-        base.searchParams.delete('page');
-        if (index > 0) {
-            const byDisplay = new URL(base.toString());
-            byDisplay.searchParams.set('page', String(index + 1));
-            add(byDisplay.toString());
-            const byIndex = new URL(base.toString());
-            byIndex.searchParams.set('page', String(index));
-            add(byIndex.toString());
-        }
-        return result;
-    };
-
     TransferCandidateScanner.pageSignature = function pageSignature(rows) {
-        const keys = (rows || []).map(row => row?.key).filter(Boolean);
+        const keys = [...new Set((rows || []).map(row => row?.key).filter(Boolean))].sort();
         return keys.length ? `${keys.length}:${keys.join('|')}` : '';
     };
 
@@ -406,40 +362,49 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         }
     };
 
-    TransferCandidateScanner.fetchLogicalPage = async function fetchLogicalPage(pageIndex, seenSignatures) {
-        const attempts = [];
-        const nativeUrl = this.nativePageUrls instanceof Map ? this.nativePageUrls.get(pageIndex) : null;
-        const nativeRaw = nativeUrl ? Number(new URL(nativeUrl, location.origin).searchParams.get('page')) : null;
-
-        for (const pageUrl of this.pageUrlCandidates(pageIndex)) {
-            try {
-                const doc = await this.fetchDocumentUrl(pageUrl);
-                this.rememberPaginationLinks(doc);
-                const rows = this.parsePage(doc, pageIndex, pageUrl);
-                const signature = this.pageSignature(rows);
-                const duplicate = !!(signature && seenSignatures?.has(signature));
-                attempts.push(`${this.pageRequestLabel(pageUrl)}:${rows.length}${duplicate ? ':duplicate' : ''}`);
-                if (!rows.length || duplicate) continue;
-
-                const acceptedRaw = Number(new URL(pageUrl, location.origin).searchParams.get('page'));
-                if (Number.isInteger(nativeRaw) && Number.isInteger(acceptedRaw) && acceptedRaw !== nativeRaw) {
-                    this.pageParamCorrection = acceptedRaw - nativeRaw;
-                }
-                return { doc, pageUrl, pageRows: rows, signature };
-            } catch (error) {
-                attempts.push(`${this.pageRequestLabel(pageUrl)}:${this.errorText(error)}`);
+    TransferCandidateScanner.validateFetchedPage = function validateFetchedPage(doc, pageIndex, pageUrl) {
+        const analyzer = typeof TransferMarketAnalyzer !== 'undefined' ? TransferMarketAnalyzer : null;
+        const root = analyzer && typeof analyzer.findTransferTable === 'function'
+            ? analyzer.findTransferTable(doc) : doc?.querySelector?.('.fmx-rows.fmx-market');
+        if (!root) throw new Error(`market_root_missing_page_${pageIndex + 1}`);
+        const pager = doc.querySelector?.('nav.mint.mint-pager') || null;
+        if (pager) {
+            const info = this.parsePagerInfo(doc);
+            if (info?.currentDisplay != null && info.currentDisplay !== pageIndex + 1) {
+                throw new Error(`wrong_page_expected_${pageIndex + 1}_got_${info.currentDisplay}`);
             }
+            if (info?.currentDisplay == null) {
+                throw new Error(`current_page_indicator_missing_page_${pageIndex + 1}`);
+            }
+        } else if (pageIndex > 0) {
+            throw new Error(`pager_missing_page_${pageIndex + 1}`);
         }
-        throw new Error(`Не удалось получить уникальную страницу рынка ${pageIndex + 1}/${this.state.totalPages || '?'}. Попытки: ${attempts.join(' | ')}`);
+        return root;
+    };
+
+    TransferCandidateScanner.fetchLogicalPage = async function fetchLogicalPage(pageIndex, seenSignatures, baseUrlOverride) {
+        const pageUrl = this.pageUrl(pageIndex, baseUrlOverride);
+        const doc = await this.fetchDocumentUrl(pageUrl);
+        this.validateFetchedPage(doc, pageIndex, pageUrl);
+        const pageRows = this.parsePage(doc, pageIndex, pageUrl);
+        if (!pageRows.length) throw new Error(`empty_market_page_${pageIndex + 1}`);
+        const signature = this.pageSignature(pageRows);
+        if (signature && seenSignatures?.has(signature)) {
+            throw new Error(`duplicate_market_page_${pageIndex + 1}`);
+        }
+        return { doc, pageUrl, pageRows, signature, baseUrl: this.normalizeMarketBaseUrl(pageUrl) };
     };
 
     TransferCandidateScanner.detectInitialTotalPages = function detectInitialTotalPages(doc, pageRows) {
-        const lastPageIndex = this.extractLastPaginationPage(doc);
-        if (lastPageIndex >= 0) return lastPageIndex + 1;
-        const totalPlayers = this.extractTotalPlayers(doc);
-        const firstPageSize = Number(pageRows?.length || 0);
-        if (totalPlayers > 0 && firstPageSize > 0) return Math.ceil(totalPlayers / firstPageSize);
-        return 1;
+        const info = this.parsePagerInfo(doc);
+        if (!info) return 1;
+        // Capacity from the native range (end-start+1), NOT DOM row count
+        // (pinned ads add rows). Terminal link only confirms; a truncated
+        // pager max is never treated as terminal over the range total.
+        if (!this.state) this.state = this.defaults();
+        this.state.totalPlayers = info.total;
+        this.state.pageSize = info.capacity;
+        return info.totalPages;
     };
 
     TransferCandidateScanner.detectTotalPages = function detectStableTotalPages() {
@@ -448,40 +413,62 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
 
     TransferCandidateScanner.runOriginal = TransferCandidateScanner.run;
     TransferCandidateScanner.run = async function runWithStablePagination(resume) {
-        const uiRows = this.parsePage(document, 0, location.href);
-        this.nativePageUrls = new Map();
-        this.pageParamCorrection = null;
-        this.rememberPaginationLinks(document);
-        this.pageParamOffset = this.detectPageParamOffset(document);
-        if (!Number.isInteger(this.pageParamOffset)) this.pageParamOffset = 1;
-        const uiTotalPages = this.detectInitialTotalPages(document, uiRows);
-        this.expectedCanonicalBaseUrl = this.canonicalMarketUrl();
-        this.fixedTotalPages = uiTotalPages;
+        const launchIndex = this.currentPageIndexFromLocation();
+        let initDoc = document;
+        let pagerInfo;
+        this._initialFirstPage = null;
+        const canonicalBaseUrl = this.canonicalMarketUrl();
+        this.expectedCanonicalBaseUrl = canonicalBaseUrl;
 
+        // Resolve the effective base BEFORE any page-1 fetch: a fresh run
+        // must never build URLs from a stale saved session, and a resume
+        // may use the saved base only after it verifies against the
+        // current canonical market URL.
+        let effectiveBaseUrl = canonicalBaseUrl;
         if (resume && this.state?.baseUrl) {
-            try {
-                const savedBase = new URL(this.state.baseUrl, location.origin);
-                const currentBase = new URL(this.expectedCanonicalBaseUrl, location.origin);
-                savedBase.searchParams.delete('page');
-                currentBase.searchParams.delete('page');
-                if (savedBase.toString() !== currentBase.toString()) {
-                    this.status('Выдача рынка изменилась. Нажми «Сбросить» и запусти новый поиск.');
-                    return;
-                }
-                const savedTotalPages = Number(this.state.totalPages || 0);
-                if (savedTotalPages > 0 && savedTotalPages !== uiTotalPages) {
-                    this.status(`Количество страниц изменилось: было ${savedTotalPages}, стало ${uiTotalPages}. Нажми «Сбросить».`);
-                    return;
-                }
-            } catch (error) {
-                this.status(`Ошибка проверки сессии: ${this.errorText(error)}`);
+            const savedNormalized = this.normalizeMarketBaseUrl(this.state.baseUrl);
+            const canonicalNormalized = this.normalizeMarketBaseUrl(canonicalBaseUrl);
+            if (!savedNormalized || savedNormalized !== canonicalNormalized) {
+                this._initialFirstPage = null;
+                this.status('Выдача рынка изменилась. Нажми «Сбросить» и запусти новый поиск.');
                 return;
             }
+            effectiveBaseUrl = this.state.baseUrl;
+        } else if (!resume) {
+            if (!this.state) this.state = this.defaults();
+            this.state.baseUrl = canonicalBaseUrl;
+            effectiveBaseUrl = canonicalBaseUrl;
         }
 
-        this.state.totalPages = uiTotalPages;
-        this.state.totalPlayers = this.extractTotalPlayers(document) || this.state.totalPlayers || 0;
-        this.state.pageSize = uiRows.length || this.state.pageSize || 0;
+        try {
+            if (launchIndex !== 0) {
+                // Launched on a non-first page: fetch canonical page 1 for
+                // initialization and reuse that fetch for the scan.
+                this._initialFirstPage = await this.fetchLogicalPage(0, new Set(), effectiveBaseUrl);
+                initDoc = this._initialFirstPage.doc;
+            }
+            pagerInfo = this.parsePagerInfo(initDoc);
+        } catch (error) {
+            this._initialFirstPage = null;
+            this.status(`Ошибка инициализации пагинации: ${this.errorText(error)}`);
+            return;
+        }
+        const uiTotalPages = pagerInfo ? pagerInfo.totalPages : 1;
+
+        if (resume && this.state?.baseUrl) {
+            // Freeze page count for a run: resume tolerates fluctuating
+            // player count, so a changed uiTotalPages does not abort.
+            this.fixedTotalPages = Number(this.state.totalPages || 0) || uiTotalPages;
+        } else {
+            this.fixedTotalPages = uiTotalPages;
+        }
+
+        // Fresh defaults are applied inside runOriginal BEFORE these
+        // initialized totals are restored (see scanner base run()).
+        if (!this.state) this.state = this.defaults();
+        this.state.totalPages = this.fixedTotalPages;
+        this.state.totalPlayers = pagerInfo ? pagerInfo.total : (this.state.totalPlayers || 0);
+        this.state.pageSize = pagerInfo ? pagerInfo.capacity : (this.state.pageSize || 0);
         this.saveMeta();
         return this.runOriginal(resume);
     };
@@ -493,6 +480,26 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         let page = resume ? Number(this.state.nextPage || 0) : 0;
         const seenSignatures = new Set();
 
+        if (resume && page > 0) {
+            // Resume reconstructs prior page signatures/keys from the VPS
+            // index collection (never starts empty).
+            const priorRows = await this.readCollection(this.indexCollection);
+            if (!Array.isArray(priorRows) || !priorRows.length) {
+                throw new Error('candidate_index_missing_on_resume');
+            }
+            const byPage = new Map();
+            priorRows.forEach(row => {
+                const p = Number(row?.page || 0);
+                if (!byPage.has(p)) byPage.set(p, []);
+                byPage.get(p).push(row);
+            });
+            byPage.forEach(rows => {
+                const sig = this.pageSignature(rows);
+                if (sig) seenSignatures.add(sig);
+            });
+            this.state.scannedPages = Math.max(Number(this.state.scannedPages || 0), page);
+        }
+
         if (page >= totalPages) {
             this.state.phase = 'enrich';
             this.status('Все страницы уже собраны. Загружаю временный индекс с VPS...');
@@ -502,29 +509,46 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         }
 
         for (; !this.stopRequested && page < totalPages; page++) {
-            let result;
             let pageRows;
             let signature;
-            if (page === 0) {
-                result = { doc: document, pageUrl: this.canonicalMarketUrl() };
-                pageRows = this.parsePage(document, page, result.pageUrl);
+            let pageUrl;
+            if (page === 0 && this._initialFirstPage) {
+                // Never reuse the init fetch across differing bases.
+                const cachedBase = this.normalizeMarketBaseUrl(
+                    this._initialFirstPage.baseUrl || this._initialFirstPage.pageUrl || '');
+                const expectedBase = this.normalizeMarketBaseUrl(
+                    this.state?.baseUrl || this.canonicalMarketUrl());
+                if (cachedBase && expectedBase && cachedBase !== expectedBase) {
+                    this._initialFirstPage = null;
+                }
+            }
+            if (page === 0 && this._initialFirstPage) {
+                pageRows = this._initialFirstPage.pageRows;
+                signature = this._initialFirstPage.signature;
+                pageUrl = this._initialFirstPage.pageUrl;
+                this._initialFirstPage = null;
+            } else if (page === 0 && this.currentPageIndexFromLocation() === 0) {
+                pageUrl = this.canonicalMarketUrl();
+                this.validateFetchedPage(document, 0, pageUrl);
+                pageRows = this.parsePage(document, 0, pageUrl);
                 signature = this.pageSignature(pageRows);
             } else {
                 const fetched = await this.fetchLogicalPage(page, seenSignatures);
-                result = { doc: fetched.doc, pageUrl: fetched.pageUrl };
                 pageRows = fetched.pageRows;
                 signature = fetched.signature;
+                pageUrl = fetched.pageUrl;
             }
 
             if (!pageRows.length) {
-                throw new Error(`Пустая страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(result.pageUrl)}. Нажми «Сбросить».`);
+                throw new Error(`Пустая страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(pageUrl)}. Нажми «Сбросить».`);
             }
             if (signature && seenSignatures.has(signature)) {
-                throw new Error(`Повторная страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(result.pageUrl)}. Нажми «Сбросить».`);
+                throw new Error(`Повторная страница рынка ${page + 1}/${totalPages}. Запрос: ${this.pageRequestLabel(pageUrl)}. Нажми «Сбросить».`);
             }
 
             this.status(`Сканирование страницы ${page + 1}/${totalPages}: найдено ${pageRows.length}...`);
             await this.appendCollection(this.indexCollection, pageRows, `candidate page ${page + 1}`);
+            // Checkpoint nextPage only after successful append.
             this.state.scannedPages = Math.max(this.state.scannedPages, page + 1);
             this.state.nextPage = page + 1;
             this.state.indexedPlayers += pageRows.length;

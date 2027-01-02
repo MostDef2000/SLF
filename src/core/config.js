@@ -16,7 +16,6 @@ const CONFIG = {
         PRESET_EFFECTS: "preset_effects_v2",
 
         PLAYER_OBSERVATIONS: "player_observations",
-        TRANSFER_HISTORY: "transfer_history",
         PLAYER_STATUS_CACHE: "player_status_cache"
     },
 

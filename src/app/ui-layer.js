@@ -92,7 +92,7 @@
                         };
                         const prefix = status.status === 'ok' ? 'API OK v2' : 'API WARN';
                         this.addParserLog(
-                            `${prefix} | games:${status.games} snapshots:${fmt('snapshots')} results:${fmt('results')} events:${fmt('events')} effects:${fmt('effects')} players:${fmt('players')} transfers:${fmt('transfers')} tactics:${fmt('tactics')}`
+                            `${prefix} | games:${status.games} snapshots:${fmt('snapshots')} results:${fmt('results')} events:${fmt('events')} effects:${fmt('effects')} players:${fmt('players')} tactics:${fmt('tactics')}`
                         );
                         // #441: the configured LLM model/service goes on its own
                         // short line so the API status line keeps fitting the log.

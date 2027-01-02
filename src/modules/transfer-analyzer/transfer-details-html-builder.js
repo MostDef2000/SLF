@@ -298,7 +298,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const sum = cats => (markers || [])
             .filter(marker => cats.includes(this.markerCategory(marker)))
             .reduce((total, marker) => total + Number(marker.score || 0), 0);
-        const value = sum(['market', 'slf', 'tm']);
+        const value = sum(['slf', 'tm']);
         const readiness = sum(['activity', 'league']);
         const growth = sum(['talent', 'age', 'trend']);
         const risk = (markers || [])
@@ -308,16 +308,9 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     buildDecisionDetailsHtml(row, profile, slfAlter, markers, verdict) {
-        const marketMarker = (markers || []).find(m => this.markerCategory(m) === 'market') || null;
-        const market = marketMarker?.marketDetails || {};
-        const baseline = market?.baseline || null;
-        const nominalRatio = Number(row?.nominalRatio || market?.nominal?.ratio || 0);
-        const baseNominal = Number(row?.nominalBase || market?.nominal?.baseNominal || 0);
-        const currentPrice = Number(row?.slfPrice || market?.currentInfo?.value || 0);
-        const p75 = Number(baseline?.p75 || 0);
-        const comparison = currentPrice && p75
-            ? `текущая цена ${currentPrice > p75 ? 'выше' : 'ниже'} p75 примерно в ${(currentPrice / p75).toFixed(2)}x`
-            : '';
+        const nominalRatio = Number(row?.nominalRatio || 0);
+        const baseNominal = Number(row?.nominalBase || 0);
+        const currentPrice = Number(row?.slfPrice || 0);
         const riskMarkers = (markers || [])
             .filter(m => m && (m.redFlag || m.hardStop || ['risk', 'skip'].includes(String(m.level || ''))))
             .map(m => m.label || m.text || '')
@@ -374,17 +367,10 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 rowHtml('Скилл / потенциал', [slfSkill, row?.potentialText || ''].filter(Boolean).join(' · ')),
                 rowHtml('Минуты текущего сезона', minutes)
             ]),
-            section('Рынок SLF', [
+            section('Цена SLF', [
                 rowHtml('Цена сейчас', this.formatSlfMoneyShort(currentPrice)),
-                rowHtml('База скилла MKT', market?.skillBasis?.label || ''),
-                rowHtml('Рыночный ориентир p75', baseline ? this.formatSlfMoneyShort(p75) : 'нет выборки'),
-                baseline && currentPrice ? rowHtml('Отношение к p75', `${(currentPrice / p75).toFixed(2)}x`) : '',
-                baseline ? rowHtml('Диапазон продаж', `${this.formatSlfMoneyShort(baseline.min)} – ${this.formatSlfMoneyShort(baseline.max)}`) : '',
-                baseline ? rowHtml('Выборка / доверие', `${baseline.count || 0} продаж / ${baseline.confidence || ''}`) : '',
                 rowHtml('Номинал', nominalRatio ? `${nominalRatio.toFixed(1).replace(/\.0$/, '')}x` : ''),
-                rowHtml('Базовый номинал', this.formatSlfMoneyShort(baseNominal)),
-                rowHtml('Сравнение', comparison),
-                rowHtml('Интерпретация', market?.conclusion || '')
+                rowHtml('Базовый номинал', this.formatSlfMoneyShort(baseNominal))
             ]),
             section('TM / статус', [
                 rowHtml('TM value / signal', tmValue),
@@ -396,7 +382,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 rowHtml('Verdict', verdict?.label || ''),
                 rowHtml('Причина', verdict?.reason || ''),
                 rowHtml('Риск-флаги', riskMarkers.join(' · ')),
-                rowHtml('Короткий вывод', this.buildTransferShortDecision(verdict, market))
+                rowHtml('Короткий вывод', this.buildTransferShortDecision(verdict))
             ])
         ].filter(Boolean).join('');
 
@@ -429,12 +415,11 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         `;
     },
 
-    buildTransferShortDecision(verdict, market) {
+    buildTransferShortDecision(verdict) {
         const level = String(verdict?.level || '');
-        const ratio = Number(market?.ratio || 0);
-        if (level === 'skip' || level === 'risk' || ratio > 1.5) return 'skip / только при исключительных подтверждениях';
-        if (level === 'watch' || ratio > 1.05) return 'watch / дорого, нужна дополнительная проверка';
-        if (level === 'good' || level === 'hot' || (ratio && ratio <= 0.85)) return 'buy candidate / проверить финально вручную';
+        if (level === 'skip' || level === 'risk') return 'skip / только при исключительных подтверждениях';
+        if (level === 'watch') return 'watch / нужна дополнительная проверка';
+        if (level === 'good' || level === 'hot') return 'buy candidate / проверить финально вручную';
         return 'watch / нейтральная зона';
     },
 

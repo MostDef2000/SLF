@@ -128,6 +128,9 @@ jobs:
           node tools/test-tactic-dropdown-mount.mjs
           node tools/test-loan-limit-fm2026.mjs
           node tools/test-boot-continuation.mjs
+          node tools/test-transfer-fmx-parsing.mjs
+          node tools/test-transfer-candidate-pagination.mjs
+          node tools/test-alter-layer-parsing.mjs
           node tools/validate-workflow-inventory.mjs
           node tools/validate-quality-governance.mjs
 

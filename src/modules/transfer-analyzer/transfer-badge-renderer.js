@@ -7,54 +7,78 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
     Object.assign(TransferMarketAnalyzer, {
     getOrCreateBadgeCell(row) {
-        const tr = row.rowEl;
+        const rowEl = row?.rowEl;
 
-        if (!tr) return null;
+        if (!rowEl) return null;
 
-        let box = tr.querySelector('.slf-transfer-analysis-badge');
+        const nameCell = rowEl.querySelector(':scope > [data-col="name"]') ||
+            rowEl.querySelector('[data-col="name"]');
+
+        if (!nameCell) return null;
+
+        let box = nameCell.querySelector(':scope > .slf-transfer-analysis-badge') ||
+            nameCell.querySelector('.slf-transfer-analysis-badge');
 
         if (!box) {
-            box = document.createElement('td');
+            box = document.createElement('span');
             box.className = 'slf-transfer-analysis-badge';
-            box.style.cssText = this.isHistoryPage()
-                ? `
-                    box-sizing:border-box;
-                    min-width:80px;
-                    max-width:96px;
-                    width:86px;
-                    font-size:11px;
-                    line-height:1.12;
-                    border-left:1px solid #444;
-                    padding:3px 5px;
-                    vertical-align:middle;
-                    white-space:nowrap;
-                    position:relative;
-                    overflow:visible;
-                    text-align:center;
-                `
-                : `
-                    box-sizing:border-box;
-                    min-width:0;
-                    max-width:none;
-                    width:auto;
-                    font-size:11px;
-                    line-height:1.12;
-                    border-left:1px solid #444;
-                    padding:3px 5px;
-                    vertical-align:top;
-                    white-space:normal;
-                    position:relative;
-                    overflow:visible;
-                    display:flex;
-                    flex-wrap:wrap;
-                    align-items:flex-start;
-                    gap:3px 4px;
-                `;
-
-            tr.appendChild(box);
+            box.style.cssText = `
+                box-sizing:border-box;
+                min-width:0;
+                max-width:100%;
+                width:auto;
+                flex:1 1 100%;
+                font-size:11px;
+                line-height:1.12;
+                padding:3px 5px;
+                white-space:normal;
+                position:relative;
+                overflow:visible;
+                display:flex;
+                flex-wrap:wrap;
+                align-items:flex-start;
+                gap:3px 4px;
+            `;
+            nameCell.appendChild(box);
         }
 
+        if (rowEl.classList) rowEl.classList.add('slf-transfer-row-analyzed');
+
         return box;
+    },
+
+    visibleFmxRows() {
+        const root = typeof this.findTransferTable === 'function' ? this.findTransferTable() : null;
+        if (!root) return [];
+
+        if (typeof this.marketRowElements === 'function') {
+            return this.marketRowElements(root);
+        }
+
+        return [...root.children].filter(el => el.classList &&
+            el.classList.contains('fmx-row') && el.classList.contains('fmx-tmarket'));
+    },
+
+    ensureOriginalIndex(rowEl, fallbackIndex) {
+        if (!rowEl || !rowEl.dataset) return null;
+
+        if (rowEl.__slfOriginalIndexOnce != null) {
+            rowEl.dataset.slfOriginalIndex = String(rowEl.__slfOriginalIndexOnce);
+            return rowEl.__slfOriginalIndexOnce;
+        }
+
+        const existing = rowEl.dataset.slfOriginalIndex;
+        const candidate = existing !== undefined && existing !== ''
+            ? Number(existing)
+            : Number(fallbackIndex);
+
+        if (Number.isFinite(candidate)) {
+            rowEl.__slfOriginalIndexOnce = candidate;
+            rowEl.dataset.slfOriginalIndex = String(candidate);
+            return candidate;
+        }
+
+        return null;
     },
 
     renderLoadingBadge(row) {
@@ -77,11 +101,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     renderRowBadge(row, enriched, slfAlter) {
-        if (this.isHistoryPage()) {
-            this.renderHistoryVpsBadge(row, null);
-            return;
-        }
-
         const box = this.getOrCreateBadgeCell(row);
 
         if (!box) return;
@@ -120,6 +139,16 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
         this.writeRowSortMetrics(row, markers, verdict, slfAlter, profile);
         verdict.rank = this.computeVisibleScoreRank(row, verdict.score);
+        if (row?.rowEl) {
+            row.rowEl.__slfBadgeRenderContext = {
+                row,
+                profile: profile || fallbackProfile,
+                fallbackProfile,
+                slfAlter,
+                markers,
+                verdict
+            };
+        }
 
         const detailsHtml = this.buildDecisionDetailsHtml(row, profile || fallbackProfile, slfAlter, markers, verdict);
         const linksHtml = profile?.tmUrl
@@ -144,7 +173,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
                 flex-direction:column;
                 align-items:flex-start;
                 gap:3px;
-                width:max-content;
+                width:auto;
                 max-width:100%;
                 box-sizing:border-box;
                 overflow:visible;
@@ -156,39 +185,31 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
         this.bindDetailsAutoClose();
         this.bindHtmlTooltipPortal(box);
-        this.cleanupStandaloneMarketNominalControls(box);
         this.refreshVisibleRankBadges();
     },
 
     writeRowSortMetrics(row, markers, verdict, slfAlter, profile) {
         const tr = row?.rowEl;
 
-        if (!tr) return;
+        if (!tr || !tr.dataset) return;
 
-        const talentMarker = markers.find(m => this.markerCategory(m) === 'talent');
-        const marketMarker = markers.find(m => this.markerCategory(m) === 'market');
-        const marketRatio = Number(marketMarker?.marketDetails?.ratio || 0);
-        const marketCurrent = Number(marketMarker?.marketDetails?.currentInfo?.value || 0);
-        const marketP75 = Number(marketMarker?.marketDetails?.baseline?.p75 || 0);
-        const marketHasData = marketRatio > 0 && marketCurrent > 0 && marketP75 > 0;
-
+        this.ensureOriginalIndex(tr, row?.originalIndex);
+        if (row?.playerId) tr.dataset.slfPlayerId = String(row.playerId);
         tr.dataset.slfAnalyzerScore = String(Number(verdict?.score || 0));
         tr.dataset.slfSkillDelta = String(slfAlter?.skillDelta != null ? Number(slfAlter.skillDelta) : -9999);
         tr.dataset.slfMinutesPct = String(slfAlter?.currentRow?.minutesPct != null ? Number(slfAlter.currentRow.minutesPct) : -1);
-        tr.dataset.slfTalentUp = String(talentMarker ? Number(talentMarker.score || 0) * 100 + Number(slfAlter?.talentUpgradeRow?.minutesPct || 0) : 0);
         tr.dataset.slfTmValue = String(Number(profile?.marketValueEur || profile?.lastKnownMarketValueEur || 0));
-        tr.dataset.slfMktBargain = String(marketHasData ? Number((marketP75 / marketCurrent).toFixed(4)) : -1);
-        tr.dataset.slfMktOverpriced = String(marketHasData ? Number(marketRatio.toFixed(4)) : -1);
     },
 
     computeVisibleScoreRank(row, score) {
         const tr = row?.rowEl;
-        const table = this.findTransferTable();
-        if (!tr || !table) return null;
-        const rows = [...table.querySelectorAll('tr')]
+        if (!tr) return null;
+        const rows = this.visibleFmxRows()
             .filter(item => item.dataset && item.dataset.slfPlayerId && item.dataset.slfAnalyzerScore !== undefined)
             .map(item => ({ item, score: Number(item.dataset.slfAnalyzerScore || -999999999) }))
-            .sort((a, b) => b.score - a.score);
+            .sort((a, b) => b.score - a.score ||
+                Number(a.item.__slfOriginalIndexOnce ?? a.item.dataset.slfOriginalIndex ?? 999999999) -
+                Number(b.item.__slfOriginalIndexOnce ?? b.item.dataset.slfOriginalIndex ?? 999999999));
         const index = rows.findIndex(item => item.item === tr);
         if (index >= 0) return index + 1;
         const better = rows.filter(item => Number(item.score) > Number(score || 0)).length;
@@ -196,33 +217,50 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     refreshVisibleRankBadges() {
-        const table = this.findTransferTable();
-        if (!table) return;
-        const rows = [...table.querySelectorAll('tr')]
+        const rows = this.visibleFmxRows()
             .filter(tr => tr.dataset && tr.dataset.slfPlayerId && tr.dataset.slfAnalyzerScore !== undefined)
             .map(tr => ({ tr, score: Number(tr.dataset.slfAnalyzerScore || -999999999) }))
-            .sort((a, b) => b.score - a.score);
+            .sort((a, b) => b.score - a.score ||
+                Number(a.tr.__slfOriginalIndexOnce ?? a.tr.dataset.slfOriginalIndex ?? 999999999) -
+                Number(b.tr.__slfOriginalIndexOnce ?? b.tr.dataset.slfOriginalIndex ?? 999999999));
         rows.forEach((entry, index) => {
+            const rank = index + 1;
             const chip = entry.tr.querySelector('.slf-transfer-verdict-chip[data-verdict-base]');
+            const ctx = entry.tr.__slfBadgeRenderContext;
+
+            if (ctx && typeof this.renderRankVerdictChip === 'function') {
+                const verdict = Object.assign({}, ctx.verdict, { rank });
+                ctx.verdict = verdict;
+
+                if (chip) {
+                    const tmp = document.createElement('span');
+                    tmp.innerHTML = this.renderRankVerdictChip(verdict);
+                    const newChip = tmp.firstElementChild;
+                    if (newChip) chip.replaceWith(newChip);
+                }
+
+                const trigger = entry.tr.querySelector('.slf-transfer-decision-details-trigger');
+                if (trigger && typeof this.buildDecisionDetailsHtml === 'function') {
+                    const html = this.buildDecisionDetailsHtml(
+                        ctx.row, ctx.profile || ctx.fallbackProfile, ctx.slfAlter, ctx.markers, verdict);
+                    const tmp = document.createElement('span');
+                    tmp.innerHTML = html;
+                    const newTrigger = tmp.firstElementChild;
+                    if (newTrigger) trigger.replaceWith(newTrigger);
+                }
+                return;
+            }
+
             if (!chip) return;
             const base = chip.dataset.verdictBase || 'WATCH';
             const labelEl = chip.querySelector('.slf-transfer-verdict-label');
-            if (labelEl) labelEl.textContent = `${base} #${index + 1}`;
-            else chip.childNodes[0].textContent = `${base} #${index + 1}`;
+            if (labelEl) labelEl.textContent = `${base} #${rank}`;
+            else if (chip.childNodes[0]) chip.childNodes[0].textContent = `${base} #${rank}`;
         });
     },
 
-    cleanupStandaloneMarketNominalControls(root = document) {
-        const scope = root || document;
-        const duplicateDetails = [...scope.querySelectorAll('.slf-transfer-details > summary')]
-            .filter(summary => /^(MKT|N)$/i.test((summary.textContent || '').trim()))
-            .map(summary => summary.closest('.slf-transfer-details'))
-            .filter(Boolean);
-
-        if (duplicateDetails.length) {
-            console.warn('[SLF Transfer Analyzer] removed standalone MKT/N controls', duplicateDetails.length);
-            duplicateDetails.forEach(el => el.remove());
-        }
+    cleanupStandaloneMarketNominalControls() {
+        // Deprecated: standalone nominal/market controls are no longer rendered.
     },
 
     bindDetailsAutoClose() {

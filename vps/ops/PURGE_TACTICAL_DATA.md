@@ -22,6 +22,13 @@ The following collections are not touched:
 - `transfer_history`
 - `wiki_docs`
 
+Note (#525): `transfer_history` appears above only because this tactical purge
+must not touch it. The collection itself is retired — the API rejects the exact
+name and the exporter no longer reads it — and its remaining VPS data is purged
+separately by `vps/ops/purge_transfer_history.py` (see
+`vps/ops/PURGE_TRANSFER_HISTORY.md`). That tool's target list and semantics are
+independent of this document.
+
 After successful source-data verification, exporter/RAG rebuild and Google Drive
 sync, the operation empties `/var/backups/slf-code/`. It does not create a new
 backup before changing data.

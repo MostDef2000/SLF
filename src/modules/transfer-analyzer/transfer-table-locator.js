@@ -1,6 +1,8 @@
-// Transfer Table Locator
-// Extracted verbatim from transfer-market-analyzer.js (stage 1 refactor).
-// Assigned onto the TransferMarketAnalyzer facade; behaviour unchanged.
+// Transfer Table Locator — FMX market adapter (FS-525).
+// Single FMX path for the live fm2026 v2 layout: `.fmx-rows.fmx-market`
+// root with direct `.fmx-row.fmx-tmarket` children and `span[data-col]`
+// cells. Legacy table scoring/header detection removed.
+// Assigned onto the TransferMarketAnalyzer facade.
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     TransferMarketAnalyzer.stage1TableLocatorApplied = true;
@@ -14,302 +16,119 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     },
 
     isPage() {
-        // Transfer detail pages are not list/analysis pages.
-        // Do not mount analyzer UI, hydration, tooltips, observers or requests there.
-        return location.pathname.includes('/transfers.php') && !this.isTransferDetailPage();
+        // Exact market route only. Detail pages (action=view) and the
+        // removed history surface (action=history) are not market pages.
+        // Other transfers subpages (offers/requests, .mint-table) are
+        // additionally excluded by requiring the FMX market root in
+        // findTransferTable()/mount().
+        if (!location.pathname.endsWith('/transfers.php')) return false;
+        if (this.isTransferDetailPage()) return false;
+        if (new URLSearchParams(location.search).get('action') === 'history') return false;
+        return true;
     },
 
-    isHistoryPage() {
-        return location.pathname.includes('/transfers.php') &&
-            !this.isTransferDetailPage() &&
-            new URLSearchParams(location.search).get('action') === 'history';
+    findTransferTable(doc = document) {
+        if (!doc || typeof doc.querySelector !== 'function') return null;
+        return doc.querySelector('.fmx-rows.fmx-market') || null;
     },
 
-    isWrapperTable(table) {
-        if (!table) return true;
+    marketRowElements(root) {
+        if (!root) return [];
 
-        const id = String(table.id || '').toLowerCase();
-        const cls = String(table.className || '').toLowerCase();
+        const isMarketRow = el => !!el && !!el.classList &&
+            el.classList.contains('fmx-row') && el.classList.contains('fmx-tmarket');
 
-        if (id === 'globalcontent') return true;
-        if (cls.includes('game-ui__background')) return true;
-
-        const nestedTables = table.querySelectorAll('table').length;
-        const rows = table.querySelectorAll('tr').length;
-
-        if (nestedTables >= 3 && rows > 20) return true;
-
-        return false;
-    },
-
-    getPlayerLinksIn(table) {
-        if (!table) return [];
-
-        return [...table.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
-    },
-
-    scoreTransferTable(table) {
-        if (!table || this.isWrapperTable(table)) return -999;
-
-        const text = this.normalizeLower(table.innerText);
-        const rows = [...table.querySelectorAll('tr')];
-        const playerLinks = this.getPlayerLinksIn(table);
-        const nestedTables = table.querySelectorAll('table').length;
-
-        const headerScore =
-            (text.includes('амплуа') ? 4 : 0) +
-            (text.includes('фамилия') || text.includes('имя') ? 4 : 0) +
-            (text.includes('цена') ? 3 : 0) +
-            (text.includes('тал') ? 1 : 0) +
-            (text.includes('воз') ? 1 : 0) +
-            (text.includes('пот') ? 1 : 0) +
-            (text.includes('дата') || text.includes('оконч') ? 1 : 0);
-
-        const playerScore = Math.min(playerLinks.length, 20) * 3;
-
-        const sizePenalty =
-            rows.length > 80 ? 20 :
-            rows.length > 40 ? 8 :
-            0;
-
-        const nestedPenalty =
-            nestedTables > 0 ? nestedTables * 2 : 0;
-
-        return headerScore + playerScore - sizePenalty - nestedPenalty;
-    },
-
-    findTransferTable() {
-        const tables = [...document.querySelectorAll('table')];
-
-        const candidates = tables
-            .map(table => ({
-                table,
-                score: this.scoreTransferTable(table),
-                rows: table.querySelectorAll('tr').length,
-                nested: table.querySelectorAll('table').length,
-                playerLinks: this.getPlayerLinksIn(table).length,
-                id: table.id || '',
-                cls: String(table.className || ''),
-                sample: this.normalizeLower(table.innerText).slice(0, 220)
-            }))
-            .filter(x => x.score > 0 && x.playerLinks > 0)
-            .sort((a, b) => b.score - a.score);
-
-        if (candidates.length) {
-            debugLog('[SLF Transfer Analyzer] findTransferTable', {
-                found: true,
-                selected: {
-                    score: candidates[0].score,
-                    rows: candidates[0].rows,
-                    nested: candidates[0].nested,
-                    playerLinks: candidates[0].playerLinks,
-                    id: candidates[0].id,
-                    sample: candidates[0].sample
-                },
-                candidates: candidates.slice(0, 5).map(x => ({
-                    score: x.score,
-                    rows: x.rows,
-                    nested: x.nested,
-                    playerLinks: x.playerLinks,
-                    id: x.id,
-                    sample: x.sample
-                }))
-            });
-
-            return candidates[0].table;
+        if (root.children) {
+            return [...root.children].filter(isMarketRow);
         }
 
-        const playerLinks = [...document.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
-
-        const tableMap = new Map();
-
-        playerLinks.forEach(a => {
-            let node = a;
-
-            while (node && node !== document.body) {
-                if (node.tagName && node.tagName.toLowerCase() === 'table') {
-                    if (!this.isWrapperTable(node)) {
-                        tableMap.set(node, (tableMap.get(node) || 0) + 1);
-                        break;
-                    }
-                }
-
-                node = node.parentElement;
-            }
-        });
-
-        const fallback = [...tableMap.entries()]
-            .map(([table, count]) => ({
-                table,
-                count,
-                rows: table.querySelectorAll('tr').length,
-                nested: table.querySelectorAll('table').length,
-                sample: this.normalizeLower(table.innerText).slice(0, 220)
-            }))
-            .filter(x => x.count >= 3)
-            .sort((a, b) => {
-                if (b.count !== a.count) return b.count - a.count;
-                return a.rows - b.rows;
-            });
-
-        const found = fallback[0]?.table || null;
-
-        debugLog('[SLF Transfer Analyzer] findTransferTable fallback', {
-            found: !!found,
-            fallback: fallback.slice(0, 5).map(x => ({
-                count: x.count,
-                rows: x.rows,
-                nested: x.nested,
-                sample: x.sample
-            }))
-        });
-
-        return found;
+        return [...root.querySelectorAll('.fmx-row.fmx-tmarket')]
+            .filter(el => el.parentNode === root);
     },
 
-    findHeaderRow(table) {
-        if (!table) return null;
+    isHiddenMarketRow(rowEl) {
+        if (!rowEl) return true;
+        if (rowEl.hidden) return true;
+        if (typeof rowEl.hasAttribute === 'function' && rowEl.hasAttribute('hidden')) return true;
 
-        return [...table.querySelectorAll('tr')].find(tr => {
-            const text = this.normalizeLower(tr.innerText);
+        const style = rowEl.style || null;
+        if (style && style.display === 'none') return true;
 
-            return text.includes('амплуа') &&
-                (
-                    text.includes('фамилия') ||
-                    text.includes('имя')
-                );
-        }) || null;
+        const styleAttr = typeof rowEl.getAttribute === 'function'
+            ? String(rowEl.getAttribute('style') || '')
+            : '';
+        return /display\s*:\s*none/i.test(styleAttr);
     },
 
-    ensureAnalysisHeader(table) {
-        const headerRow = this.findHeaderRow(table);
+    parseVisibleRows(doc = document) {
+        const root = this.findTransferTable(doc);
 
-        if (!headerRow) {
-            console.warn('[SLF Transfer Analyzer] header row not found');
-            return;
-        }
+        if (!root) return [];
 
-        if (headerRow.querySelector('.slf-transfer-analysis-header')) return;
-
-        const cell = document.createElement('td');
-        cell.className = 'slf-transfer-analysis-header';
-        cell.textContent = this.isHistoryPage() ? 'VPS' : 'TM анализ';
-        cell.style.cssText = `
-            color:#7cff7c;
-            font-weight:bold;
-            text-align:center;
-            min-width:${this.isHistoryPage() ? '80px' : '0'};
-            width:auto;
-            border-left:1px solid #444;
-            background:#202020;
-        `;
-
-        headerRow.appendChild(cell);
-    },
-
-    getHeaderMap(table) {
-        const headerRow = this.findHeaderRow(table);
-
-        const cells = headerRow
-            ? [...headerRow.querySelectorAll('td, th')].map(c => this.normalizeLower(c.innerText))
-            : [];
-
-        const find = (...needles) => {
-            const normalizedNeedles = needles.map(n => this.normalizeLower(n));
-
-            const idx = cells.findIndex(text => {
-                return normalizedNeedles.some(n => text.includes(n));
-            });
-
-            return idx >= 0 ? idx : null;
-        };
-
-        const map = {
-            id: find('#', 'id'),
-            pos: find('амплуа'),
-            name: find('фамилия', 'имя'),
-            club: find('команда', 'клуб'),
-            age: find('возраст', 'воз'),
-            talent: find('талант', 'тал'),
-            potential: find('потенциал', 'пот'),
-            scoutSkill: find('скилл', 'ск'),
-            price: find('цена', 'сумма'),
-            date: find('дата'),
-            fromClub: find('откуда'),
-            toClub: find('куда'),
-            transferSum: find('сумма'),
-            sellerManager: find('от кого'),
-            buyerManager: find('кому'),
-            transferType: find('тип'),
-            endDate: find('дата окончания', 'оконч'),
-            bids: find('предл', 'став')
-        };
-
-        debugLog('[SLF Transfer Analyzer] header map', {
-            cells,
-            map
-        });
-
-        return map;
-    },
-
-    parseVisibleRows() {
-        const table = this.findTransferTable();
-
-        if (!table) return [];
-
-        this.ensureAnalysisHeader(table);
-
-        const map = this.getHeaderMap(table);
-        const rows = [...table.querySelectorAll('tr')];
-
-        const parsed = rows
-            .map((tr, index) => this.parseRow(tr, index, map))
+        const parsed = this.marketRowElements(root)
+            .map((rowEl, index) => ({ rowEl, index }))
+            .filter(({ rowEl }) => !this.isHiddenMarketRow(rowEl))
+            .map(({ rowEl, index }) => this.parseRow(rowEl, index))
             .filter(Boolean);
 
-        debugLog('[SLF Transfer Analyzer] parseVisibleRows', parsed);
+        if (typeof debugLog === 'function') {
+            debugLog('[SLF Transfer Analyzer] parseVisibleRows', parsed);
+        }
 
         return parsed;
     },
 
-    findPlayerLinkInRow(tr) {
-        const links = [...tr.querySelectorAll('a[href]')]
-            .filter(a => {
-                const href = a.getAttribute('href') || '';
-                return /player\.php/i.test(href) && /id=\d+/i.test(href);
-            });
+    playerIdFromHref(value) {
+        const href = String(value || '');
+        if (!href) return '';
 
-        if (!links.length) return null;
+        try {
+            const url = new URL(href, 'https://slf.fm');
+            if (!/(?:player|alter)\.php$/i.test(url.pathname)) return '';
+            for (const key of ['id', 'player_id', 'playerId', 'player']) {
+                const candidate = url.searchParams.get(key);
+                if (/^\d+$/.test(candidate || '')) return candidate;
+            }
+            return '';
+        } catch (error) {
+            const m = href.match(/[?&](?:id|player_id|playerId|player)=(\d+)/i);
+            return m ? m[1] : '';
+        }
+    },
 
-        const scored = links
-            .map(a => {
-                const text = this.normalizeText(a.textContent || '');
-                const title = this.normalizeText(a.getAttribute('title') || '');
-                const href = a.getAttribute('href') || '';
-                const nameCandidate = title || text;
+    transferIdFromHref(value) {
+        const href = String(value || '');
+        if (!href) return '';
 
-                const hasLetters = /[A-Za-zА-Яа-яЁё]/.test(nameCandidate);
-                const hasSpace = /\s/.test(nameCandidate);
+        try {
+            const url = new URL(href, 'https://slf.fm');
+            if (url.pathname !== '/transfers.php') return '';
+            for (const key of ['transfer_id', 'transfer', 'tl']) {
+                const candidate = url.searchParams.get(key);
+                if (/^\d+$/.test(candidate || '')) return candidate;
+            }
+            const id = url.searchParams.get('id') || '';
+            return url.searchParams.get('action') === 'view' && /^\d+$/.test(id) ? id : '';
+        } catch (error) {
+            const m = href.match(/[?&](?:transfer_id|transfer|tl)=(\d+)/i);
+            return m ? m[1] : '';
+        }
+    },
 
-                let score = 0;
-                if (hasLetters) score += 5;
-                if (hasSpace) score += 2;
-                if (nameCandidate.length >= 3 && nameCandidate.length <= 40) score += 2;
-                if (href.includes('action=view')) score += 1;
+    findPlayerLinkInRow(rowEl) {
+        if (!rowEl || typeof rowEl.querySelector !== 'function') return null;
 
-                return { a, score, nameCandidate };
-            })
-            .sort((a, b) => b.score - a.score);
+        const nameCell = rowEl.querySelector('[data-col="name"]');
+        const inNameCell = nameCell
+            ? nameCell.querySelector('a[href*="player.php"]')
+            : null;
+        if (inNameCell) return inNameCell;
 
-        return scored[0].a;
+        const links = [...rowEl.querySelectorAll('a[href]')]
+            .filter(a => this.playerIdFromHref(a.getAttribute('href') || '') &&
+                /player\.php/i.test(a.getAttribute('href') || ''));
+
+        return links[0] || null;
     },
 
     cleanPlayerName(raw) {

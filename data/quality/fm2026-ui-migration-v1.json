@@ -15,7 +15,7 @@
     "match parser and manual recommendation",
     "tactics dropdown and save dialog",
     "runtime version badge",
-    "transfer toolbar, candidate scanner, purchase forecast and history",
+    "transfer toolbar, candidate scanner and FMX transfer workspace (purchase forecast and transfer history retired in #525)",
     "training reference guide",
     "loan-limit helper",
     "saved-form notice",
@@ -61,12 +61,12 @@
   ],
   "renderedSinkReview": [
     {
-      "surface": "purchase forecast rows",
-      "source": "VPS transfer_history records",
+      "surface": "transfer candidate rows",
+      "source": "live FMX market rows, TM enrichment, alter enrichment (SLF alter card parser, slf-alter-layer.js) and VPS temp index/enriched collections (transfer_candidate_scan_index_tmp / transfer_candidate_scan_enriched_tmp) (no VPS transfer_history; retired in #525)",
       "sink": "innerHTML",
       "controls": [
-        "escapeForecastHtml for text and attributes",
-        "same-origin player URL validation required by hostile-record browser test"
+        "TransferCandidateScanner.escape for names, clubs, URLs and enrichment text",
+        "escapeHtml in transfer details builder for TM/alter profile fields"
       ]
     },
     {
@@ -107,7 +107,7 @@
     "fmDesktopScenarioCount": 5,
     "responsiveScenarioCount": 4,
     "hostileStringScenarios": [
-      "VPS purchase forecast record",
+      "transfer candidate row text",
       "championship team name"
     ]
   },

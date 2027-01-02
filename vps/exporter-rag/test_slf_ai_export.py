@@ -44,6 +44,17 @@ def write_json_file(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
+def file_snapshot(root):
+    """Return every file below root as bytes, or None when root is absent."""
+    root = Path(root)
+    if not root.exists():
+        return None
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in root.rglob("*") if path.is_file()
+    }
+
+
 def run_main(argv):
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr):
@@ -478,6 +489,95 @@ class ApiBaseValidationTests(unittest.TestCase):
                 "--collections", "tactics", "--out", tmp, "--cache-dir", tmp,
             ])
         self.assertEqual(rc, 0)
+
+
+class TransferHistoryRetirementTests(unittest.TestCase):
+    """Explicit retired-collection requests fail closed before any I/O."""
+
+    retired_error = "ERROR: collection transfer_history is retired (#525); refusing to export"
+
+    def test_default_collections_exclude_transfer_history(self):
+        self.assertNotIn("transfer_history", slf_ai_export.DEFAULT_COLLECTIONS)
+
+    def test_explicit_transfer_history_alone_is_ignored_before_fetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            cache = Path(tmp) / "cache"
+            write_json_file(out / "manifest.json", {"sentinel": "keep-manifest"})
+            write_json_file(out / "data" / "analytics_summary.json", {"sentinel": "keep-analytics"})
+            out_before = file_snapshot(out)
+            with mock.patch.object(slf_ai_export, "fetch_collection") as fetch, \
+                    mock.patch.object(slf_ai_export, "normalize_api_payload") as normalize:
+                rc, stderr = run_main([
+                    "--api-token", "synthetic-token",
+                    "--collections", "transfer_history",
+                    "--out", str(out), "--cache-dir", str(cache),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn(self.retired_error, stderr)
+            fetch.assert_not_called()
+            normalize.assert_not_called()
+            self.assertFalse(cache.exists(), "retired request must not create cache_dir")
+            self.assertEqual(file_snapshot(out), out_before,
+                             "existing output files must remain byte-identical")
+
+    def test_explicit_transfer_history_combined_with_tactics_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            cache = Path(tmp) / "cache"
+            write_json_file(out / "manifest.json", {"sentinel": "keep-manifest"})
+            out_before = file_snapshot(out)
+            with mock.patch.object(slf_ai_export, "fetch_collection") as fetch, \
+                    mock.patch.object(slf_ai_export, "fetch_collection_raw") as fetch_raw:
+                rc, stderr = run_main([
+                    "--api-token", "synthetic-token",
+                    "--collections", "transfer_history,tactics",
+                    "--out", str(out), "--cache-dir", str(cache),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn(self.retired_error, stderr)
+            fetch.assert_not_called()
+            fetch_raw.assert_not_called()  # tactics must not be fetched after refusal
+            self.assertFalse(cache.exists(), "retired request must not create cache_dir")
+            self.assertEqual(file_snapshot(out), out_before,
+                             "combined request must not export tactics or alter outputs")
+
+    def test_skip_api_does_not_read_stale_transfer_history_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            cache = Path(tmp) / "cache"
+            sentinel = "STALE_TRANSFER_SENTINEL"
+            write_json_file(cache / "transfer_history.json", [
+                {"eventKey": sentinel, "transfer": {"price": 123}},
+            ])
+            write_json_file(cache / "tactics.json", [{"gameId": "g1"}])
+            write_json_file(out / "manifest.json", {"sentinel": "keep-manifest"})
+            cache_before = file_snapshot(cache)
+            out_before = file_snapshot(out)
+
+            def unexpected_read(path, *args, **kwargs):
+                raise AssertionError(f"retired request read a file before refusal: {path}")
+
+            with mock.patch.object(slf_ai_export, "fetch_collection") as fetch, \
+                    mock.patch.object(
+                        slf_ai_export,
+                        "normalize_api_payload",
+                        wraps=slf_ai_export.normalize_api_payload,
+                    ) as normalize, \
+                    mock.patch.object(Path, "read_text", new=unexpected_read):
+                rc, stderr = run_main([
+                    "--skip-api", "--collections", "transfer_history,tactics",
+                    "--out", str(out), "--cache-dir", str(cache),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn(self.retired_error, stderr)
+            self.assertNotIn(sentinel, stderr)
+            fetch.assert_not_called()
+            normalize.assert_not_called()  # stale cache must never be normalized
+            self.assertEqual(file_snapshot(cache), cache_before,
+                             "pre-existing cache files must remain byte-identical")
+            self.assertEqual(file_snapshot(out), out_before,
+                             "skip-api refusal must not alter existing outputs")
 
 
 if __name__ == "__main__":

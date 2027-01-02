@@ -1,7 +1,7 @@
 {
   "schema": "slf_runtime_reachability_manual_review_v1",
-  "reviewedAt": "2026-11-27",
-  "reviewCandidateCount": 62,
+  "reviewedAt": "2027-01-02",
+  "reviewCandidateCount": 50,
   "scope": "Runtime review after introducing the FM 2026 design adapters for match, transfer, team and training surfaces. Active manual telemetry remains separated; the UI adapters preserve classic-DOM fallbacks and one read-only storage migration key remains. Issue #333 extension: direct symbol-level review of two active Tactical Suite v10 modules containing exact read-only old preset aliases; no deletion or new runtime behavior authorized by this evidence.",
   "classificationDefinitions": {
     "ACTIVE": "Directly used by the current production workflow.",
@@ -180,24 +180,6 @@
       ]
     },
     {
-      "file": "src/modules/transfer-analyzer/transfer-history-money-parser.js",
-      "auditStatus": "UNREFERENCED_CANDIDATE",
-      "classification": "REVIEW_REQUIRED",
-      "evidence": [
-        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
-        "Transfer analyzer modules may patch shared objects by side effect, so absence of a public-symbol edge is not deletion evidence."
-      ]
-    },
-    {
-      "file": "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
-      "auditStatus": "UNREFERENCED_CANDIDATE",
-      "classification": "REVIEW_REQUIRED",
-      "evidence": [
-        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
-        "Its scanner integration and side-effect behavior require transfer-scope runtime inspection."
-      ]
-    },
-    {
       "file": "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
       "auditStatus": "UNREFERENCED_CANDIDATE",
       "classification": "REVIEW_REQUIRED",
@@ -216,15 +198,6 @@
       ]
     },
     {
-      "file": "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
-      "auditStatus": "UNREFERENCED_CANDIDATE",
-      "classification": "REVIEW_REQUIRED",
-      "evidence": [
-        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
-        "Date-normalization or forecast patching may occur by load-order side effect and requires dedicated inspection."
-      ]
-    },
-    {
       "file": "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
       "auditStatus": "UNREFERENCED_CANDIDATE",
       "classification": "REVIEW_REQUIRED",
@@ -234,28 +207,19 @@
       ]
     },
     {
-      "file": "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
+      "file": "src/modules/transfer-analyzer/transfer-workspace.js",
       "auditStatus": "UNREFERENCED_CANDIDATE",
       "classification": "REVIEW_REQUIRED",
       "evidence": [
-        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
-        "Cache policy attachment and storage compatibility require transfer-scope runtime inspection."
-      ]
-    },
-    {
-      "file": "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
-      "auditStatus": "UNREFERENCED_CANDIDATE",
-      "classification": "REVIEW_REQUIRED",
-      "evidence": [
-        "The module is bundled and published but has no positive reachability evidence in the current dependency audit.",
-        "DOM cleanup or analyzer patching may be data-driven and is not proven unreachable by the current static scan."
+        "Renamed in #525 from transfer-history-visible-analysis-cleanup.js to transfer-workspace.js; fm2026 two-column workspace mounting the analyzer toolbar and candidate scanner before .fmx-card--market.",
+        "Forecast/history cleanup and obsolete price-input handling removed in #525; workspace/status/style ids and responsive CSS retained. Registered in src/app/bundle-order.json dependency audit."
       ]
     },
     {
       "file": "src/modules/transfer-analyzer/transfer-table-locator.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Single FMX market adapter (#525): isPage/findTransferTable/marketRowElements/parseVisibleRows over .fmx-rows.fmx-market; legacy table scoring/header detection removed.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -264,34 +228,7 @@
       "file": "src/modules/transfer-analyzer/transfer-money-parser.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
-        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
-        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
-      ]
-    },
-    {
-      "file": "src/modules/transfer-analyzer/transfer-analysis-cache.js",
-      "classification": "ACTIVE",
-      "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
-        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
-        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
-      ]
-    },
-    {
-      "file": "src/modules/transfer-analyzer/transfer-market-baseline.js",
-      "classification": "ACTIVE",
-      "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
-        "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
-        "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
-      ]
-    },
-    {
-      "file": "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
-      "classification": "ACTIVE",
-      "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "FMX money extraction (#525): parseMoney/formatSlfMoneyShort/parseNominalRatio with direct [data-col=price] extraction; scanner money patch consolidated here.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -300,7 +237,7 @@
       "file": "src/modules/transfer-analyzer/transfer-details-html-builder.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Details HTML builder for the live FMX analyzer (#525): MKT score category and p75/ratio-dependent rendering removed; actual price, valid nominal and skill/activity reasons retained.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -309,7 +246,7 @@
       "file": "src/modules/transfer-analyzer/transfer-marker-builder.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Marker builder for the live FMX analyzer (#525): market (MKT) marker invocation removed; TM transfer-history/academy markers (not SLF history) retained.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -318,7 +255,7 @@
       "file": "src/modules/transfer-analyzer/transfer-verdict-engine.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Verdict engine for the live FMX analyzer (#525): market-ratio dependencies removed by simplifying predicates, no new thresholds; hard stops/readiness/other markers retained.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -327,8 +264,7 @@
       "file": "src/modules/transfer-analyzer/transfer-badge-renderer.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
-        "Issue #275 split: facade retains row-badge core, ranks and cleanup; 33/33 method bodies verified identical across the four badge files.",
+        "Badge renderer for FMX rows (#525): badge inside [data-col=name], MKT metrics and obsolete cleanup removed; loading/error states and tooltip portal binding retained.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -337,7 +273,7 @@
       "file": "src/modules/transfer-analyzer/transfer-badge-marker-taxonomy.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Issue #275 verbatim extraction from transfer-badge-renderer.js; marker category/slot/rank helpers, 8/8 bodies identical.",
+        "Marker taxonomy for the live FMX analyzer (#525): market classification/placeholder removed; remaining marker categories retained.",
         "Assigned onto the TransferMarketAnalyzer facade via Object.assign; pure logic, no host capabilities.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -346,7 +282,7 @@
       "file": "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Issue #275 verbatim extraction from transfer-badge-renderer.js; analysis-group and verdict rendering, 11/11 bodies identical.",
+        "Verdict groups for the live FMX analyzer (#525): groups simplified, verdict and compact core markers retained; ratio-derived reasons removed.",
         "Assigned onto the TransferMarketAnalyzer facade via Object.assign; string/HTML builders without direct host capabilities.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -355,7 +291,7 @@
       "file": "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Issue #275 verbatim extraction from transfer-badge-renderer.js; tooltip styles, portal positioning, structured tooltips and compact chips, 5/5 bodies identical.",
+        "Tooltip portal for the live FMX analyzer (#525): MKT CSS/tooltip branch removed; fixed tooltip portal and MIN chip presentation retained.",
         "Assigned onto the TransferMarketAnalyzer facade via Object.assign; document/window host capabilities declared.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -364,7 +300,7 @@
       "file": "src/modules/transfer-analyzer/transfer-table-sorter.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 1 verbatim extraction from transfer-market-analyzer.js (specs/002-refactoring-program); 146/146 method bodies verified identical programmatically.",
+        "Sorter for FMX rows (#525): sorts real .fmx-row nodes after .fmx-rows__head by original index; MKT bargain/overpriced metrics and T-up sort removed.",
         "Methods are assigned onto the TransferMarketAnalyzer facade via Object.assign and invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit; loaded after the facade in bundle order."
       ]
@@ -382,7 +318,7 @@
       "file": "src/modules/transfer-analyzer/tm-enrichment-cache.js",
       "classification": "ACTIVE",
       "evidence": [
-        "Stage 3 verbatim extraction from tm-enrichment-layer.js (specs/002-refactoring-program); 37/37 method bodies verified identical programmatically.",
+        "Minimal non-persistent TM enrichment cache interface (#525, live-only): persistent localStorage caching removed.",
         "Methods assigned onto the TMEnrichmentLayer facade via Object.assign; invoked through unchanged this-binding call sites.",
         "Registered in src/app/bundle-order.json dependency audit immediately after the facade."
       ]
@@ -437,7 +373,7 @@
       "classification": "ACTIVE",
       "evidence": [
         "Stage 4 verbatim extraction (specs/002-refactoring-program); engine facade body verified identical programmatically.",
-        "Issue #377 (2026-10-20): adds the shared hasLegacyPriorityInputs() family predicate consumed by the bridge preflight, the lab controlsAvailable and the manual watcher; the word 'legacy' in the new comments names the checkbox control family, not obsolete code — no deletion and no behavior beyond the documented family precedence is authorized by this entry."
+        "Issue #377 (2026-10-20): adds the shared hasLegacyPriorityInputs() family predicate consumed by the bridge preflight, the lab controlsAvailable and the manual watcher; the word 'legacy' in the new comments names the checkbox control family, not obsolete code \u2014 no deletion and no behavior beyond the documented family precedence is authorized by this entry."
       ]
     },
     {
@@ -481,7 +417,7 @@
       "classification": "ACTIVE",
       "evidence": [
         "Issue #523: pure live tactic-mismatch classifier (ruleDecision.tacticMismatch, slf_tactic_mismatch_v1); consumed by re-plan-engine.js (computeTacticMismatch) and tactic-preset-direction-policy.js (equalGapException); registered in src/app/bundle-order.json dependency audit (requires NativeTemplateMapping runtime, hostCapabilities window).",
-        "Active production module; the word 'legacy' appears only in the guards for legacy etalon scenarios s1–s6 (hasLegacyEtalonScenario / LEGACY_SCENARIO_IDS). Covered by tools/test-tactic-mismatch.mjs."
+        "Active production module; the word 'legacy' appears only in the guards for legacy etalon scenarios s1\u2013s6 (hasLegacyEtalonScenario / LEGACY_SCENARIO_IDS). Covered by tools/test-tactic-mismatch.mjs."
       ]
     },
     {
@@ -554,8 +490,8 @@
       "auditStatus": "ACTIVE_WITH_LEGACY_MARKERS",
       "classification": "ACTIVE",
       "evidence": [
-        "Module is bundled, has incoming dependencies and external symbol references (active evidence).",
-        "Legacy markers come from the intentional legacy-storage purge: scanner init enumerates and removes localStorage keys v1..v9 with a key!==this.storageKey guard (round-1 audit fix, PR #344).",
+        "Top 20 candidate scanner (#525): v10 storage schema declared once in the scanner base, legacy v1..v9 keys purged on start with a key!==this.storageKey guard; FMX projection and mint-pager pagination.",
+        "Module is bundled, has incoming dependencies and external symbol references (active evidence); started once from bootstrap after the policies load.",
         "No obsolete symbols introduced; the legacy key chain is a cleanup list, not legacy code."
       ]
     },
@@ -575,7 +511,7 @@
       "classification": "ACTIVE",
       "evidence": [
         "Issue #385: UI-only patch that fetches the championship table from roster.php and mounts it as a card in the left column right below the lineup pitch, moving the infirmary / disqualified / loan-request cards to the bottom of the right column; bundle-registered active code with no deletion candidates of its own.",
-        "Legacy-shaped identifiers (LEGACY_PANEL_ID, suppressLegacyPanel) reference the EXTERNAL legacy side panel #slf-team4-championship-table: after a successful mount the module disarms the legacy placement controller (panel.dataset.slfRosterSideActive='0'), mirrors the legacy module's own cleanup branch (366px grid / overflow layout classes removed) and detaches the panel — an external cleanup target, not retained in-module legacy code.",
+        "Legacy-shaped identifiers (LEGACY_PANEL_ID, suppressLegacyPanel) reference the EXTERNAL legacy side panel #slf-team4-championship-table: after a successful mount the module disarms the legacy placement controller (panel.dataset.slfRosterSideActive='0'), mirrors the legacy module's own cleanup branch (366px grid / overflow layout classes removed) and detaches the panel \u2014 an external cleanup target, not retained in-module legacy code.",
         "Registered in bundle-order dependency audit (91 modules, check-bundle-order OK).",
         "E2E-covered by tests/browser/test_team4_champ_table_swap.py (RED on the base artifact, GREEN on the built artifact)."
       ]
@@ -586,7 +522,7 @@
       "evidence": [
         "Issue #409 wave 2 (2026-11-11): new migration coordinator importing pre-migration presets onto native site templates; registered in src/app/bundle-order.json (94 modules, check-bundle-order green) and covered by 14 standalone node scenarios (tests/test-preset-migration.mjs).",
         "The literal legacy/deprecated markers are semantic, not stale: readLegacyLocalRaw() and the legacy_local source label name the REAL pre-migration localStorage store (CONFIG.STORAGE_KEY) the migration reads once; the word deprecated marks the defense-in-depth guard that EXCLUDES retired preset names from import (PresetStorage.isRetiredBuiltInPreset).",
-        "No legacy code paths exist to extract: the module is new, issues only NativeTemplateApi.saveTemplate (never delete/rename — verified by two independent adversarial reviews), and its only localStorage writes are the migration receipt and the scoped cache via the recordMigratedTemplate seam."
+        "No legacy code paths exist to extract: the module is new, issues only NativeTemplateApi.saveTemplate (never delete/rename \u2014 verified by two independent adversarial reviews), and its only localStorage writes are the migration receipt and the scoped cache via the recordMigratedTemplate seam."
       ]
     },
     {
@@ -625,6 +561,15 @@
       "evidence": [
         "Issue #477: canon-first final selection added at the existing merge seam; matched canon owns six manual settings, unresolved canon suppresses the actionable vector (P1-2).",
         "Legacy preset/etalon path preserved when no canon decision exists; autoApply stays false; existing T1-T6 + s2/s3/s6 tests green."
+      ]
+    },
+    {
+      "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+      "classification": "ACTIVE",
+      "evidence": [
+        "Live-only FMX transfer analyzer (#525): parseRow(rowEl,index) over [data-col] cells, parallel live analysis (compact-MKT dissolved into the analyzer), badge/sort/reset on FMX rows; baseline/history loading, analysis cache and T-up/MKT buttons removed.",
+        "Started from src/app/bootstrap.js via TransferMarketAnalyzer.start(); rewritten for #525 on the single FMX adapter (transfer-table-locator) with FMX row parsing only — no legacy table path and no legacy markers remain in this module.",
+        "Registered in src/app/bundle-order.json dependency audit."
       ]
     }
   ],

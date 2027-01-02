@@ -67,9 +67,6 @@
     "src/modules/transfer-analyzer/transfer-market-analyzer.js",
     "src/modules/transfer-analyzer/transfer-table-locator.js",
     "src/modules/transfer-analyzer/transfer-money-parser.js",
-    "src/modules/transfer-analyzer/transfer-analysis-cache.js",
-    "src/modules/transfer-analyzer/transfer-market-baseline.js",
-    "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
     "src/modules/transfer-analyzer/transfer-details-html-builder.js",
     "src/modules/transfer-analyzer/transfer-marker-builder.js",
     "src/modules/transfer-analyzer/transfer-verdict-engine.js",
@@ -78,19 +75,12 @@
     "src/modules/transfer-analyzer/transfer-badge-verdict-groups.js",
     "src/modules/transfer-analyzer/transfer-badge-tooltip-portal.js",
     "src/modules/transfer-analyzer/transfer-table-sorter.js",
-    "src/modules/transfer-analyzer/transfer-history-money-parser.js",
-    "src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js",
     "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
-    "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
     "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
     "src/modules/transfer-analyzer/transfer-candidate-full-market-policy.js",
     "src/modules/transfer-analyzer/transfer-candidate-four-ranking-policy.js",
-    "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
     "src/modules/transfer-analyzer/transfer-tm-profile-guard.js",
-    "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
-    "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
-    "src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js",
-    "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
+    "src/modules/transfer-analyzer/transfer-workspace.js",
     "src/modules/team-management/training-reference-guide.js",
     "src/modules/team-management/team-loan-limit-helper.js",
     "src/modules/team-management/team4-alter-current-season-minutes-fix.js",
@@ -105,7 +95,7 @@
   "dependencyAudit": {
     "schema": "slf_module_dependency_audit_v1",
     "status": "complete",
-    "expectedModuleCount": 97,
+    "expectedModuleCount": 87,
     "modules": [
       {
         "file": "src/core/domain.js",
@@ -1865,10 +1855,7 @@
             "phase": "runtime"
           }
         ],
-        "hostCapabilities": [
-          "localStorage",
-          "console"
-        ]
+        "hostCapabilities": []
       },
       {
         "file": "src/modules/transfer-analyzer/tm-enrichment-transport.js",
@@ -1984,9 +1971,7 @@
         ],
         "hostCapabilities": [
           "DOMParser",
-          "localStorage",
-          "fetch",
-          "console"
+          "fetch"
         ]
       },
       {
@@ -2058,8 +2043,7 @@
         "hostCapabilities": [
           "URLSearchParams",
           "document",
-          "location",
-          "console"
+          "location"
         ]
       },
       {
@@ -2076,118 +2060,6 @@
           }
         ],
         "hostCapabilities": []
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-analysis-cache.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "localStorage",
-          "console"
-        ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-market-baseline.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/config.js",
-            "symbols": [
-              "CONFIG"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/api.js",
-            "symbols": [
-              "Api",
-              "normalizeServerRows"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
-            "symbols": [
-              "SLFAlterLayer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": []
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-history-vps-sync.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/domain.js",
-            "symbols": [
-              "buildSlfUrl"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/config.js",
-            "symbols": [
-              "CONFIG",
-              "debugLog"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/api.js",
-            "symbols": [
-              "Api",
-              "normalizeServerRows"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
-            "symbols": [
-              "TMEnrichmentLayer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
-            "symbols": [
-              "SLFAlterLayer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "window",
-          "location",
-          "localStorage",
-          "console"
-        ]
       },
       {
         "file": "src/modules/transfer-analyzer/transfer-details-html-builder.js",
@@ -2278,7 +2150,6 @@
         "hostCapabilities": [
           "document",
           "window",
-          "console",
           "requestAnimationFrame"
         ]
       },
@@ -2346,63 +2217,6 @@
         "hostCapabilities": []
       },
       {
-        "file": "src/modules/transfer-analyzer/transfer-history-money-parser.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": []
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-market-ui-compact-mkt.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/core/domain.js",
-            "symbols": [
-              "buildSlfUrl"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
-            "symbols": [
-              "TMEnrichmentLayer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
-            "symbols": [
-              "SLFAlterLayer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "document",
-          "location",
-          "localStorage",
-          "setTimeout",
-          "console"
-        ]
-      },
-      {
         "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
         "declares": [
           "TransferCandidateScanner"
@@ -2432,35 +2246,25 @@
               "SLFAlterLayer"
             ],
             "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
           }
         ],
         "hostCapabilities": [
           "URL",
           "URLSearchParams",
-          "DOMParser",
           "document",
           "window",
           "location",
           "localStorage",
-          "fetch",
           "setTimeout",
           "console"
         ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-candidate-scanner-money-parser.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
-            "symbols": [
-              "TransferCandidateScanner"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": []
       },
       {
         "file": "src/modules/transfer-analyzer/transfer-candidate-pagination-policy.js",
@@ -2473,13 +2277,24 @@
               "TransferCandidateScanner"
             ],
             "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
+            "symbols": [
+              "TransferMarketAnalyzer"
+            ],
+            "phase": "runtime"
           }
         ],
         "hostCapabilities": [
+          "DOMParser",
           "URL",
+          "URLSearchParams",
           "document",
+          "fetch",
           "location",
-          "localStorage"
+          "unsafeWindow",
+          "window"
         ]
       },
       {
@@ -2511,7 +2326,6 @@
         ],
         "hostCapabilities": [
           "document",
-          "localStorage",
           "console"
         ]
       },
@@ -2524,27 +2338,6 @@
             "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
             "symbols": [
               "TransferCandidateScanner"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "URL",
-          "Node",
-          "document",
-          "location",
-          "localStorage"
-        ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/purchase-forecast-full-date-policy.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
             ],
             "phase": "runtime"
           }
@@ -2576,13 +2369,9 @@
         "hostCapabilities": []
       },
       {
-        "file": "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
-        "declares": [
-          "TransferMyBidsRank"
-        ],
-        "public": [
-          "TransferMyBidsRank"
-        ],
+        "file": "src/modules/transfer-analyzer/transfer-workspace.js",
+        "declares": [],
+        "public": [],
         "requires": [
           {
             "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
@@ -2590,105 +2379,22 @@
               "TransferMarketAnalyzer"
             ],
             "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
+            ],
+            "phase": "runtime"
           }
         ],
         "hostCapabilities": [
-          "URLSearchParams",
-          "DOMParser",
+          "MutationObserver",
+          "Node",
+          "clearTimeout",
           "document",
-          "window",
-          "location",
-          "localStorage",
-          "fetch",
           "setTimeout",
-          "console"
-        ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-my-bids-cache-policy.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-my-bids-rank.js",
-            "symbols": [
-              "TransferMyBidsRank"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "document"
-        ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-history-vps-skip-synced.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/core/config.js",
-            "symbols": [
-              "CONFIG"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/core/api.js",
-            "symbols": [
-              "Api"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/tm-enrichment-layer.js",
-            "symbols": [
-              "TMEnrichmentLayer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/slf-alter-layer.js",
-            "symbols": [
-              "SLFAlterLayer"
-            ],
-            "phase": "runtime"
-          },
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "URL",
-          "URLSearchParams",
-          "DOMParser",
-          "document",
-          "location",
-          "localStorage",
-          "fetch",
-          "setTimeout",
-          "console"
-        ]
-      },
-      {
-        "file": "src/modules/transfer-analyzer/transfer-history-visible-analysis-cleanup.js",
-        "declares": [],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/transfer-analyzer/transfer-market-analyzer.js",
-            "symbols": [
-              "TransferMarketAnalyzer"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "document"
+          "window"
         ]
       },
       {
@@ -2783,34 +2489,6 @@
         ]
       },
       {
-        "file": "src/modules/team-management/team4-form-saved-choice-notice.js",
-        "declares": [
-          "SLFTeam4FormSavedChoiceNotice"
-        ],
-        "public": [],
-        "requires": [
-          {
-            "file": "src/modules/team-management/manual-form-training.js",
-            "symbols": [
-              "SLFManualFormTraining"
-            ],
-            "phase": "runtime"
-          }
-        ],
-        "hostCapabilities": [
-          "MutationObserver",
-          "URLSearchParams",
-          "DOMParser",
-          "document",
-          "window",
-          "location",
-          "fetch",
-          "setTimeout",
-          "clearTimeout",
-          "console"
-        ]
-      },
-      {
         "file": "src/modules/team-management/weekly-form-training.js",
         "declares": [
           "SLFWeeklyFormTraining"
@@ -2871,6 +2549,34 @@
           "URL",
           "URLSearchParams",
           "CustomEvent"
+        ]
+      },
+      {
+        "file": "src/modules/team-management/team4-form-saved-choice-notice.js",
+        "declares": [
+          "SLFTeam4FormSavedChoiceNotice"
+        ],
+        "public": [],
+        "requires": [
+          {
+            "file": "src/modules/team-management/manual-form-training.js",
+            "symbols": [
+              "SLFManualFormTraining"
+            ],
+            "phase": "runtime"
+          }
+        ],
+        "hostCapabilities": [
+          "MutationObserver",
+          "URLSearchParams",
+          "DOMParser",
+          "document",
+          "window",
+          "location",
+          "fetch",
+          "setTimeout",
+          "clearTimeout",
+          "console"
         ]
       },
       {
@@ -2976,6 +2682,13 @@
             "file": "src/core/config.js",
             "symbols": [
               "STATE"
+            ],
+            "phase": "runtime"
+          },
+          {
+            "file": "src/modules/transfer-analyzer/transfer-candidate-scanner.js",
+            "symbols": [
+              "TransferCandidateScanner"
             ],
             "phase": "runtime"
           }

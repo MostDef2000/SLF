@@ -1,34 +1,30 @@
-// Tm Enrichment Cache
-// Extracted verbatim from tm-enrichment-layer.js (stage 3 refactor).
-// Assigned onto the TMEnrichmentLayer facade; behaviour unchanged.
+// Tm Enrichment Cache — live-only, in-memory (never persisted).
+// Assigned onto the TMEnrichmentLayer facade; method names kept for
+// tm-enrichment-profile.js / tm-enrichment-history-rumors.js consumers.
 
 if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
     TMEnrichmentLayer.stage3TmEnrichmentCacheApplied = true;
 
+    const memoryCache = new Map();
+
     Object.assign(TMEnrichmentLayer, {
     loadCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.cacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
+        return Object.fromEntries(memoryCache);
     },
 
     saveCache(cache) {
-        try {
-            localStorage.setItem(this.cacheKey, JSON.stringify(cache));
-        } catch (e) {
-            console.warn('[SLF TM] cache save failed', e);
+        memoryCache.clear();
+        for (const [key, value] of Object.entries(cache || {})) {
+            memoryCache.set(key, value);
         }
     },
 
     clearCache() {
-        localStorage.removeItem(this.cacheKey);
+        memoryCache.clear();
     },
 
     getCache(key) {
-        const cache = this.loadCache();
-        const item = cache[key];
+        const item = memoryCache.get(key);
 
         if (!item) return null;
 
@@ -49,14 +45,10 @@ if (typeof TMEnrichmentLayer !== 'undefined' && TMEnrichmentLayer) {
     },
 
     setCache(key, value) {
-        const cache = this.loadCache();
-
-        cache[key] = {
+        memoryCache.set(key, {
             ...value,
             fetchedAt: Date.now()
-        };
-
-        this.saveCache(cache);
+        });
     },
 
     });

@@ -31,7 +31,7 @@ SLF System = 4 layers
 
 1. Data Collection Layer (VPS)
    - Flask API server and JSON storage
-   - source collections for matches, presets, players, transfers, wiki, tactics
+   - source collections for matches, presets, players, wiki, tactics (transfer_history retired in #525; transfer analysis is live-only in the userscript)
 
 2. Enrichment Layer (RAG Builder)
    - deterministic export-time derivation
@@ -122,9 +122,10 @@ preset_effects_v2
 player_observations
 player_status_cache
 tactics
-transfer_history
 wiki_docs
 ```
+
+`transfer_history` is retired (#525): the exact collection name is rejected by the API (`is_valid_collection`), the exporter no longer reads it, and remaining VPS data is removed by `vps/ops/purge_transfer_history.py` (see `vps/ops/PURGE_TRANSFER_HISTORY.md`).
 
 Operational rule:
 
@@ -223,8 +224,9 @@ data/match_data_summary.json
 data/player_observations_summary.json
 data/preset_effects_summary.json
 data/preset_events_summary.json
-data/transfer_market_summary.json
 ```
+
+`data/transfer_market_summary.json` is no longer produced (retired with `transfer_history` in #525); the exporter must not recreate it.
 
 Expected RAG files:
 
@@ -437,6 +439,8 @@ These invariants remain active and must not be violated by future RAG/storage wo
 - Analyze players only after the user presses the visible analysis action.
 - Button "Сброс cache" may clear old transfer-analysis layers only.
 - Google Drive and RAG must not reintroduce Transfer Analyzer persistent state.
+- Market rows come from the single FMX adapter (`.fmx-rows.fmx-market`); the Top 20 candidate scanner paginates the live market and keeps only its session temp collections.
+- No transfer-history sync, purchase forecast, market baseline or compact-MKT persistent state (#525 retired all of these); TM/alter enrichment is fetched live and not persisted.
 ```
 
 ## 12. Tactical engine contract
@@ -545,6 +549,7 @@ rclone remote: OK
 Drive current sync: OK
 Daily wrapper: OK after filter-file fix
 ChatGPT Drive connector: may require correct Google account and direct file/folder access
+Transfer history: retired in code (#525, live-only FMX analysis); VPS data purge via vps/ops/purge_transfer_history.py is a separate lane-B step
 ```
 
 The PM must verify current state before making operational claims if the task depends on live VPS/Drive data.

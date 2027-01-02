@@ -1,11 +1,12 @@
-// Transfer history visible-analysis cleanup
-// =========================================
+// Transfer workspace (fm2026): analyzer toolbar + candidate scanner
+// ============================================================
 
 if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     const WORKSPACE_ID = 'slf-transfer-workspace';
     const STYLE_ID = 'slf-transfer-workspace-style';
     const STATUS_ID = 'slf-transfer-workspace-status';
     let adaptTimer = 0;
+    let workspaceObserver = null;
 
     function isFm2026() {
         return document.documentElement?.dataset?.slfDesign === 'fm2026' ||
@@ -26,7 +27,6 @@ html[data-slf-design="fm2026"] .slf-transfer-scanner-head,html[data-slf-design="
 html[data-slf-design="fm2026"] .slf-transfer-workspace-title{display:inline-flex!important;align-items:center;gap:6px;margin:0 5px 0 0!important;color:var(--slf-accent2,#43f58c)!important;font-size:12px!important;font-weight:750!important;line-height:1.2!important;white-space:nowrap}
 html[data-slf-design="fm2026"] .slf-transfer-workspace-title::before{content:"";width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--slf-accent,#2bd97c);box-shadow:0 0 9px rgba(43,217,124,.65)}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel label{display:inline-flex!important;align-items:center!important;gap:5px!important;margin:0!important;color:var(--slf-muted,#8b93ab)!important;font-size:10px!important;white-space:nowrap}
-html[data-slf-design="fm2026"] #slf-candidate-max-price{width:84px!important;min-height:26px!important;height:26px!important;margin:0!important;padding:3px 7px!important;font-size:11px!important}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button{min-height:26px!important;height:26px!important;padding:3px 8px!important;border-radius:8px!important;font-size:10.5px!important;line-height:1!important;white-space:nowrap}
 html[data-slf-design="fm2026"] #slf-transfer-candidate-panel button:disabled,html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar button:disabled{opacity:.42!important;cursor:not-allowed!important}
 html[data-slf-design="fm2026"] #slf-candidate-scan,html[data-slf-design="fm2026"] #slf-transfer-analyze-visible{color:#07130c!important;background:linear-gradient(180deg,var(--slf-accent2,#43f58c),#1fb863)!important;border-color:transparent!important}
@@ -42,19 +42,8 @@ html[data-slf-design="fm2026"] #${STATUS_ID}>*{min-width:0;margin:0!important;co
 html[data-slf-design="fm2026"] #${STATUS_ID}>*+*{padding-left:12px;border-left:1px solid rgba(139,147,171,.16)}
 html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-transfer-workspace-solo{display:flex!important;align-items:center!important;flex-wrap:wrap!important;gap:6px!important;width:100%!important;margin:0 0 14px!important;padding:10px 14px!important;background:linear-gradient(180deg,rgba(28,33,50,.98),rgba(23,27,41,.98))!important;border:1px solid var(--slf-border,#38415f)!important;border-radius:14px!important}
 html[data-slf-design="fm2026"] #slf-transfer-analyzer-toolbar.slf-transfer-workspace-solo #slf-transfer-status{flex:1 1 260px;min-width:180px;margin-left:auto!important;color:var(--slf-muted,#8b93ab)!important;font-size:10.5px!important;text-align:right!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-row.slf-transfer-forecast-layout{grid-template-columns:minmax(0,1fr) minmax(360px,410px)!important;gap:12px!important;margin-bottom:14px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{width:auto!important;min-width:0!important;max-width:410px!important;margin:0!important;padding:10px 11px!important;background:linear-gradient(135deg,rgba(43,217,124,.09),transparent 42%),var(--slf-bg,#171b29)!important;border:1px solid var(--slf-border,#38415f)!important;border-radius:14px!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.035)!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:first-child{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;margin:0 0 7px!important;color:var(--slf-accent2,#43f58c)!important;font-size:12.5px!important;line-height:1.2!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:first-child::after{content:"VPS History";padding:2px 7px;color:var(--slf-muted,#8b93ab);background:rgba(139,147,171,.08);border:1px solid rgba(139,147,171,.16);border-radius:999px;font-size:9px;font-weight:600}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(2){grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:5px!important;margin-bottom:5px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(3){grid-template-columns:62px 62px minmax(0,1fr)!important;gap:5px!important;margin-bottom:6px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast label{color:var(--slf-muted,#8b93ab)!important;font-size:9.5px!important;line-height:1.15!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast input,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast select,html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast button{min-height:28px!important;height:28px!important;margin-top:2px!important;padding:4px 7px!important;font-size:11.5px!important;border-radius:8px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(4){grid-template-columns:74px repeat(2,minmax(0,1fr))!important;gap:5px!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast>div:nth-child(4)>div{min-height:46px;padding:5px 7px!important;border-radius:9px!important}
-html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design="fm2026"] #slf-purchase-forecast-median,html[data-slf-design="fm2026"] #slf-purchase-forecast-p75{font-size:15px!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-note{margin-top:5px!important;font-size:9.5px!important}
-@media(max-width:1220px){html[data-slf-design="fm2026"] #slf-purchase-forecast-row.slf-transfer-forecast-layout{grid-template-columns:minmax(0,1fr)!important}html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{width:100%!important;max-width:none!important}}
 @media(max-width:900px){html[data-slf-design="fm2026"] #${WORKSPACE_ID}{grid-template-columns:minmax(0,1fr);grid-template-areas:"analyzer" "scanner" "status"}html[data-slf-design="fm2026"] #${WORKSPACE_ID}>#slf-transfer-analyzer-toolbar{border-right:0!important;border-bottom:1px solid rgba(139,147,171,.16)!important}html[data-slf-design="fm2026"] .slf-transfer-workspace-title{width:auto}}
-@media(prefers-reduced-motion:reduce){html[data-slf-design="fm2026"] #${WORKSPACE_ID},html[data-slf-design="fm2026"] #slf-purchase-forecast-panel.slf-transfer-workspace-forecast{transition:none!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){html[data-slf-design="fm2026"] #${WORKSPACE_ID}{transition:none!important;animation:none!important}}
         `;
         (document.head || document.documentElement).appendChild(style);
     }
@@ -103,25 +92,51 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
     }
 
     function wrapWorkspace(candidate, toolbar) {
-        if (!candidate || !toolbar) {
+        if (!toolbar && !candidate) return;
+        const wrapper = document.querySelector('.content-ui__wrapper');
+        const marketCard = document.querySelector('.fmx-card--market');
+        let workspace = document.getElementById(WORKSPACE_ID);
+
+        const anchorParent = marketCard?.parentElement;
+        if (wrapper && marketCard && wrapper.contains(marketCard) && anchorParent) {
+            if (!workspace) {
+                workspace = document.createElement('section');
+                workspace.id = WORKSPACE_ID;
+                workspace.className = 'slf-ui slf-transfer-workspace';
+                workspace.dataset.slfMount = 'fm2026-transfer-content';
+            }
+            // Sibling before the market card, never inside the native grid.
+            // marketCard is a deep descendant of wrapper (wrapper > table >
+            // ... > div.fmx > div.fmx-card--market), not a direct child, so
+            // insert into its actual parent.
+            if (workspace.parentElement !== anchorParent || workspace.nextElementSibling !== marketCard) {
+                anchorParent.insertBefore(workspace, marketCard);
+            }
+        } else if (candidate && toolbar) {
+            const root = wrapper || candidate.parentElement;
+            if (!root?.contains(candidate) || !root.contains(toolbar)) return;
+            if (!workspace) {
+                const first = candidate.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING ? candidate : toolbar;
+                workspace = document.createElement('section');
+                workspace.id = WORKSPACE_ID;
+                workspace.className = 'slf-ui slf-transfer-workspace';
+                workspace.dataset.slfMount = 'fm2026-transfer-content';
+                first.parentNode.insertBefore(workspace, first);
+            }
+        } else {
             toolbar?.classList.add('slf-transfer-workspace-solo');
             return;
         }
-        const root = document.querySelector('.content-ui__wrapper') || candidate.parentElement;
-        if (!root?.contains(candidate) || !root.contains(toolbar)) return;
-        let workspace = document.getElementById(WORKSPACE_ID);
-        if (!workspace) {
-            const first = candidate.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING ? candidate : toolbar;
-            workspace = document.createElement('section');
-            workspace.id = WORKSPACE_ID;
-            workspace.className = 'slf-ui slf-transfer-workspace';
-            workspace.dataset.slfMount = 'fm2026-transfer-content';
-            first.parentNode.insertBefore(workspace, first);
+
+        // Deterministic order: toolbar (analyzer) before scanner panel.
+        if (toolbar && toolbar.parentElement !== workspace) workspace.insertBefore(toolbar, candidate?.parentElement === workspace ? candidate : null);
+        if (candidate && candidate.parentElement !== workspace) workspace.appendChild(candidate);
+        if (toolbar && candidate && toolbar.parentElement === workspace && candidate.parentElement === workspace &&
+            (toolbar.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) {
+            workspace.insertBefore(toolbar, candidate);
         }
-        if (toolbar.parentElement !== workspace) workspace.appendChild(toolbar);
-        if (candidate.parentElement !== workspace) workspace.appendChild(candidate);
-        ensureWorkspaceStatus(workspace);
-        toolbar.classList.remove('slf-transfer-workspace-solo');
+        if (candidate) ensureWorkspaceStatus(workspace);
+        toolbar?.classList.remove('slf-transfer-workspace-solo');
     }
 
     function adapt() {
@@ -132,8 +147,8 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
         adaptCandidate(candidate);
         adaptToolbar(toolbar);
         wrapWorkspace(candidate, toolbar);
-        document.getElementById('slf-purchase-forecast-row')?.classList.add('slf-transfer-forecast-layout');
-        document.getElementById('slf-purchase-forecast-panel')?.classList.add('slf-transfer-workspace-forecast');
+        const workspace = document.getElementById(WORKSPACE_ID);
+        if (workspace && toolbar && workspace.contains(toolbar)) workspaceObserver?.disconnect();
     }
 
     function scheduleAdapt() {
@@ -142,28 +157,36 @@ html[data-slf-design="fm2026"] #slf-purchase-forecast-count,html[data-slf-design
     }
 
     const addToolbarOriginal = TransferMarketAnalyzer.addToolbar;
-    TransferMarketAnalyzer.addToolbar = function addToolbarWithoutHistoryVisibleAnalysis() {
+    TransferMarketAnalyzer.addToolbar = function addToolbarWithWorkspace() {
         const result = addToolbarOriginal.apply(this, arguments);
-        if (this.isHistoryPage()) document.getElementById('slf-transfer-analyze-visible')?.remove();
         scheduleAdapt();
         return result;
     };
-    delete TransferMarketAnalyzer.analyzeHistoryVisibleRows;
 
-    const addForecastOriginal = TransferMarketAnalyzer.addPurchaseForecastPanel;
-    if (typeof addForecastOriginal === 'function') {
-        TransferMarketAnalyzer.addPurchaseForecastPanel = function addCompactPurchaseForecastPanel() {
-            const result = addForecastOriginal.apply(this, arguments);
-            scheduleAdapt();
-            return result;
-        };
+    // Idempotent adaptation on scanner mount/render (scanner loads before
+    // this module in bundle order, so its facade is already defined).
+    if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner) {
+        ['mount', 'render'].forEach(method => {
+            const original = TransferCandidateScanner[method];
+            if (typeof original !== 'function' || original.__slfWorkspaceWrapped) return;
+            const wrapped = function wrappedWithWorkspace() {
+                const result = original.apply(this, arguments);
+                scheduleAdapt();
+                return result;
+            };
+            wrapped.__slfWorkspaceWrapped = true;
+            TransferCandidateScanner[method] = wrapped;
+        });
     }
 
     if (!window.__slfTransferWorkspaceObserverInstalled) {
         window.__slfTransferWorkspaceObserverInstalled = true;
         const install = () => {
-            const root = document.querySelector('.content-ui__wrapper') || document.body;
-            if (root && window.MutationObserver) new MutationObserver(scheduleAdapt).observe(root, { childList: true, subtree: true });
+            const root = document.querySelector('.content-ui__wrapper');
+            if (root && window.MutationObserver && !workspaceObserver) {
+                workspaceObserver = new MutationObserver(scheduleAdapt);
+                workspaceObserver.observe(root, { childList: true, subtree: true });
+            }
             scheduleAdapt();
         };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install, { once: true });

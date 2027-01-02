@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru" data-slf-design="fm2026">
+<head>
+  <meta charset="utf-8">
+  <title>SLF FM 2026 transfer market</title>
+  <style>
+    :root{--fm-panel:#171b29;--fm-panel-2:#1c2132;--fm-panel-3:#222842;--fm-border-2:#38415f;--fm-text:#eef1f8;--fm-muted:#8b93ab;--fm-green:#2bd97c;--fm-green-2:#43f58c;--fm-radius:14px;--fm-font:"Roboto","Segoe UI",Arial,sans-serif}
+    *{box-sizing:border-box}body{margin:0;background:#0d1018;color:var(--fm-text);font-family:var(--fm-font)}
+    .fm-topbar{height:42px;background:#111522;display:flex;justify-content:flex-end;padding:0 18px;align-items:center}.fm-deck{padding:10px 18px;background:#141827}.fm-card--manager{display:inline-block;padding:6px 10px;background:#1a2030;border-radius:10px}
+    .fm-stage{display:grid;grid-template-columns:180px minmax(0,1fr);gap:16px;padding:16px}.fm-slots{min-height:500px;background:#121624;border-radius:12px;padding:10px}
+    .content-ui__wrapper{min-width:0;background:#101522;border-radius:14px;padding:16px;overflow:hidden}.fmx{min-width:0;max-width:100%}
+    .fmx-tabs{margin-bottom:12px}.mint-tabs{display:flex;gap:5px;flex-wrap:wrap}.mint-tab{display:inline-flex;align-items:center;gap:5px;padding:8px 14px;background:#181d2b;border:1px solid #343d58;border-radius:9px 9px 0 0;color:inherit;text-decoration:none}.mint-tab--active{color:#fff}.mint-tab__count{color:var(--fm-muted);font-size:11px}
+    .fmx-card--market{width:100%;max-width:100%;min-width:0;padding:12px 14px;background:#181d2b;border:1px solid #343d58;border-radius:12px;overflow-x:auto}
+    .fmx-rows.fmx-market{display:grid;grid-template-columns:minmax(160px,2.2fr) minmax(90px,1.4fr) minmax(70px,1.2fr) minmax(0,1fr) 64px 36px 36px 64px 40px 44px 56px 104px 64px 56px 122px 96px minmax(46px,max-content) 118px;min-width:0}
+    .fmx-rows__head,.fmx-row.fmx-tmarket{grid-column:1/-1;display:grid;grid-template-columns:subgrid;column-gap:10px;align-items:center;min-width:0;padding:7px 4px;border-bottom:1px solid #303850}
+    .fmx-rows__head{font-size:11.5px;font-weight:500;color:#aab2c9}.fmx-row.fmx-tmarket.transfers-ui__color_1{background:#202a35}.fmx-row.fmx-tmarket.transfers-ui__color_0{background:#181d2b}.fmx-row.fmx-tmarket:hover{background:#252d40}
+    .fmx-row [data-col],.fmx-rows__head [data-col]{min-width:0}.fmx-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px;white-space:normal}.fmx-name a{color:#8dc0ff;text-decoration:none}.fmx-pin{display:inline-flex;align-items:center;justify-content:center;color:#ffda72;font-size:12px}.fmx-value{text-align:right}.fmx-date{text-align:center}.fmx-actions{text-align:right}.fmx-actions a{color:#8dc0ff}.mobile_format{display:none}.wide_format{display:inline}
+    .mint-pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 4px 0;color:var(--fm-muted)}.mint-pages__info{margin-right:auto}.mint-page{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;padding:3px 7px;border:1px solid #343d58;border-radius:7px;color:#8dc0ff;text-decoration:none}.mint-page--current{color:#fff;background:#252d40}
+    @media(max-width:900px){.fm-stage{grid-template-columns:minmax(0,1fr)}.fm-slots{display:none}.content-ui__wrapper{padding:10px}.fmx-rows.fmx-market{display:block}.fmx-rows__head,.fmx-row.fmx-tmarket{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.fmx-rows__head{display:none}.fmx-name{grid-column:1/-1}.fmx-actions{grid-column:1/-1}.wide_format{display:none}.mobile_format{display:inline}}
+    @media(max-width:600px){.fmx-row.fmx-tmarket{grid-template-columns:minmax(0,1fr)}.fmx-name,.fmx-actions{grid-column:auto}}
+</style>
+  <style id="fmx-cols-style">
+    /* Sanitized account column preferences from the live FMX page. */
+    [data-col="club"],[data-col="coach"],[data-col="real"],[data-col="loan"],[data-col="listed"]{display:none!important}
+</style>
+</head>
+<body>
+  <header class="fm-topbar"><div class="fm-topbar__right">FM topbar</div></header>
+  <main class="fm-stage">
+    <aside class="fm-slots">Команды</aside>
+    <section class="content-ui__wrapper">
+      <div class="fmx">
+        <div class="fmx-tabs">
+          <nav class="mint-tabs mint-tabs--scroll" aria-label="Списки рынка">
+            <span class="mint-tab mint-tab--active" aria-current="page">Все игроки <span class="mint-tab__count">4 106</span></span>
+            <a class="mint-tab" href="/transfers.php?ucs=1">Ваши ставки <span class="mint-tab__count mint-tab__count--zero">0</span></a>
+            <a class="mint-tab" href="/transfers.php?ucs=2">На карандаше <span class="mint-tab__count mint-tab__count--zero">0</span></a>
+          </nav>
+        </div>
+        <div class="fmx-card fmx-card--market">
+          <div class="fmx-rows fmx-market">
+            <div class="fmx-rows__head fmx-tmarket">
+                <span data-col="name" data-w="minmax(max-content, 2.2fr)" data-name="Фамилия Имя">Фамилия <span class="wide_format">Имя</span></span>
+                <span data-col="club" data-w="minmax(0, 1.4fr)" data-name="Клуб-продавец">Клуб-продавец</span>
+                <span data-col="coach" data-w="minmax(0, 1.2fr)" data-name="Тренер клуба-продавца">Тренер клуба-продавца</span>
+                <span data-col="real" data-w="minmax(0, 1fr)" data-name="Реал (привязки к реальному игроку)">Реал (привязки к реальному игроку)</span>
+                <span data-col="pos" data-w="64px" data-name="Амплуа"><span class="mobile_format">поз</span><span class="wide_format">Амплуа</span></span>
+                <span data-col="age" data-w="36px" data-name="Возраст"><a href="/transfers.php?sort=4&amp;orderby=0" title="Возраст игрока">Воз</a></span>
+                <span data-col="talent" data-w="36px" data-name="Талант"><a href="/transfers.php?sort=1&amp;orderby=0" title="Талант игрока"><span class="wide_format">Талант</span><span class="mobile_format">тал</span></a></span>
+                <span data-col="skill" data-w="64px" data-name="Скилл"><a href="/transfers.php?sort=2&amp;orderby=0" title="Скаут-скилл"><span class="wide_format">Скилл</span><span class="mobile_format">ск</span></a></span>
+                <span data-col="pot" data-w="40px" data-name="Потенциал">Потенциал</span>
+                <span data-col="nom" data-w="44px" data-name="Номиналы">Номиналы</span>
+                <span data-col="tm" data-w="56px" data-name="Цена TM">Цена TM</span>
+                <span data-col="price" data-w="104px" data-name="Цена"><a href="/transfers.php?sort=0&amp;orderby=1" title="Текущая цена">Цена</a></span>
+                <span data-col="loan" data-w="64px" data-name="Арендный номинал">Арендный номинал</span>
+                <span data-col="terms" data-w="56px" data-name="Условия лота">Условия лота</span>
+                <span data-col="date" data-w="122px" data-name="Дата окончания"><a href="/transfers.php?sort=5&amp;orderby=0"><span class="wide_format">Дата окончания</span><span class="mobile_format">ост.</span></a></span>
+                <span data-col="listed" data-w="96px" data-name="Выставлен">Выставлен</span>
+                <span data-col="bets" data-w="minmax(46px, max-content)" data-name="Ставки">Ставки</span>
+                <span data-col="actions" data-w="118px" data-name="Детали (кнопки действий)"><span class="mobile_format">д</span><span class="wide_format">детали</span></span>
+            </div>
+            <div class="fmx-row fmx-tmarket transfers-ui__color_0" id="tl-7101" data-status="0">
+                    <span class="fmx-name" data-col="name">
+                        <a href="/player.php?action=view&amp;id=1101" title="Клуб: Клуб G"><span class="wide_format">Страница Два Один</span><span class="mobile_format">Два Один</span></a>
+                    </span>
+                    <span class="fmx-club wide_format" data-col="club"><a href="/roster.php?id=507">Клуб G</a></span>
+                    <span class="fmx-coach wide_format" data-col="coach"><span class="fmx-none">—</span></span>
+                    <span class="fmx-binds wide_format" data-col="real"><a class="fmx-bind" href="/alter.php?id=1101" title="Профиль игрока">alter</a></span>
+                    <span class="fmx-pos" data-col="pos"><b>cm</b><span class="extra_position"></span></span>
+                    <span class="fmx-num fmx-age" data-col="age"><span title="01.01.2004">22</span></span>
+                    <span class="fmx-num fmx-num3" data-col="talent">5</span>
+                    <span class="ihelpm fmx-num3" data-col="skill"><span class="fmx-rating">153</span></span>
+                    <span data-col="pot"><img src="/images/potencial/4.png" title="Потенциал"></span>
+                    <span class="fmx-nominal wide_format" data-col="nom">1.1Н</span>
+                    <span class="fmx-tmcell wide_format" data-col="tm"><span class="fmx-tmv__num">—<small>€</small></span></span>
+                    <span class="fmx-value" data-col="price"><span title="60.00M">60.0M</span></span>
+                    <span class="fmx-loan wide_format" data-col="loan">0.0M</span>
+                    <span class="fmx-terms wide_format" data-col="terms"></span>
+                    <span class="fmx-date" data-col="date"><span class="mobile_format">2 дн.</span><span class="wide_format">09-08-2026, 12:00</span></span>
+                    <span class="fmx-listed wide_format" data-col="listed">02.01.27, 12:27</span>
+                    <span class="wide_format fmx-bets" data-col="bets"><span class="fmx-bets__count">0</span></span>
+                    <span class="fmx-actions" data-col="actions"><a class="fmx-goto" href="/transfers.php?action=view&amp;transfer_id=7101" aria-label="Перейти к лоту">детали</a></span>
+            </div>
+            <div class="fmx-row fmx-tmarket transfers-ui__color_0" id="tl-7102" data-status="0">
+                    <span class="fmx-name" data-col="name">
+                        <a href="/player.php?action=view&amp;id=1102" title="Клуб: Клуб H"><span class="wide_format">Страница Два Два</span><span class="mobile_format">Два Два</span></a>
+                    </span>
+                    <span class="fmx-club wide_format" data-col="club"><a href="/roster.php?id=508">Клуб H</a></span>
+                    <span class="fmx-coach wide_format" data-col="coach"><span class="fmx-none">—</span></span>
+                    <span class="fmx-binds wide_format" data-col="real"><a class="fmx-bind" href="/alter.php?id=1102" title="Профиль игрока">alter</a></span>
+                    <span class="fmx-pos" data-col="pos"><b>st</b><span class="extra_position">am</span></span>
+                    <span class="fmx-num fmx-age" data-col="age"><span title="01.01.2004">27</span></span>
+                    <span class="fmx-num fmx-num3" data-col="talent">3</span>
+                    <span class="ihelpm fmx-num3" data-col="skill"><span class="fmx-rating">145</span></span>
+                    <span data-col="pot"><img src="/images/potencial/3.png" title="Потенциал"></span>
+                    <span class="fmx-nominal wide_format" data-col="nom">0.8Н</span>
+                    <span class="fmx-tmcell wide_format" data-col="tm"><span class="fmx-tmv__num">—<small>€</small></span></span>
+                    <span class="fmx-value" data-col="price"><span title="45.00M">45.0M</span></span>
+                    <span class="fmx-loan wide_format" data-col="loan">0.0M</span>
+                    <span class="fmx-terms wide_format" data-col="terms"></span>
+                    <span class="fmx-date" data-col="date"><span class="mobile_format">2 дн.</span><span class="wide_format">09-08-2026, 13:00</span></span>
+                    <span class="fmx-listed wide_format" data-col="listed">02.01.27, 12:27</span>
+                    <span class="wide_format fmx-bets" data-col="bets"><span class="fmx-bets__count">2</span></span>
+                    <span class="fmx-actions" data-col="actions"><a class="fmx-goto" href="/transfers.php?action=view&amp;transfer_id=7102" aria-label="Перейти к лоту">детали</a></span>
+            </div>
+          </div>
+        </div>
+        <nav class="mint mint-pager" aria-label="Страницы рынка">
+            <span class="mint-pages__info">51–55 из 4 106</span>
+            <span class="mint-page mint-page--current" aria-current="page">2</span>
+            <a class="mint-page" href="/transfers.php">1</a>
+            <a class="mint-page" href="/transfers.php?page=83">83</a>
+        </nav>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

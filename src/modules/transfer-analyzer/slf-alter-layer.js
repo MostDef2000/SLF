@@ -2,58 +2,18 @@
 // ============================================================
 
 const SLFAlterLayer = {
-    cacheKey: 'slf_alter_cache_v4',
-    cacheTtlMs: 1000 * 60 * 60 * 24 * (CONFIG.TRANSFER_ANALYZER?.slfAlter?.cacheTtlDays || 1),
-
-    loadCache() {
-        try {
-            return JSON.parse(localStorage.getItem(this.cacheKey) || '{}');
-        } catch (e) {
-            return {};
-        }
-    },
-
-    saveCache(cache) {
-        try {
-            localStorage.setItem(this.cacheKey, JSON.stringify(cache));
-        } catch (e) {
-            console.warn('[SLF Alter] cache save failed', e);
-        }
-    },
+    // Live-only: in-memory dedupe within the session, never persisted.
+    memoryCache: new Map(),
 
     clearCache() {
-        localStorage.removeItem(this.cacheKey);
-    },
-
-    getCache(key) {
-        const cache = this.loadCache();
-        const item = cache[key];
-
-        if (!item) return null;
-
-        const fetchedAt = Number(item.fetchedAt || 0);
-
-        if (!fetchedAt || Date.now() - fetchedAt > this.cacheTtlMs) return null;
-
-        return item;
+        this.memoryCache.clear();
     },
 
     peekByPlayerId(playerId) {
         const id = String(playerId || '').trim();
         if (!id) return null;
 
-        return this.getCache(`alter:${id}`);
-    },
-
-    setCache(key, value) {
-        const cache = this.loadCache();
-
-        cache[key] = {
-            ...value,
-            fetchedAt: Date.now()
-        };
-
-        this.saveCache(cache);
+        return this.memoryCache.get(`alter:${id}`) || null;
     },
 
     normalizeText(value) {
@@ -102,275 +62,258 @@ const SLFAlterLayer = {
         if (!id) return null;
 
         const key = `alter:${id}`;
-        const cached = this.getCache(key);
+        const cached = this.peekByPlayerId(id);
 
         if (cached) return cached;
 
         const { url, html } = await this.fetchAlterHtml(id);
         const parsed = this.parse(html, id, url);
 
-        this.setCache(key, parsed);
+        this.memoryCache.set(key, parsed);
 
         return parsed;
     },
 
     parse(html, playerId, url) {
         const doc = new DOMParser().parseFromString(html || '', 'text/html');
-        const bodyText = this.normalizeText(doc.body?.innerText || doc.body?.textContent || '');
 
-        const basic = this.parseAgeTalentSkill(bodyText);
-        const skillData = this.parseSkillTables(doc);
-        const rows = this.parseSeasonStatRows(doc);
+        const meta = this.parseMeta(doc);
+        const skillData = this.parseScoutCard(doc);
+        const cards = this.parseSeasonCards(doc);
 
         return this.buildAnalysis({
             playerId: String(playerId || ''),
             url,
-            age: basic.age,
-            talent: basic.talent,
-            currentSkill: basic.currentSkill,
-            seasonSkills: skillData.seasonSkills,
+            age: meta.age,
+            talent: meta.talent,
+            currentSkill: skillData.currentSkill ?? meta.currentSkill,
+            seasonSkills: cards.seasonSkills,
             seasonSkill: skillData.seasonSkill,
             talentSkill: skillData.talentSkill,
             classSkill: skillData.classSkill,
             finalSkill: skillData.finalSkill,
-            rows
+            rows: cards.rows
         });
     },
 
-    parseAgeTalentSkill(text) {
-        const m = String(text || '').match(/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{2,3}(?:[.,]\d+)?)\b/);
-
-        if (!m) {
-            return {
-                age: null,
-                talent: null,
-                currentSkill: null
-            };
-        }
-
-        return {
-            age: Number(m[1]),
-            talent: Number(m[2]),
-            currentSkill: Number(String(m[3]).replace(',', '.'))
-        };
+    textOf(el) {
+        return this.normalizeText(el?.textContent || '');
     },
 
-    parseSkillTables(doc) {
-        // 2026 redesign: skill tables lost the dedicated `ai_skill` class and are
-        // now plain `ai-table` blocks; stat tables carry `ai-stat` and must be
-        // excluded. The requests-quota table is also a plain `ai-table`.
-        const tables = [...doc.querySelectorAll('table.ai_skill, table.ai-table:not(.ai-stat)')]
-            .filter(table => !/заявок|пополнить/i.test(this.normalizeText(table.innerText || table.textContent || '')));
-        const seasonSkills = [];
-        let seasonSkill = null;
+    // fm2026 layout: age/talent/skill live in labelled `.alt-meta > span`
+    // items with the value in a nested `b`.
+    parseMeta(doc) {
+        let age = null;
+        let talent = null;
+        let currentSkill = null;
+
+        [...doc.querySelectorAll('.alt-meta > span')].forEach(span => {
+            const text = this.textOf(span).toLowerCase();
+            const bold = span.querySelector('b');
+            const value = this.toNumber(bold?.textContent || '');
+
+            if (text.includes('талант')) {
+                if (value != null) talent = value;
+                return;
+            }
+
+            if (text.includes('скилл')) {
+                const title = String(span.getAttribute?.('title') || '');
+                const m = title.match(/скаут-скилл\s*([0-9]+(?:[.,][0-9]+)?)/i);
+                currentSkill = m ? Number(m[1].replace(',', '.')) : value;
+                return;
+            }
+
+            if (value != null && /(года|лет|год)/.test(text)) {
+                age = value;
+            }
+        });
+
+        return { age, talent, currentSkill };
+    },
+
+    // fm2026 scout card: current skill on top, season aggregate, then the
+    // talent-influence pairs (скилл / класс) and the final total.
+    parseScoutCard(doc) {
+        const currentSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout .alt-scout__top .alt-scout__v'))
+        );
+        const seasonSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout__sum:not(.alt-scout__sum--total) b'))
+        );
+        const finalSkill = this.toNumber(
+            this.textOf(doc.querySelector('.alt-scout__sum--total b'))
+        );
+
         let talentSkill = null;
         let classSkill = null;
-        let finalSkill = null;
 
-        tables.forEach((table, tableIndex) => {
-            [...table.querySelectorAll('tr')].forEach(tr => {
-                const cells = [...tr.querySelectorAll('td, th')]
-                    .map(td => this.normalizeText(td.innerText || td.textContent || ''));
-
-                const label = String(cells[0] || '').toLowerCase();
-                const value = this.toNumber(cells[cells.length - 1]);
-
-                if (/^\d{2}\/\d{2}$/.test(cells[0] || '') && value != null) {
-                    seasonSkills.push({
-                        season: cells[0],
-                        skill: value
-                    });
-
-                    return;
+        doc.querySelectorAll('.alt-scout .alt-sk').forEach(block => {
+            [...block.querySelectorAll('.alt-sk__s')].forEach(labelEl => {
+                let valueEl = labelEl.nextElementSibling;
+                while (valueEl && !valueEl.classList?.contains('alt-sk__v')) {
+                    if (valueEl.classList?.contains('alt-sk__s')) { valueEl = null; break; }
+                    valueEl = valueEl.nextElementSibling;
                 }
+                // Base-only bars (no season data) never feed the components.
+                if (!valueEl || valueEl.classList?.contains('alt-sk__v--base')) return;
 
-                if (label === 'скилл' && value != null) {
-                    if (tableIndex === 0) seasonSkill = value;
-                    else talentSkill = value;
-                }
+                const label = this.textOf(labelEl).toLowerCase();
+                const value = this.toNumber(valueEl.textContent || '');
 
-                if (label.includes('класс') && value != null) {
-                    classSkill = value;
-                }
-
-                if (label.includes('итог') && value != null) {
-                    finalSkill = value;
-                }
+                if (value == null) return;
+                if (label === 'скилл') talentSkill = value;
+                else if (label.includes('класс')) classSkill = value;
             });
         });
 
-        return {
-            seasonSkills,
-            seasonSkill,
-            talentSkill,
-            classSkill,
-            finalSkill
-        };
+        return { currentSkill, seasonSkill, talentSkill, classSkill, finalSkill };
     },
 
-    parseGames(text) {
+    parsePair(text) {
         const m = String(text || '').match(/(\d+)\s*\/\s*(\d+)/);
 
         return {
-            played: m ? Number(m[1]) : null,
-            possible: m ? Number(m[2]) : null
+            first: m ? Number(m[1]) : null,
+            second: m ? Number(m[2]) : null
         };
     },
 
-    parseMinutes(text) {
+    // Card headings: `2025`, `2023/24` (actual/end year 2024), full-year
+    // ranges `2023/2024` or `2023-2024`, optionally prefixed with «Сезон».
+    parseSeasonHeading(text) {
         const clean = this.normalizeText(text);
-        const pctMatch = clean.match(/(\d{1,3})\s*%/);
-        // Minutes may precede or follow the percentage depending on the page
-        // layout; the percentage is removed before number extraction so the
-        // remaining last number is always the played-minutes value.
-        const withoutPct = clean.replace(/\d{1,3}\s*%\s*/g, ' ');
-        const nums = [...withoutPct.matchAll(/\d+/g)].map(x => Number(x[0]));
+        const isCurrent = /текущ/i.test(clean);
 
-        return {
-            minutesText: clean,
-            minutesPct: pctMatch ? Number(pctMatch[1]) : null,
-            minutes: nums.length ? nums[nums.length - 1] : null
-        };
-    },
+        const finish = (label, startYear, endYear) => ({
+            label,
+            startYear,
+            endYear,
+            actualYear: endYear,
+            seasonYear: endYear,
+            isCurrent
+        });
 
-    parseStatCells(cells, season) {
-        const rowText = cells.join(' | ');
+        let m = clean.match(/(\d{4})\s*(?:\/|-|\u2013|\u2014)\s*(\d{4})/);
+        if (m) return finish(`Сезон ${m[1]}/${m[2]}`, Number(m[1]), Number(m[2]));
 
-        if (!rowText.trim()) return null;
-        if (/Лига\s*\|\s*Команда\s*\|\s*Игр/i.test(rowText)) return null;
-
-        // Semantic layout (2026 redesign): locate the games cell ("N/M") and
-        // derive every other column relative to it, so adding or removing
-        // leading columns cannot shift the mapping again.
-        const gamesIdx = cells.findIndex(c => /^\d+\s*\/\s*\d+$/.test(this.normalizeText(c)));
-
-        let leagueText, teamText, gamesText, startsText, minutesText, goalsText, assistsText;
-
-        if (gamesIdx > 0) {
-            leagueText = this.normalizeText(cells.slice(0, gamesIdx - 1).join(' '));
-            teamText = cells[gamesIdx - 1] || '';
-            gamesText = cells[gamesIdx];
-            startsText = cells[gamesIdx + 1] || '';
-            minutesText = cells[gamesIdx + 2] || '';
-            goalsText = cells[gamesIdx + 3] || '';
-            assistsText = cells[gamesIdx + 4] || '';
-        } else {
-            // Pre-redesign fixed-index fallback.
-            leagueText = cells[1] || '';
-            teamText = cells[2] || '';
-            gamesText = cells[3] || '';
-            startsText = cells[4] || '';
-            minutesText = cells[5] || '';
-            goalsText = cells[6] || '';
-            assistsText = cells[7] || '';
+        m = clean.match(/(\d{4})\s*\/\s*(\d{2})(?!\d)/);
+        if (m) {
+            const startYear = Number(m[1]);
+            let endYear = Math.floor(startYear / 100) * 100 + Number(m[2]);
+            if (endYear <= startYear) endYear += 100;
+            return finish(`Сезон ${m[1]}/${m[2]}`, startYear, endYear);
         }
 
-        const leagueMatch = leagueText.match(/(\d+)\s*\/\s*(\d+)/);
-        const games = this.parseGames(gamesText);
-        const minutes = this.parseMinutes(minutesText);
+        m = clean.match(/(\d{4})/);
+        if (m) return finish(`Сезон ${m[1]}`, Number(m[1]), Number(m[1]));
 
-        if (!leagueText && games.played == null && minutes.minutesPct == null) return null;
+        return null;
+    },
 
-        return {
+    parseMinutesPct(pctEl) {
+        if (!pctEl) return null;
+
+        const title = String(pctEl.getAttribute?.('title') || '');
+        const m = title.match(/доля минут сезона:\s*([0-9]+(?:[.,][0-9]+)?)\s*%/i);
+        if (m) return Number(m[1].replace(',', '.'));
+
+        // Fallback: displayed percentage only (never the 50% threshold
+        // explained in the title).
+        const shown = this.textOf(pctEl);
+        return /%/.test(shown) ? this.toNumber(shown) : null;
+    },
+
+    parseSeasonRow(rowEl, season) {
+        const cells = [...rowEl.children];
+        const gamesIdx = cells.findIndex(el => el.classList?.contains('alt-g'));
+        const pctIdx = cells.findIndex(el => el.classList?.contains('alt-pct'));
+        const cellText = idx => (idx >= 0 && cells[idx]) ? this.textOf(cells[idx]) : '';
+
+        const games = this.parsePair(cellText(gamesIdx));
+        // VIP pair `2/152`: first = comparable base talent, second = league
+        // skill. `.alt-lvl` is the literal division and must not replace it.
+        const vip = this.parsePair(this.textOf(rowEl.querySelector('.alt-lg .alt-ts')));
+
+        const leagueLink = [...rowEl.querySelectorAll('.alt-lg a')]
+            .find(a => !a.classList?.contains('alt-tbl') && this.textOf(a));
+
+        const row = {
             season: season?.actualYear ?? null,
             seasonLabel: season?.label || '',
             seasonActualYear: season?.actualYear ?? null,
             seasonStartYear: season?.startYear ?? null,
             seasonEndYear: season?.endYear ?? null,
             isCurrentSeason: season?.isCurrent === true,
-            rawCells: cells,
-            rowText,
+            rawCells: cells.map(el => this.textOf(el)),
+            rowText: cells.map(el => this.textOf(el)).join(' | '),
 
-            leagueText,
-            leagueLevel: leagueMatch ? Number(leagueMatch[1]) : null,
-            leagueSkill: leagueMatch ? Number(leagueMatch[2]) : null,
+            leagueText: leagueLink ? this.textOf(leagueLink) : '',
+            leagueLevel: vip.first,
+            leagueSkill: vip.second,
 
-            teamText,
+            teamText: this.textOf(rowEl.querySelector('.alt-tm a')),
 
-            gamesPlayed: games.played,
-            gamesPossible: games.possible,
+            gamesPlayed: games.first,
+            gamesPossible: games.second,
 
-            starts: this.toNumber(startsText),
+            // Direct numeric cell after games; minutes is the numeric cell
+            // before `.alt-pct` (the substitute-appearances column between
+            // starts and minutes is skipped by anchoring on `.alt-pct`).
+            starts: this.toNumber(cellText(gamesIdx + 1)),
+            minutes: this.toNumber(cellText(pctIdx - 1)),
+            minutesPct: this.parseMinutesPct(cells[pctIdx]),
 
-            minutes: minutes.minutes,
-            minutesPct: minutes.minutesPct,
-
-            goals: this.toNumber(goalsText),
-            assists: this.toNumber(assistsText)
+            goals: this.toNumber(cellText(pctIdx + 1)),
+            assists: this.toNumber(cellText(pctIdx + 2))
         };
+
+        if (!row.leagueText && row.gamesPlayed == null && row.minutesPct == null) return null;
+
+        return row;
     },
 
-    parseAiStatRow(tr, season) {
-        const cells = [...tr.querySelectorAll('td, th')]
-            .map(td => this.normalizeText(td.innerText || td.textContent || ''));
+    // fm2026 season cards: heading chip carries the season skill when the
+    // season is in the skill («в скилле N»); «не в скилле» cards and the
+    // aggregate `.alt-sum` row are excluded from rows/skill lists.
+    parseSeasonCards(doc) {
+        const seasonSkills = [];
+        const rows = [];
 
-        return this.parseStatCells(cells, season);
-    },
+        doc.querySelectorAll('.alt-car').forEach(card => {
+            const titleEl = card.querySelector('.alt-sh .mint-card__title');
+            if (!titleEl) return;
 
+            const headingClone = titleEl.cloneNode(true);
+            headingClone.querySelectorAll('.mint-chip').forEach(chip => chip.remove());
+            const headingText = this.textOf(headingClone);
 
-    parseSeasonHeader(text) {
-        const clean = this.normalizeText(text);
-        const isCurrent = /текущ/i.test(clean);
+            const season = this.parseSeasonHeading(
+                /текущ/i.test(this.textOf(card.querySelector('.alt-sh')))
+                    ? `${headingText} текущий`
+                    : headingText
+            );
+            if (!season) return;
 
-        const range = clean.match(/^Сезон\s+(\d{4})\s*\/\s*(\d{4})/i);
-
-        if (range) {
-            return {
-                label: `Сезон ${range[1]}/${range[2]}`,
-                startYear: Number(range[1]),
-                endYear: Number(range[2]),
-                actualYear: Number(range[2]),
-                seasonYear: Number(range[2]),
-                isCurrent
-            };
-        }
-
-        const single = clean.match(/^Сезон\s+(\d{4})/i);
-
-        if (single) {
-            return {
-                label: `Сезон ${single[1]}`,
-                startYear: Number(single[1]),
-                endYear: Number(single[1]),
-                actualYear: Number(single[1]),
-                seasonYear: Number(single[1]),
-                isCurrent
-            };
-        }
-
-        return null;
-    },
-
-    parseSeasonStatRows(doc) {
-        const result = [];
-
-        let currentSeason = null;
-
-        [...doc.body.querySelectorAll('*')].forEach(el => {
-            const text = this.normalizeText(el.innerText || el.textContent || '');
-
-            const seasonHeader = text.length < 120
-                ? this.parseSeasonHeader(text)
+            const chipText = this.textOf(titleEl.querySelector('.mint-chip'));
+            const chipMatch = !/не в скилле/i.test(chipText)
+                ? chipText.match(/в скилле\s*([0-9]+(?:[.,][0-9]+)?)/i)
                 : null;
-
-            if (seasonHeader) {
-                currentSeason = seasonHeader;
-                return;
+            if (chipMatch) {
+                seasonSkills.push({
+                    season: headingText,
+                    skill: Number(chipMatch[1].replace(',', '.'))
+                });
             }
 
-            // 2026 redesign renamed the stat table class from `ai_stat`
-            // (underscore) to `ai-stat` (hyphen); match both spellings.
-            if (el.matches && el.matches('table.ai_stat, table.ai-stat')) {
-                [...el.querySelectorAll('tr')]
-                    .map(tr => this.parseAiStatRow(tr, currentSeason))
-                    .filter(Boolean)
-                    .forEach(row => {
-                        result.push(row);
-                    });
-            }
+            card.querySelectorAll('.mint-table.alt-st-t > .mint-row:not(.alt-sum)')
+                .forEach(rowEl => {
+                    const row = this.parseSeasonRow(rowEl, season);
+                    if (row) rows.push(row);
+                });
         });
 
-        return result;
+        return { seasonSkills, rows };
     },
 
     getPracticeStatus(age, minutes) {

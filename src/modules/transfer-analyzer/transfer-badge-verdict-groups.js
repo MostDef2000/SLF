@@ -47,7 +47,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
     renderSemanticAnalysisGroups(markers, linksHtml, detailsHtml, verdict) {
         const primaryMarkers = [
             this.firstMarkerByCategory(markers, 'slf'),
-            this.firstMarkerByCategory(markers, 'market'),
             this.firstMarkerByCategory(markers, 'tm'),
             this.firstMarkerByCategory(markers, 'activity'),
             this.firstMarkerByCategory(markers, 'trend')
@@ -166,21 +165,17 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
 
     buildWhyRankReasons(markers, verdict) {
         const reasons = [];
-        const market = (markers || []).find(m => this.markerCategory(m) === 'market');
         const activity = (markers || []).find(m => this.markerCategory(m) === 'activity');
         const trend = (markers || []).find(m => this.markerCategory(m) === 'trend');
         const age = (markers || []).find(m => this.markerCategory(m) === 'age');
         const agent = (markers || []).find(m => this.markerCategory(m) === 'agent');
         const club = (markers || []).find(m => this.markerCategory(m) === 'club');
-        const ratio = Number(market?.marketDetails?.ratio || 0);
         const minPct = Number((String(activity?.label || '').match(/MIN\s+(\d+)/i) || [])[1] || 0);
         const peakPct = Number((String(trend?.label || '').match(/peak\s+(\d+)/i) || [])[1] || 0);
         const ageNum = Number((String(age?.label || '').match(/age\s+(\d+)/i) || [])[1] || 0);
         const verdictText = String(verdict?.label || '').toUpperCase();
 
         if (minPct >= 70) reasons.push('ready');
-        if (ratio && ratio < 1) reasons.push('cheap');
-        if (ratio && ratio > 1) reasons.push('overpay');
         if (minPct && minPct < 35) reasons.push('low-min');
         if (peakPct >= 90) reasons.push('peak');
         if (String(trend?.label || '').toLowerCase().includes('fall')) reasons.push('fall');

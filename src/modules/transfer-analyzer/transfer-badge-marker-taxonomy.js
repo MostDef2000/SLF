@@ -18,7 +18,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         if (label.includes('t') && label.includes('<l')) return 'talent';
         if (label.includes('>') && /\d/.test(label)) return 'league';
         if (label.includes('age') || label.includes('growth') || label.includes('grow') || label.includes('late') || label.includes('prime') || label.includes('veteran') || label.includes('vet') || label.includes('short')) return 'age';
-        if (label.startsWith('mkt')) return 'market';
         if (label.startsWith('n ') || label.startsWith('n?')) return 'nominal';
         if (label.includes('tm ') || label.startsWith('tm') || label.startsWith('old €') || label.startsWith('old')) return 'tm';
         if (label.includes('peak') || label.includes('trend') || label.includes('collapsed') || label.includes('fallen') || label.includes('fall')) return 'trend';
@@ -36,7 +35,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             { key: 'talent', placeholder: 'T-' },
             { key: 'league', placeholder: 'L-' },
             { key: 'tm', placeholder: 'TM?' },
-            { key: 'market', placeholder: 'MKT?' },
             { key: 'trend', placeholder: 'tr?' },
 
             { key: 'club', placeholder: 'club?' },
@@ -78,7 +76,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const label = this.normalizeText(marker.label || '');
 
         if (!label || level === 'empty') return false;
-        if (/^(SLF\?|MIN\?|TM\?|MKT\?|T-|L-|tr\?|club\?|agent\?|age\?|ctr\?|rum0|acad-)$/i.test(label)) return false;
+        if (/^(SLF\?|MIN\?|TM\?|T-|L-|tr\?|club\?|agent\?|age\?|ctr\?|rum0|acad-)$/i.test(label)) return false;
         if (/^N\s+/i.test(label)) return false;
         if (/^N\?/i.test(label)) return false;
 
