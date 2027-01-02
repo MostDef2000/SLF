@@ -4,78 +4,8 @@
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.fourRankingPolicyApplied) {
     TransferCandidateScanner.fourRankingPolicyApplied = true;
 
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v10_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v10_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v7_meta',
-        'slf_transfer_candidate_scanner_v8_meta',
-        'slf_transfer_candidate_scanner_v9_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    if (!TransferCandidateScanner.state || TransferCandidateScanner.state.schema !== TransferCandidateScanner.schema) {
-        TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-        TransferCandidateScanner.saveMeta();
-    }
-
-    TransferCandidateScanner.cleanCandidateName = function cleanCandidateName(value) {
-        const text = this.text(value);
-        if (!text) return '';
-        const half = Math.floor(text.length / 2);
-        if (text.length % 2 === 0 && text.slice(0, half) === text.slice(half)) return text.slice(0, half).trim();
-        for (let split = 1; split < text.length; split++) {
-            const left = text.slice(0, split).trim();
-            const right = text.slice(split).trim();
-            if (left && right && (right === left || right.endsWith(left))) return left;
-        }
-        return text;
-    };
-
-    TransferCandidateScanner.extractCandidateName = function extractCandidateName(playerLink) {
-        if (!playerLink) return '';
-        const directText = [...playerLink.childNodes]
-            .filter(node => node.nodeType === Node.TEXT_NODE)
-            .map(node => node.textContent || '')
-            .join(' ');
-        return this.cleanCandidateName(directText || playerLink.getAttribute('title') || playerLink.textContent || '');
-    };
-
-    TransferCandidateScanner.extractCandidateFlags = function extractCandidateFlags(playerLink) {
-        const cell = playerLink?.closest('td');
-        if (!cell) return [];
-        return [...cell.querySelectorAll('img')]
-            .map(image => ({
-                src: image.getAttribute('src') || '',
-                alt: image.getAttribute('alt') || '',
-                title: image.getAttribute('title') || ''
-            }))
-            .filter(flag => flag.src && !/potencial|arrow|star|eye|today|icon/i.test(flag.src))
-            .map(flag => ({
-                src: new URL(flag.src, location.origin).toString(),
-                alt: this.text(flag.alt),
-                title: this.text(flag.title)
-            }));
-    };
-
-    const parsePageOriginal = TransferCandidateScanner.parsePage;
-    TransferCandidateScanner.parsePage = function parsePageWithPlayerPresentation(doc, page, pageUrl) {
-        const rows = parsePageOriginal.call(this, doc, page, pageUrl);
-        return rows.map(row => {
-            const playerLink = doc.querySelector(`a[href*="player.php"][href*="id=${row.playerId}"]`);
-            const cleanName = this.extractCandidateName(playerLink);
-            return {
-                ...row,
-                name: cleanName || this.cleanCandidateName(row.name) || row.playerId,
-                flags: this.extractCandidateFlags(playerLink)
-            };
-        });
-    };
+    // Storage key/schema (v10) are declared once in the scanner base;
+    // this policy must not re-point them or overwrite an active session.
 
     TransferCandidateScanner.rankingMode = 'young';
     TransferCandidateScanner.rankingSourceRows = [];
@@ -240,7 +170,25 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
     };
 
     TransferCandidateScanner.renderCandidateFlags = function renderCandidateFlags(flags) {
-        return (flags || []).map(flag => `<img src="${this.escape(flag.src)}" alt="${this.escape(flag.alt)}" title="${this.escape(flag.title || flag.alt)}" style="width:18px;height:12px;object-fit:cover;vertical-align:middle;margin-right:3px;">`).join('');
+        return (flags || []).map(flag => {
+            if (typeof flag === 'string') {
+                return `<span class="flags ${this.escape(flag)}" title="${this.escape(flag)}" style="display:inline-block;width:18px;height:12px;vertical-align:middle;margin-right:3px;"></span>`;
+            }
+            if (flag?.src) {
+                return `<img src="${this.escape(flag.src)}" alt="${this.escape(flag.alt || '')}" title="${this.escape(flag.title || flag.alt || '')}" style="width:18px;height:12px;object-fit:cover;vertical-align:middle;margin-right:3px;">`;
+            }
+            const tokens = Array.isArray(flag?.tokens) ? flag.tokens : String(flag?.className || '').split(/\s+/).filter(Boolean);
+            const title = flag?.title || flag?.alt || tokens.join(' ');
+            return `<span class="flags ${this.escape(tokens.join(' '))}" title="${this.escape(title)}" style="display:inline-block;width:18px;height:12px;vertical-align:middle;margin-right:3px;"></span>`;
+        }).join('');
+    };
+
+    const resetOriginal = TransferCandidateScanner.reset;
+    TransferCandidateScanner.reset = async function resetFourRanking() {
+        this.rankingSourceRows = [];
+        this.rows = [];
+        this.finalRows = [];
+        if (typeof resetOriginal === 'function') return resetOriginal.apply(this, arguments);
     };
 
     TransferCandidateScanner.render = function renderFourRankings() {

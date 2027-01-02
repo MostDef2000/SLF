@@ -212,7 +212,6 @@
             events: CONFIG.COLLECTIONS.PRESET_EVENTS,
             effects: CONFIG.COLLECTIONS.PRESET_EFFECTS,
             players: CONFIG.COLLECTIONS.PLAYER_OBSERVATIONS,
-            transfers: CONFIG.COLLECTIONS.TRANSFER_HISTORY,
             tactics: CONFIG.COLLECTIONS.TACTICS
         };
 

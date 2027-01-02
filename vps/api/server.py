@@ -66,6 +66,8 @@ def check_token():
 
 
 def is_valid_collection(collection):
+    if collection == "transfer_history":
+        return False
     return bool(COLLECTION_RE.match(collection or ""))
 
 
@@ -333,20 +335,7 @@ def count_items(data):
     return 1 if data is not None else 0
 
 
-def transfer_history_unique_keys(item):
-    if not isinstance(item, dict):
-        return []
-    keys = []
-    if item.get("eventKey"):
-        keys.append(f"event:{item['eventKey']}")
-    if item.get("eventKeySource"):
-        keys.append(f"source:{item['eventKeySource']}")
-    return keys
-
-
 def unique_keys_for_item(collection, item):
-    if collection == "transfer_history":
-        return transfer_history_unique_keys(item)
     field = TACTICAL_UNIQUE_KEYS.get(collection)
     if not field or not isinstance(item, dict) or not item.get(field):
         return []
@@ -385,31 +374,6 @@ def filter_append_duplicates(collection, existing, incoming):
         accepted.append(item)
         existing_keys.update(item_keys)
     return accepted, skipped, missing_unique_key
-
-
-def build_transfer_history_index(data):
-    if not isinstance(data, list):
-        return []
-    result = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        record_type = item.get("recordType") or item.get("eventType")
-        if record_type != "completed_transfer":
-            continue
-        player = item.get("player") if isinstance(item.get("player"), dict) else {}
-        transfer = item.get("transfer") if isinstance(item.get("transfer"), dict) else {}
-        player_id = player.get("playerId") or item.get("playerId") or ""
-        price = transfer.get("price") if transfer.get("price") is not None else item.get("price")
-        date_text = transfer.get("dateText") or item.get("dateText") or ""
-        date_ts = transfer.get("dateTs") if transfer.get("dateTs") is not None else item.get("dateTs")
-        compact = {"recordType": "completed_transfer", "playerId": str(player_id).strip(), "dateText": str(date_text).strip()}
-        if price is not None:
-            compact["price"] = price
-        if date_ts is not None:
-            compact["dateTs"] = date_ts
-        result.append(compact)
-    return result
 
 
 def load_forum_faq(default=None):
@@ -559,9 +523,7 @@ def api_get(collection):
     if not is_valid_collection(collection):
         return jsonify({"error": "Invalid collection"}), 400
     with collection_lock(collection):
-        data = load_collection(collection, default=[] if collection in TACTICAL_UNIQUE_KEYS or collection == "transfer_history" else {})
-    if collection == "transfer_history" and request.args.get("view") == "index":
-        return jsonify(build_transfer_history_index(data))
+        data = load_collection(collection, default=[] if collection in TACTICAL_UNIQUE_KEYS else {})
     return jsonify(data)
 
 

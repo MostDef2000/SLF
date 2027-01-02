@@ -154,6 +154,7 @@ const App = {
         // В 4.4.4 при удалении Team4 Analyzer этот вызов был случайно потерян,
         // поэтому панель на transfers.php не монтировалась.
         TransferMarketAnalyzer.start();
+        if (typeof TransferCandidateScanner !== 'undefined') { try { TransferCandidateScanner.start(); } catch (error) { console.warn('[SLF] transfer-candidate-scanner failed; continuing startup', error); } }
 
         // 2026-12-09 (#495): weekly form training disabled by owner decision — the site form on the main page is sufficient.
         // Kept for reference; do not start. See specs/495-disable-weekly-form-training/.

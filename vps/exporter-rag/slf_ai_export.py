@@ -37,12 +37,9 @@ DEFAULT_COLLECTIONS = [
     "preset_events_v2",
     "preset_effects_v2",
     "player_observations",
-    "transfer_history",
     "wiki_docs",
 ]
 
-TRANSFER_GROUP_LIMIT = 2500
-MAX_BARGAIN_EXAMPLES = 80
 MAX_WIKI_CHUNKS_PER_DOC = 80
 WIKI_CHUNK_TARGET_CHARS = 2200
 WIKI_CHUNK_OVERLAP_CHARS = 350
@@ -230,46 +227,6 @@ def fetch_collection(api_base: str, token: str, collection: str, timeout: int = 
 
 
 
-def age_bucket(age: Any) -> str:
-    a = safe_int(age)
-    if a is None:
-        return "unknown"
-    if a <= 18:
-        return "<=18"
-    if a <= 21:
-        return "19-21"
-    if a <= 24:
-        return "22-24"
-    if a <= 28:
-        return "25-28"
-    if a <= 32:
-        return "29-32"
-    if a <= 36:
-        return "33-36"
-    return "37+"
-
-
-def skill_bucket(skill: Any) -> str:
-    s = safe_int(skill)
-    if s is None:
-        return "unknown"
-    if s < 120:
-        return "<120"
-    if s < 140:
-        return "120-139"
-    if s < 150:
-        return "140-149"
-    if s < 160:
-        return "150-159"
-    if s < 170:
-        return "160-169"
-    if s < 180:
-        return "170-179"
-    if s < 190:
-        return "180-189"
-    return "190+"
-
-
 def minute_bucket(minute: Any) -> str:
     m = safe_int(minute)
     if m is None:
@@ -287,125 +244,6 @@ def minute_bucket(minute: Any) -> str:
     if m < 90:
         return "075-089"
     return "090+"
-
-
-def primary_position(record: Mapping[str, Any]) -> str:
-    positions = get_path(record, "player.positions")
-    if isinstance(positions, list) and positions:
-        return str(positions[0] or "unknown")
-    value = first_path(record, ["player.primaryPosition", "primaryPosition", "position", "pos"])
-    return str(value or "unknown")
-
-
-def compact_transfer_record(record: Mapping[str, Any]) -> Dict[str, Any]:
-    return {
-        "date": get_path(record, "transfer.dateText"),
-        "price": safe_int(get_path(record, "transfer.price")),
-        "priceText": get_path(record, "transfer.priceText"),
-        "playerId": get_path(record, "player.playerId"),
-        "player": get_path(record, "player.name"),
-        "position": primary_position(record),
-        "age": safe_int(get_path(record, "player.age")),
-        "talent": safe_int(get_path(record, "player.talent")),
-        "skill": safe_int(get_path(record, "player.skill")),
-        "from": get_path(record, "clubs.fromName"),
-        "to": get_path(record, "clubs.toName"),
-        "verdict": get_path(record, "analysis.verdict.label"),
-        "score": safe_float(get_path(record, "analysis.verdict.score")),
-        "eventKey": record.get("eventKey"),
-    }
-
-
-def group_price_summary(records: Sequence[Mapping[str, Any]], key_fn, min_sample: int = 1) -> List[Dict[str, Any]]:
-    groups: Dict[Tuple[Any, ...], List[Mapping[str, Any]]] = collections.defaultdict(list)
-    for rec in records:
-        price = safe_int(get_path(rec, "transfer.price"))
-        if price is None:
-            continue
-        key = key_fn(rec)
-        if not isinstance(key, tuple):
-            key = (key,)
-        groups[key].append(rec)
-    rows: List[Dict[str, Any]] = []
-    for key, group in groups.items():
-        if len(group) < min_sample:
-            continue
-        prices = [safe_int(get_path(rec, "transfer.price")) for rec in group]
-        prices = [p for p in prices if p is not None]
-        stats = compact_stats(prices)
-        row = {
-            "key": list(key),
-            **stats,
-            "bargainCountLt1000": sum(1 for p in prices if p < 1000),
-            "trimmed": compact_stats(trim_extremes(prices)) if len(prices) >= 8 else None,
-        }
-        rows.append(row)
-    rows.sort(key=lambda r: (r.get("sample", 0), r.get("median") or 0), reverse=True)
-    return rows[:TRANSFER_GROUP_LIMIT]
-
-
-def trim_extremes(values: Sequence[int], lower: float = 0.05, upper: float = 0.95) -> List[int]:
-    if not values:
-        return []
-    vals = sorted(values)
-    if len(vals) < 8:
-        return vals
-    lo_idx = int(math.floor((len(vals) - 1) * lower))
-    hi_idx = int(math.ceil((len(vals) - 1) * upper))
-    return vals[lo_idx : hi_idx + 1]
-
-
-def build_transfer_market_summary(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    completed = [r for r in records if r.get("recordType") == "completed_transfer" or r.get("eventType") == "completed_transfer"]
-    v2 = [r for r in completed if safe_int(r.get("schemaVersion")) == 2 or r.get("parserVersion") == "history_v2_cells"]
-    invalid_price = [r for r in v2 if safe_int(get_path(r, "transfer.price")) is None]
-    valid = [r for r in v2 if safe_int(get_path(r, "transfer.price")) is not None]
-
-    prices = [safe_int(get_path(r, "transfer.price")) for r in valid]
-    prices = [p for p in prices if p is not None]
-
-    schema_counts = collections.Counter(str(r.get("schemaVersion", "missing")) for r in completed)
-    parser_counts = collections.Counter(str(r.get("parserVersion", "missing")) for r in completed)
-
-    def key_profile(r: Mapping[str, Any]) -> Tuple[str, str, str, str]:
-        return (
-            primary_position(r),
-            age_bucket(get_path(r, "player.age")),
-            str(safe_int(get_path(r, "player.talent")) or "unknown"),
-            skill_bucket(get_path(r, "player.skill")),
-        )
-
-    bargains = [compact_transfer_record(r) for r in valid if (safe_int(get_path(r, "transfer.price")) or 0) < 1000]
-    bargains.sort(key=lambda r: (r.get("price") if r.get("price") is not None else 10**18))
-
-    return {
-        "schema": "transfer_market_summary_v1",
-        "generatedAt": now_iso(),
-        "sourceCollection": "transfer_history",
-        "counts": {
-            "rawRecords": len(records),
-            "completedTransferRecords": len(completed),
-            "schemaV2Records": len(v2),
-            "validPriceRecords": len(valid),
-            "invalidPriceRecords": len(invalid_price),
-            "schemaCounts": dict(schema_counts),
-            "parserCounts": dict(parser_counts),
-        },
-        "globalPriceStats": compact_stats(prices),
-        "globalTrimmedPriceStats": compact_stats(trim_extremes(prices)) if len(prices) >= 8 else None,
-        "notes": [
-            "Very low prices can be real completed deals in SLF and are preserved.",
-            "Use trimmed stats only as an additional view; do not discard bargain deals from storage.",
-        ],
-        "bargainsLt1000": bargains[:MAX_BARGAIN_EXAMPLES],
-        "groups": {
-            "positionAgeTalentSkill": group_price_summary(valid, key_profile),
-            "position": group_price_summary(valid, lambda r: primary_position(r)),
-            "ageBucket": group_price_summary(valid, lambda r: age_bucket(get_path(r, "player.age"))),
-            "talent": group_price_summary(valid, lambda r: str(safe_int(get_path(r, "player.talent")) or "unknown")),
-            "skillBucket": group_price_summary(valid, lambda r: skill_bucket(get_path(r, "player.skill"))),
-        },
-    }
 
 
 def flatten_numeric(obj: Any, prefix: str = "") -> Dict[str, float]:
@@ -889,7 +727,6 @@ def build_manifest(out_base: Path, files: Mapping[str, str], collection_counts: 
             "wiki/index.json",
             "wiki/chunks.json",
             "wiki/rules.json",
-            "data/transfer_market_summary.json",
             "data/preset_effects_summary.json",
             "data/preset_events_summary.json",
             "data/player_observations_summary.json",
@@ -919,6 +756,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="Allow wiki postIds present in the previous publication to disappear from wiki_docs.")
     args = parser.parse_args(argv)
 
+    collection_names = [x.strip() for x in args.collections.split(",") if x.strip()]
+    if "transfer_history" in collection_names:
+        print("ERROR: collection transfer_history is retired (#525); refusing to export", file=sys.stderr)
+        return 2
+
     if not args.skip_api:
         # Reject a bad base before any fetch or cache fallback (offline
         # --skip-api runs never need a base).
@@ -932,7 +774,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cache_dir = Path(args.cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    collection_names = [x.strip() for x in args.collections.split(",") if x.strip()]
     wiki_requested = "wiki_docs" in collection_names
     collections_map: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -1034,14 +875,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
 
     analytics_summary = build_analytics_summary(collections_map)
-    transfer_summary = build_transfer_market_summary(collections_map.get("transfer_history", []))
     preset_effects_summary = build_preset_effects_summary(collections_map.get("preset_effects_v2", []) or collections_map.get("preset_effects", []))
     preset_events_summary = build_preset_events_summary(collections_map.get("preset_events_v2", []) or collections_map.get("preset_events", []))
     player_summary = build_player_observations_summary(collections_map.get("player_observations", []))
     match_summary = build_match_summary(collections_map)
 
     write_json(data_dir / "analytics_summary.json", analytics_summary)
-    write_json(data_dir / "transfer_market_summary.json", transfer_summary)
     write_json(data_dir / "preset_effects_summary.json", preset_effects_summary)
     write_json(data_dir / "preset_events_summary.json", preset_events_summary)
     write_json(data_dir / "player_observations_summary.json", player_summary)
@@ -1058,7 +897,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     files = {
         "analyticsSummary": "data/analytics_summary.json",
-        "transferMarketSummary": "data/transfer_market_summary.json",
         "presetEffectsSummary": "data/preset_effects_summary.json",
         "presetEventsSummary": "data/preset_events_summary.json",
         "playerObservationsSummary": "data/player_observations_summary.json",

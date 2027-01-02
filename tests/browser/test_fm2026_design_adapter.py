@@ -18,7 +18,11 @@ VERSION = json.loads((ROOT / "data" / "version.json").read_text(encoding="utf-8"
 ROUTES = {
     "match": FIXTURES / "fm2026-owned-live-match.html",
     "transfer": FIXTURES / "fm2026-transfer-market.html",
-    "history": FIXTURES / "fm2026-transfer-history.html",
+    "transfer_page2": FIXTURES / "fm2026-transfer-market-page2.html",
+    "transfer_scanner": FIXTURES / "fm2026-transfer-market-scanner.html",
+    "transfer_scanner_page2": FIXTURES / "fm2026-transfer-market-scanner-page2.html",
+    "transfer_alter": FIXTURES / "fm2026-transfer-alter.html",
+    "transfer_player": FIXTURES / "fm2026-transfer-player.html",
     "team": FIXTURES / "fm2026-team-main.html",
     "training": FIXTURES / "fm2026-training.html",
 }
@@ -31,27 +35,7 @@ CHAMP_HTML = """<!doctype html><html><body><div>Сезон 2026/27</div>
 <tr><td>1</td><td><a href="/roster.php?id=23698">Луч</a></td><td>4</td><td>12</td></tr>
 <tr><td>2</td><td><a href="/roster.php?id=99999">&lt;img src=x onerror=window.__slfPwned=3&gt;</a></td><td>4</td><td>9</td></tr></table>
 </body></html>"""
-PLAYER_HTML = """<!doctype html><html><body><table>
-<tr><td>Лидерство</td><td><a href="/player.php?action=view&id=1&up14=ok" title="Можно поднять до 15">Поднять до 15</a></td></tr>
-</table></body></html>"""
-MALICIOUS_TRANSFER_ROWS = [
-    {
-        "recordType": "completed_transfer",
-        "eventType": "completed_transfer",
-        "transfer": {"price": 120000000, "dateText": "05.08.2026"},
-        "player": {
-            "playerId": "9001",
-            "name": "</a><img src=x onerror=window.__slfPwned=1>",
-            "playerUrl": "javascript:window.__slfPwned=2",
-            "age": 22,
-            "talent": 5,
-            "primaryPosition": "ST",
-            "positions": ["ST"],
-            "finalSkill": 151,
-        },
-        "clubs": {"fromName": "<svg onload=window.__slfPwned=4>", "toName": "Клуб"},
-    }
-]
+PLAYER_HTML = ROUTES["transfer_player"].read_text(encoding="utf-8")
 TRAINING_ROLES = ["GK", "CD", "LD / RD", "DM", "LM / RM", "CM", "AM", "ST"]
 TRAINING_GK_SKILLS = ["ПС", "СВ", "ТВ", "СК", "РЕ", "ИВ", "ВП", "РМ", "ПИ", "ВВ"]
 TRAINING_FIELD_SKILLS = ["ПС", "СУ", "ТУ", "СК", "УС", "ОТ", "ВП", "ТХ", "БВ", "КР"]
@@ -127,9 +111,19 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/game.php":
             self.send_fixture(ROUTES["match"])
         elif parsed.path == "/transfers.php" and query.get("action", [""])[0] == "history":
-            self.send_fixture(ROUTES["history"])
+            # History is retired; never serve the old history fixture/route.
+            self.send_error(404)
         elif parsed.path == "/transfers.php":
-            self.send_fixture(ROUTES["transfer"])
+            scanner = query.get("scanner", [""])[0] == "1"
+            page = query.get("page", [""])[0]
+            if scanner and page == "2":
+                self.send_fixture(ROUTES["transfer_scanner_page2"])
+            elif scanner:
+                self.send_fixture(ROUTES["transfer_scanner"])
+            elif page == "2":
+                self.send_fixture(ROUTES["transfer_page2"])
+            else:
+                self.send_fixture(ROUTES["transfer"])
         elif parsed.path == "/team4.php" and query.get("action", [""])[0] == "form" and query.get("date", [""])[0] == "1":
             self.send_html(FORM_HTML)
         elif parsed.path == "/team4.php":
@@ -138,8 +132,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_fixture(ROUTES["training"])
         elif parsed.path == "/champ.php":
             self.send_html(CHAMP_HTML)
-        elif parsed.path in {"/player.php", "/alter.php"}:
-            self.send_html(PLAYER_HTML)
+        elif parsed.path == "/alter.php":
+            self.send_fixture(ROUTES["transfer_alter"])
+        elif parsed.path == "/player.php":
+            self.send_fixture(ROUTES["transfer_player"])
         else:
             self.send_error(404)
 
@@ -161,15 +157,23 @@ def server():
 
 
 def init_script(api_mode: str, training_cache=None) -> str:
-    malicious_json = json.dumps(MALICIOUS_TRANSFER_ROWS, ensure_ascii=False)
     training_cache_json = json.dumps(training_cache or TRAINING_CACHE, ensure_ascii=False)
+    player_html_json = json.dumps(PLAYER_HTML, ensure_ascii=False)
     return f"""
 (() => {{
   'use strict';
-  const apiMode = {json.dumps(api_mode)};
-  const maliciousRows = {malicious_json};
   const trainingCache = {training_cache_json};
+  const playerHtml = {player_html_json};
   const store = new Map();
+  const candidateStore = new Map();
+  const candidateCollections = new Set([
+    'transfer_candidate_scan_index_tmp',
+    'transfer_candidate_scan_enriched_tmp'
+  ]);
+  const collectionFromUrl = url => {{
+    const match = String(url || '').match(/\\/api\\/([^?]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  }};
   window.__slfRequests = [];
   window.__slfNativeFetches = [];
   window.__slfUnhandled = [];
@@ -190,16 +194,36 @@ def init_script(api_mode: str, training_cache=None) -> str:
   window.GM_xmlhttpRequest = request => {{
     const row = {{ method: String(request.method || 'GET').toUpperCase(), url: String(request.url || ''), data: request.data == null ? null : String(request.data) }};
     window.__slfRequests.push(row);
+    const collection = collectionFromUrl(row.url);
+    const isCandidate = candidateCollections.has(collection);
+    const isIndexAppend = isCandidate && collection === 'transfer_candidate_scan_index_tmp' &&
+      row.method === 'POST' && row.url.includes('mode=append');
+    // Keep the first index append in flight long enough for the stop/resume
+    // scenario to checkpoint page 1 deterministically.
+    const delay = isIndexAppend && !window.__slfCandidateIndexAppendSeen ? 350 : 0;
+    if (isIndexAppend) window.__slfCandidateIndexAppendSeen = true;
     setTimeout(() => {{
       let responseText = row.method === 'GET' && !row.url.includes('/api/tactics') ? '[]' : '{{}}';
+      if (row.method === 'GET' && row.url.includes('/player.php')) responseText = playerHtml;
       if (row.method === 'GET' && row.url.includes('/api/training_league_benchmarks_v1')) {{
         responseText = JSON.stringify(trainingCache);
       }}
-      if (apiMode === 'malicious' && row.method === 'GET' && row.url.includes('/api/transfer_history')) {{
-        responseText = JSON.stringify(maliciousRows);
+      if (isCandidate) {{
+        if (row.method === 'GET') {{
+          responseText = JSON.stringify({{ data: candidateStore.get(collection) || [] }});
+        }} else {{
+          let payload = [];
+          try {{ payload = JSON.parse(row.data || '[]'); }} catch (error) {{ payload = []; }}
+          if (row.url.includes('mode=append')) {{
+            candidateStore.set(collection, [...(candidateStore.get(collection) || []), ...payload]);
+          }} else {{
+            candidateStore.set(collection, payload);
+          }}
+          responseText = '{{}}';
+        }}
       }}
       request.onload?.({{ status: 200, statusText: 'OK', responseText, finalUrl: row.url }});
-    }}, 0);
+    }}, delay);
     return {{ abort() {{}} }};
   }};
   const jq = function() {{ return {{ on(){{return this;}},off(){{return this;}},find(){{return this;}},each(){{return this;}},first(){{return this;}},text(){{return '';}},val(){{return '';}},attr(){{return undefined;}},data(){{return undefined;}},append(){{return this;}},prepend(){{return this;}},remove(){{return this;}},length:0 }}; }};
@@ -216,6 +240,26 @@ def inject(page: Page):
     page.add_script_tag(path=str(ARTIFACT))
     page.wait_for_function("expected => window.SLF?.scriptVersion === expected", arg=VERSION)
     assert page.evaluate("document.documentElement.dataset.slfDesign") == "fm2026"
+
+
+def route_transfer_enrichment(page: Page):
+    """Keep native slf.fm enrichment requests inside the local fixture server."""
+    def serve(route):
+        path = urlparse(route.request.url).path
+        if path == "/alter.php":
+            fixture = ROUTES["transfer_alter"]
+        elif path == "/player.php":
+            fixture = ROUTES["transfer_player"]
+        else:
+            route.continue_()
+            return
+        route.fulfill(
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body=fixture.read_text(encoding="utf-8"),
+        )
+
+    page.route("https://slf.fm/**", serve)
 
 
 def assert_clean(page: Page, page_errors):
@@ -354,50 +398,296 @@ def assert_match(page: Page):
 
 
 def wait_transfer_market(page: Page):
-    page.wait_for_selector(".content-ui__wrapper #slf-transfer-analyzer-toolbar.slf-ui.slf-panel")
-    page.wait_for_selector(".content-ui__wrapper #slf-transfer-candidate-panel.slf-ui.slf-panel")
-    page.wait_for_selector(".content-ui__wrapper #slf-purchase-forecast-row")
-    page.wait_for_selector("#slf-purchase-forecast-panel.slf-ui.slf-panel")
+    page.wait_for_selector(".content-ui__wrapper #slf-transfer-workspace")
+    page.wait_for_selector("#slf-transfer-workspace #slf-transfer-analyzer-toolbar.slf-ui.slf-panel")
+    page.wait_for_selector("#slf-transfer-workspace #slf-transfer-candidate-panel.slf-ui.slf-panel")
+    page.wait_for_selector(".fmx-card--market .fmx-rows.fmx-market")
+
+
+def transfer_row_ids(page: Page):
+    return page.eval_on_selector_all(
+        ".fmx-row.fmx-tmarket", "rows => rows.map(row => row.id)"
+    )
+
+
+def assert_no_retired_transfer_ui(page: Page):
+    assert page.locator('[id^="slf-purchase-forecast-"]').count() == 0
+    for selector in ("#slf-analyze-history", "#slf-transfer-history", "#slf-transfer-history-sync", "#slf-transfer-history-panel"):
+        assert page.locator(selector).count() == 0, selector
+
+
+def assert_no_history_requests(page: Page):
+    requests = page.evaluate(
+        "() => ({gm: window.__slfRequests.slice(), native: window.__slfNativeFetches.slice()})"
+    )
+    urls = [row["url"] for row in requests["gm"]] + requests["native"]
+    retired = [url for url in urls if "transfer_history" in url or "action=history" in url]
+    assert retired == [], retired
+
+
+def capture_transfer_grid(page: Page):
+    snapshot = page.evaluate(
+        """() => {
+          const rows = [...document.querySelectorAll('.fmx-row.fmx-tmarket')];
+          const nameCell = document.querySelector('#tl-7001 > [data-col="name"]');
+          const card = document.querySelector('.fmx-card--market');
+          const market = document.querySelector('.fmx-rows.fmx-market');
+          return {
+            ids: rows.map(row => row.id),
+            childCounts: Object.fromEntries(rows.map(row => [row.id, row.children.length])),
+            playerHrefs: Object.fromEntries(rows.map(row => [row.id,
+              row.querySelector('[data-col="name"] a[href*="player.php"]')?.getAttribute('href') || ''])),
+            widths: {
+              name: nameCell?.getBoundingClientRect().width ?? null,
+              cardClient: card?.clientWidth ?? null,
+              cardScroll: card?.scrollWidth ?? null,
+              marketClient: market?.clientWidth ?? null,
+              marketScroll: market?.scrollWidth ?? null,
+              document: document.documentElement.scrollWidth,
+              viewport: window.innerWidth
+            }
+          };
+        }"""
+    )
+    page.evaluate("snapshot => { window.__slfTransferGridSnapshot = snapshot; }", snapshot)
+    return snapshot
+
+
+def assert_transfer_grid_unchanged(page: Page, snapshot):
+    current = page.evaluate(
+        """() => {
+          const rows = [...document.querySelectorAll('.fmx-row.fmx-tmarket')];
+          const nameCell = document.querySelector('#tl-7001 > [data-col="name"]');
+          const card = document.querySelector('.fmx-card--market');
+          const market = document.querySelector('.fmx-rows.fmx-market');
+          return {
+            childCounts: Object.fromEntries(rows.map(row => [row.id, row.children.length])),
+            playerHrefs: Object.fromEntries(rows.map(row => [row.id,
+              row.querySelector('[data-col="name"] a[href*="player.php"]')?.getAttribute('href') || ''])),
+            badgePlacement: rows.map(row => {
+              const cell = row.querySelector(':scope > [data-col="name"]');
+              const badges = cell ? cell.querySelectorAll(':scope > .slf-transfer-analysis-badge') : [];
+              return {id: row.id, badges: badges.length, directCells: row.querySelectorAll(':scope > [data-col]').length};
+            }),
+            widths: {
+              name: nameCell?.getBoundingClientRect().width ?? null,
+              cardClient: card?.clientWidth ?? null,
+              cardScroll: card?.scrollWidth ?? null,
+              marketClient: market?.clientWidth ?? null,
+              marketScroll: market?.scrollWidth ?? null,
+              document: document.documentElement.scrollWidth,
+              viewport: window.innerWidth
+            }
+          };
+        }"""
+    )
+    assert current["childCounts"] == snapshot["childCounts"], current
+    assert current["playerHrefs"] == snapshot["playerHrefs"], current
+    assert all(item["badges"] == 1 and item["directCells"] == snapshot["childCounts"][item["id"]]
+               for item in current["badgePlacement"]), current
+    for key in ("name", "cardScroll", "marketScroll"):
+        assert current["widths"][key] is not None and abs(current["widths"][key] - snapshot["widths"][key]) <= 1, (key, snapshot["widths"], current["widths"])
+    for prefix in ("card", "market"):
+        before_overflow = snapshot["widths"][f"{prefix}Scroll"] - snapshot["widths"][f"{prefix}Client"]
+        after_overflow = current["widths"][f"{prefix}Scroll"] - current["widths"][f"{prefix}Client"]
+        assert after_overflow <= before_overflow + 1, (prefix, snapshot["widths"], current["widths"])
+    assert current["widths"]["document"] <= snapshot["widths"]["document"] + 1, current["widths"]
+    assert current["widths"]["document"] <= current["widths"]["viewport"] + 1, current["widths"]
+
+
+def run_transfer_analysis(page: Page):
+    page.locator("#slf-transfer-analyze-visible").click()
+    page.wait_for_function(
+        """() => {
+          const button = document.getElementById('slf-transfer-analyze-visible');
+          const status = document.getElementById('slf-transfer-status');
+          const rows = [...document.querySelectorAll('.fmx-row.fmx-tmarket')];
+          return button && !button.disabled && status?.textContent.includes('Готово live') && rows.length > 0 && rows.every(row => {
+            const cell = row.querySelector(':scope > [data-col="name"]');
+            return cell && cell.querySelectorAll(':scope > .slf-transfer-analysis-badge').length === 1 &&
+              cell.querySelector('.slf-transfer-verdict-chip');
+          });
+        }""",
+        timeout=45000,
+    )
+
+
+def sort_and_reset_transfer(page: Page, original_ids):
+    page.locator("#slf-transfer-sort-score").click()
+    page.wait_for_function(
+        "original => JSON.stringify([...document.querySelectorAll('.fmx-row.fmx-tmarket')].map(row => row.id)) !== JSON.stringify(original)",
+        arg=original_ids,
+        timeout=10000,
+    )
+    assert "Сортировка" in page.locator("#slf-transfer-status").inner_text()
+    page.locator("#slf-transfer-reset-order").click()
+    page.wait_for_function(
+        "original => JSON.stringify([...document.querySelectorAll('.fmx-row.fmx-tmarket')].map(row => row.id)) === JSON.stringify(original)",
+        arg=original_ids,
+        timeout=10000,
+    )
+    assert transfer_row_ids(page) == original_ids
+    assert "восстановлен" in page.locator("#slf-transfer-status").inner_text()
 
 
 def assert_transfer_market(page: Page):
     wait_transfer_market(page)
-    selectors = ["#slf-transfer-analyzer-toolbar", "#slf-transfer-candidate-panel", "#slf-purchase-forecast-row"]
-    assert_inside_content(page, selectors)
-    assert page.locator("#slf-transfer-analyzer-toolbar").get_attribute("data-slf-mount") == "fm2026-transfer-content"
-    assert page.locator("#slf-transfer-candidate-panel").get_attribute("data-slf-mount") == "fm2026-transfer-content"
-    assert page.locator("#slf-purchase-forecast-row").get_attribute("data-slf-mount") == "fm2026-transfer-content"
-    row_style = page.locator("#slf-purchase-forecast-row").evaluate("el => ({display:getComputedStyle(el).display,columns:getComputedStyle(el).gridTemplateColumns})")
-    assert row_style["display"] == "grid" and row_style["columns"] != "none", row_style
-    page.locator("#slf-purchase-forecast-calc").click()
-    page.wait_for_function("() => document.getElementById('slf-purchase-forecast-note')?.textContent.includes('выборка 0')")
+    placement = page.evaluate(
+        """() => {
+          const wrapper = document.querySelector('.content-ui__wrapper');
+          const workspace = document.getElementById('slf-transfer-workspace');
+          const card = document.querySelector('.fmx-card--market');
+          const toolbar = document.getElementById('slf-transfer-analyzer-toolbar');
+          const candidate = document.getElementById('slf-transfer-candidate-panel');
+          return {
+            workspaceParent: workspace?.parentElement === card?.parentElement,
+            workspaceInWrapper: wrapper?.contains(workspace),
+            workspaceBeforeCard: workspace?.nextElementSibling === card,
+            toolbarInside: !!workspace?.contains(toolbar),
+            candidateInside: !!workspace?.contains(candidate),
+            workspaceMount: workspace?.dataset.slfMount,
+            toolbarMount: toolbar?.dataset.slfMount,
+            candidateMount: candidate?.dataset.slfMount
+          };
+        }"""
+    )
+    assert placement == {
+        "workspaceParent": True,
+        "workspaceInWrapper": True,
+        "workspaceBeforeCard": True,
+        "toolbarInside": True,
+        "candidateInside": True,
+        "workspaceMount": "fm2026-transfer-content",
+        "toolbarMount": "fm2026-transfer-content",
+        "candidateMount": "fm2026-transfer-content",
+    }, placement
+    assert_inside_content(page, ["#slf-transfer-workspace", "#slf-transfer-analyzer-toolbar", "#slf-transfer-candidate-panel"])
+    assert_no_retired_transfer_ui(page)
+
+    # A second userscript load and a DOM mutation must both be idempotent.
+    page.add_script_tag(path=str(ARTIFACT))
+    page.wait_for_timeout(500)
     mutate_content(page, "transfer")
-    assert page.locator("#slf-transfer-analyzer-toolbar").count() == 1
-    assert page.locator("#slf-transfer-candidate-panel").count() == 1
-    assert page.locator("#slf-purchase-forecast-panel").count() == 1
+    for selector in ("#slf-transfer-workspace", "#slf-transfer-analyzer-toolbar", "#slf-transfer-candidate-panel"):
+        assert page.locator(selector).count() == 1, selector
+
+    snapshot = capture_transfer_grid(page)
+    original_ids = snapshot["ids"]
+    assert original_ids[0] == "tl-7001", original_ids
+    run_transfer_analysis(page)
+    assert_transfer_grid_unchanged(page, snapshot)
+    assert page.locator(".slf-transfer-verdict-chip").first.is_visible()
+    assert "Готово live" in page.locator("#slf-transfer-status").inner_text()
+
+    # Verdict hover and the details click both use the fixed tooltip portal.
+    page.locator(".slf-transfer-verdict-chip").first.hover()
+    page.wait_for_selector(".slf-transfer-html-tooltip-portal")
+    assert "Вердикт" in page.locator(".slf-transfer-html-tooltip-portal").inner_text()
+    page.keyboard.press("Escape")
+    page.locator(".slf-transfer-decision-details-trigger").first.click()
+    page.wait_for_selector(".slf-transfer-html-tooltip-portal.slf-transfer-tooltip-click")
+    assert "Почему такой ранг" in page.locator(".slf-transfer-html-tooltip-portal").inner_text()
+    page.keyboard.press("Escape")
+
+    sort_and_reset_transfer(page, original_ids)
+    assert_transfer_grid_unchanged(page, snapshot)
+    # Reanalysis must not redefine the original order or duplicate badges.
+    run_transfer_analysis(page)
+    sort_and_reset_transfer(page, original_ids)
+    assert_transfer_grid_unchanged(page, snapshot)
+    assert_no_history_requests(page)
+    assert_no_retired_transfer_ui(page)
 
 
 def assert_transfer_hostile(page: Page):
     wait_transfer_market(page)
-    page.locator("#slf-purchase-forecast-calc").click()
-    page.wait_for_function("() => document.getElementById('slf-purchase-forecast-count')?.textContent === '1'")
-    page.locator("#slf-purchase-forecast-count-card").click()
-    page.wait_for_selector("#slf-purchase-forecast-list a")
-    list_box = page.locator("#slf-purchase-forecast-list")
-    assert list_box.locator("img,script,svg,iframe").count() == 0
-    assert "<img src=x onerror=window.__slfPwned=1>" in list_box.inner_text()
-    href = list_box.locator("a").first.get_attribute("href") or ""
-    assert not href.lower().startswith("javascript:"), href
-    assert "/player.php" in href and "id=9001" in href, href
+    hostile_name = "</a><img src=x onerror=window.__slfPwned=1>"
+    hostile_tm = "—<img src=x onerror=window.__slfPwned=3>"
+    page.evaluate(
+        """args => {
+          const row = document.querySelector('#tl-7001');
+          row.querySelector('[data-col="name"] a .wide_format').textContent = args.name;
+          row.querySelector('[data-col="tm"]').textContent = args.tm;
+          row.querySelector('[data-col="actions"] a').setAttribute('href', 'javascript:window.__slfPwned=2');
+        }""",
+        {"name": hostile_name, "tm": hostile_tm},
+    )
+    run_transfer_analysis(page)
+    row = page.locator("#tl-7001")
+    name_cell = row.locator(":scope > [data-col=name]")
+    badge = name_cell.locator(":scope > .slf-transfer-analysis-badge")
+    name_anchor = name_cell.locator("a[href*='player.php']")
+    assert badge.locator("img,script,svg,iframe").count() == 0
+    assert hostile_name in name_anchor.inner_text()
+    assert hostile_name not in badge.inner_text()
+    assert hostile_tm in row.locator(":scope > [data-col=tm]").inner_text()
+    assert row.locator('img:not([src*="/potencial/"]),script,svg,iframe,[onerror]').count() == 0
     assert page.evaluate("window.__slfPwned") == 0
 
+    # The same hostile row goes through the real scanner projection and the
+    # candidate renderer; labels and URLs must remain inert text/attributes.
+    page.locator("#slf-candidate-scan").click()
+    page.wait_for_function(
+        "() => document.getElementById('slf-candidate-status')?.textContent.includes('Готово: Top')",
+        timeout=45000,
+    )
+    page.locator('[data-slf-ranking="now"]').click()
+    page.wait_for_selector("#slf-candidate-results a[href*='player.php']")
+    results = page.locator("#slf-candidate-results")
+    assert hostile_name in results.inner_text()
+    assert results.locator("img,script,svg,iframe").count() == 0
+    hrefs = page.eval_on_selector_all("#slf-candidate-results a[href]", "links => links.map(link => link.getAttribute('href') || '')")
+    assert hrefs and all(not href.lower().startswith("javascript:") for href in hrefs), hrefs
+    assert any("/player.php" in href for href in hrefs), hrefs
+    assert page.evaluate("window.__slfPwned") == 0
+    assert_no_history_requests(page)
 
-def assert_transfer_history(page: Page):
-    page.wait_for_selector(".content-ui__wrapper #slf-transfer-analyzer-toolbar.slf-ui.slf-panel")
-    page.wait_for_function("() => document.getElementById('slf-transfer-status')?.textContent.includes('История')")
-    assert page.locator("#slf-transfer-candidate-panel").count() == 0
-    assert page.locator("#slf-purchase-forecast-panel").count() == 0
-    assert_inside_content(page, ["#slf-transfer-analyzer-toolbar"])
+
+def assert_transfer_scanner_pagination(page: Page):
+    wait_transfer_market(page)
+    page.locator("#slf-candidate-scan").click()
+    page.wait_for_function(
+        "() => window.__slfRequests.some(row => row.method === 'POST' && row.url.includes('transfer_candidate_scan_index_tmp') && row.url.includes('mode=append'))",
+        timeout=15000,
+    )
+    page.locator("#slf-candidate-stop").click()
+    page.wait_for_function(
+        "() => document.getElementById('slf-candidate-status')?.textContent.includes('Сканирование остановлено')",
+        timeout=15000,
+    )
+    state = page.evaluate("JSON.parse(localStorage.getItem('slf_transfer_candidate_scanner_v10_meta') || 'null')")
+    assert state and state["nextPage"] == 1, state
+
+    page.locator("#slf-candidate-resume").click()
+    page.wait_for_function(
+        "() => document.getElementById('slf-candidate-status')?.textContent.includes('Готово: Top')",
+        timeout=45000,
+    )
+    native_urls = page.evaluate("window.__slfNativeFetches.slice()")
+    page2_urls = [url for url in native_urls if "page=2" in url and "/transfers.php" in url]
+    assert page2_urls, native_urls
+    assert not [url for url in native_urls if "page=3" in url or "page=0" in url], native_urls
+
+    requests = page.evaluate("window.__slfRequests.slice()")
+    appended = [
+        item
+        for row in requests
+        if row["method"] == "POST" and "transfer_candidate_scan_index_tmp" in row["url"] and "mode=append" in row["url"]
+        for item in json.loads(row["data"] or "[]")
+    ]
+    keys = [item["key"] for item in appended]
+    assert keys and len(keys) == len(set(keys)), keys
+
+    page.locator('[data-slf-ranking="now"]').click()
+    page.wait_for_selector("#slf-candidate-results a[href*='player.php'][href*='id=1101']")
+    results = page.locator("#slf-candidate-results")
+    result_text = results.inner_text()
+    hrefs = page.eval_on_selector_all("#slf-candidate-results a[href]", "links => links.map(link => link.getAttribute('href') || '')")
+    assert "Страница Два Один" in result_text, result_text
+    assert any("id=1101" in href for href in hrefs), hrefs
+    assert "Страница Два Два" in result_text, result_text
+    assert any("id=1102" in href for href in hrefs), hrefs
+    assert_no_history_requests(page)
 
 
 def wait_team_core(page: Page):
@@ -499,25 +789,27 @@ def assert_training(page: Page):
 
 def assert_transfer_responsive_accessibility(page: Page):
     wait_transfer_market(page)
-    selectors = ["#slf-transfer-analyzer-toolbar", "#slf-transfer-candidate-panel", "#slf-purchase-forecast-row", "#slf-purchase-forecast-panel"]
+    selectors = ["#slf-transfer-workspace", "#slf-transfer-analyzer-toolbar", "#slf-transfer-candidate-panel"]
     assert_top_level_containment(page, selectors)
-    columns = page.locator("#slf-purchase-forecast-row").evaluate("el => getComputedStyle(el).gridTemplateColumns")
-    assert len(columns.split()) == 1, columns
+    columns = page.locator("#slf-transfer-workspace").evaluate("el => getComputedStyle(el).gridTemplateColumns")
+    expected_columns = 1 if page.viewport_size["width"] <= 900 else 2
+    assert len(columns.split()) == expected_columns, columns
     page.locator("body").click(position={"x": 4, "y": 4})
     focused = ""
-    for _ in range(40):
+    for _ in range(60):
         page.keyboard.press("Tab")
         focused = page.evaluate("document.activeElement?.id || ''")
-        if focused == "slf-purchase-forecast-calc":
+        if focused == "slf-transfer-analyze-visible":
             break
-    assert focused == "slf-purchase-forecast-calc", focused
-    focus_style = page.locator("#slf-purchase-forecast-calc").evaluate("el => ({style:getComputedStyle(el).outlineStyle,width:getComputedStyle(el).outlineWidth})")
+    assert focused == "slf-transfer-analyze-visible", focused
+    focus_style = page.locator("#slf-transfer-analyze-visible").evaluate("el => ({style:getComputedStyle(el).outlineStyle,width:getComputedStyle(el).outlineWidth})")
     assert focus_style["style"] != "none" and float(focus_style["width"].replace("px", "")) > 0, focus_style
     page.keyboard.press("Enter")
-    page.wait_for_function("() => document.getElementById('slf-purchase-forecast-note')?.textContent.includes('выборка 0')")
+    run_transfer_analysis(page)
     assert contrast_ratio(page, "#slf-transfer-analyzer-toolbar") >= 4.5
     motion = page.locator("#slf-transfer-analyzer-toolbar").evaluate("el => ({animation:getComputedStyle(el).animationDuration,transition:getComputedStyle(el).transitionDuration})")
     assert motion["animation"] in {"0s", "0ms"} and motion["transition"] in {"0s", "0ms"}, motion
+    assert_no_retired_transfer_ui(page)
 
 
 def assert_team_responsive(page: Page):
@@ -564,6 +856,9 @@ def run_case(browser: Browser, base_url: str, name: str, path: str, assertions, 
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.add_init_script(init_script(api_mode))
+    parsed_path = urlparse(path)
+    if parsed_path.path == "/transfers.php" and parse_qs(parsed_path.query).get("scanner") == ["1"]:
+        route_transfer_enrichment(page)
     try:
         page.goto(base_url + path, wait_until="domcontentloaded")
         if urlparse(path).path == "/train.php":
@@ -812,8 +1107,8 @@ def main():
     cases = [
         ("match", "/game.php?id=e2e-fm2026", assert_match, desktop, "no-preference", "normal"),
         ("transfer-market", "/transfers.php", assert_transfer_market, desktop, "no-preference", "normal"),
-        ("transfer-hostile", "/transfers.php#hostile", assert_transfer_hostile, desktop, "no-preference", "malicious"),
-        ("transfer-history", "/transfers.php?action=history", assert_transfer_history, desktop, "no-preference", "normal"),
+        ("transfer-hostile", "/transfers.php?scanner=1#hostile", assert_transfer_hostile, desktop, "no-preference", "normal"),
+        ("transfer-scanner-pagination", "/transfers.php?scanner=1", assert_transfer_scanner_pagination, desktop, "no-preference", "normal"),
         ("team-main", "/team4.php", assert_team_main, desktop, "no-preference", "normal"),
         ("training", "/train.php", assert_training, desktop, "no-preference", "normal"),
         ("transfer-responsive", "/transfers.php", assert_transfer_responsive_accessibility, medium, "reduce", "normal"),

@@ -43,6 +43,83 @@ class ServerTestCase(unittest.TestCase):
         response = self.client.get("/api/match_snapshots_v2")
         self.assertEqual(response.status_code, 401)
 
+    def test_transfer_history_get_and_index_are_retired(self):
+        for suffix in ("", "?view=index"):
+            with self.subTest(suffix=suffix):
+                response = self.client.get(f"/api/transfer_history{suffix}", headers=self.auth)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json(), {"error": "Invalid collection"})
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir.name, "transfer_history.json")))
+
+    def test_transfer_history_append_and_replace_do_not_create_file(self):
+        cases = (
+            ("append", [{"eventKey": "retired-1", "gameId": "g1"}]),
+            ("replace", [{"eventKey": "retired-2", "gameId": "g2"}]),
+        )
+        for mode, payload in cases:
+            with self.subTest(mode=mode):
+                response = self.client.post(
+                    f"/api/transfer_history?mode={mode}", json=payload, headers=self.auth
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json(), {"error": "Invalid collection"})
+                self.assertFalse(
+                    os.path.exists(os.path.join(self.temp_dir.name, "transfer_history.json"))
+                )
+
+    def test_transfer_history_unauthenticated_request_is_still_401(self):
+        get_response = self.client.get("/api/transfer_history")
+        post_response = self.client.post(
+            "/api/transfer_history?mode=append", json=[{"eventKey": "retired"}]
+        )
+        self.assertEqual(get_response.status_code, 401)
+        self.assertEqual(post_response.status_code, 401)
+        self.assertFalse(os.path.exists(os.path.join(self.temp_dir.name, "transfer_history.json")))
+
+    def test_analysis_omits_retired_transfer_history(self):
+        self.write_collection("transfer_history", [{"eventKey": "stale"}])
+        self.write_collection("match_snapshots_v2", [{"snapshotKey": "s1", "gameId": "g1"}])
+        response = self.client.get("/api/analysis", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        collections = response.get_json()["collections"]
+        self.assertNotIn("transfer_history", collections)
+        self.assertIn("match_snapshots_v2", collections)
+
+    def test_tactical_append_and_health_remain_available(self):
+        payload = {"snapshotKey": "snapshot-retirement", "gameId": "g-retirement", "ts": 1}
+        appended = self.client.post(
+            "/api/match_snapshots_v2?mode=append", json=payload, headers=self.auth
+        )
+        self.assertEqual(appended.status_code, 200)
+        self.assertEqual(appended.get_json()["added"], 1)
+        fetched = self.client.get("/api/match_snapshots_v2", headers=self.auth)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.get_json(), [payload])
+        analysis = self.client.get("/api/analysis", headers=self.auth)
+        health = analysis.get_json()["collections"]["match_snapshots_v2"]
+        self.assertTrue(health["exists"])
+        self.assertTrue(health["valid"])
+        self.assertEqual(health["count"], 1)
+
+    def test_scanner_temp_collections_get_append_and_clear_remain_available(self):
+        for collection in (
+            "transfer_candidate_scan_index_tmp",
+            "transfer_candidate_scan_enriched_tmp",
+        ):
+            with self.subTest(collection=collection):
+                payload = [{"eventKey": f"{collection}-1", "gameId": "g1"}]
+                appended = self.client.post(
+                    f"/api/{collection}?mode=append", json=payload, headers=self.auth
+                )
+                self.assertEqual(appended.status_code, 200)
+                fetched = self.client.get(f"/api/{collection}", headers=self.auth)
+                self.assertEqual(fetched.status_code, 200)
+                self.assertEqual(fetched.get_json(), payload)
+                cleared = self.client.post(f"/api/{collection}", json=[], headers=self.auth)
+                self.assertEqual(cleared.status_code, 200)
+                self.assertEqual(cleared.get_json()["status"], "saved")
+                self.assertEqual(self.client.get(f"/api/{collection}", headers=self.auth).get_json(), [])
+
     def test_tactical_append_is_idempotent(self):
         payload = {"snapshotKey": "snapshot-1", "gameId": "g1", "ts": 1}
         first = self.client.post("/api/match_snapshots_v2?mode=append", json=payload, headers=self.auth)

@@ -62,28 +62,21 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        const marketMarker = markers.find(m => this.markerCategory(m) === 'market') || null;
         const trendMarker = markers.find(m => this.markerCategory(m) === 'trend') || null;
-        const marketRatio = Number(marketMarker?.marketDetails?.ratio || 0);
         const minPct = Number(slfAlter?.currentRow?.minutesPct || 0);
         const peakPct = Number((String(trendMarker?.label || '').match(/peak\s+(\d+)/i) || [])[1] || 0);
         const talent = Number(slfAlter?.talent || 0);
         const currentSkill = Number(slfAlter?.currentSkill || 0);
         const slfDelta = Number(slfAlter?.skillDelta || 0);
 
-        const slfGapVeryGood = slfDelta >= 10 || (marketRatio > 0 && marketRatio <= 0.70) || score >= (cfg.priorityScore || 13);
-        const slfGapGood = slfDelta >= 5 || (marketRatio > 0 && marketRatio <= 1.05) || score >= (cfg.targetScore || 8);
+        const slfGapVeryGood = slfDelta >= 10 || score >= (cfg.priorityScore || 13);
+        const slfGapGood = slfDelta >= 5 || score >= (cfg.targetScore || 8);
         const lateAge = age >= 22 && age <= 24;
         const highPeak = peakPct >= 90;
         const lowReadiness = minPct > 0 && minPct < 40;
-        const veryLowReadiness = minPct > 0 && minPct < 30;
         const ready = minPct >= 70;
         const mediumReady = minPct >= 50 && minPct < 70;
         const skillReady = ready || currentSkill >= 130 || (currentSkill >= 120 && minPct >= 50);
-        const priceCheapEnough = marketRatio > 0 && marketRatio <= 0.85;
-        const priceVeryCheap = marketRatio > 0 && marketRatio <= 0.50;
-        const mktOverpriced = marketRatio > 1.05;
-
         if (slfGapVeryGood && ready && skillReady && highPeak && talent >= 2) {
             return {
                 label: 'PRIORITY',
@@ -93,12 +86,12 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && mktOverpriced && lowReadiness && talent <= 1) {
+        if (slfGapGood && lowReadiness && talent <= 1) {
             return {
                 label: 'TRAP?',
                 level: 'risk',
                 score,
-                reason: 'MKT переплата при низкой готовности и таланте 1: риск false bargain.'
+                reason: 'Низкая готовность при таланте 1: риск false bargain.'
             };
         }
 
@@ -111,15 +104,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && veryLowReadiness && talent <= 1 && !priceVeryCheap) {
-            return {
-                label: 'TRAP?',
-                level: 'risk',
-                score,
-                reason: 'Gap есть, но MIN < 30% и талант 1: риск false bargain.'
-            };
-        }
-
         if (slfGapGood && mediumReady && (peakPct >= 80 || highPeak) && redFlagCount < 2) {
             return {
                 label: 'TARGET',
@@ -129,12 +113,12 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             };
         }
 
-        if (slfGapGood && ready && talent <= 1 && priceCheapEnough) {
+        if (slfGapGood && ready && talent <= 1) {
             return {
                 label: 'TARGET',
                 level: 'good',
                 score,
-                reason: 'Готовность высокая и цена достаточно дешёвая, несмотря на talent risk.'
+                reason: 'Готовность высокая, несмотря на talent risk.'
             };
         }
 

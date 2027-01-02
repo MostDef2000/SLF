@@ -297,6 +297,7 @@ function makeBootstrapEnv({ pathname = '/team4.php', search = '' } = {}) {
   sandbox.TrainingGuidePanel = { mount: () => calls.push('training-guide-mount') };
   sandbox.LoanLimitPanel = { mount: () => calls.push('loan-limit-panel') };
   sandbox.TransferMarketAnalyzer = { start: () => calls.push('transfer-analyzer') };
+  sandbox.TransferCandidateScanner = { start: () => calls.push('transfer-candidate-scanner') };
   sandbox.PresetStorage = { loadFromServerAndMerge: callback => callback() };
   sandbox.DomUtils = { installObserver: () => calls.push('install-observer') };
   return { doc, sandbox, calls };
@@ -519,6 +520,16 @@ testCase('T4b decorate stamps nodes without a marker (preservation guard)', () =
   assert.equal(notice.dataset.slfMount, 'fm2026-team-content', 'node without a marker GETS the adapter value');
 });
 
+// #525: the candidate scanner is started once, immediately after the analyzer.
+testCase('T5 candidate scanner starts once after transfer analyzer', () => {
+  const { sandbox, calls } = makeBootstrapEnv();
+  const App = loadBootstrap(sandbox);
+  App.start();
+  assert.deepEqual(calls.slice(0, 2), ['transfer-analyzer', 'transfer-candidate-scanner'], 'scanner start follows analyzer start');
+  assert.equal(calls.filter(call => call === 'transfer-analyzer').length, 1, 'analyzer starts once');
+  assert.equal(calls.filter(call => call === 'transfer-candidate-scanner').length, 1, 'scanner starts once');
+});
+
 // --- summary ---------------------------------------------------------------------
 
 if (failures.length) {
@@ -526,4 +537,4 @@ if (failures.length) {
   for (const { name, error } of failures) console.error(`  - ${name}: ${error.message}`);
   process.exit(1);
 }
-console.log('boot continuation: T1-T4 (mountUI continuation, 6 per-step throw variants, body-null deferral, decorate single-owner marker): OK');
+console.log('boot continuation: T1-T5 (mountUI continuation, 6 per-step throw variants, body-null deferral, decorate single-owner marker, scanner start order): OK');

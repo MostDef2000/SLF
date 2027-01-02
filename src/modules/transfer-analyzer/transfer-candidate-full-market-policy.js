@@ -4,34 +4,9 @@
 if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner && !TransferCandidateScanner.fullMarketPolicyApplied) {
     TransferCandidateScanner.fullMarketPolicyApplied = true;
 
-    const previousStorageKey = TransferCandidateScanner.storageKey;
-    const defaultsOriginal = TransferCandidateScanner.defaults;
+    // Storage key/schema (v10) are declared once in the scanner base;
+    // this policy must not re-point them or overwrite an active session.
     const mountOriginal = TransferCandidateScanner.mount;
-
-    TransferCandidateScanner.storageKey = 'slf_transfer_candidate_scanner_v7_meta';
-    TransferCandidateScanner.schema = 'slf_transfer_candidate_scanner_v7_meta';
-    TransferCandidateScanner.legacyStorageKeys = [...new Set([
-        ...(TransferCandidateScanner.legacyStorageKeys || []),
-        previousStorageKey,
-        'slf_transfer_candidate_scanner_v3_meta',
-        'slf_transfer_candidate_scanner_v4_meta',
-        'slf_transfer_candidate_scanner_v5_meta',
-        'slf_transfer_candidate_scanner_v6_meta'
-    ])];
-
-    TransferCandidateScanner.legacyStorageKeys.forEach(key => {
-        if (key && key !== TransferCandidateScanner.storageKey) localStorage.removeItem(key);
-    });
-
-    TransferCandidateScanner.defaults = function defaultsWithoutCandidateLimits() {
-        const state = defaultsOriginal.apply(this, arguments);
-        state.schema = this.schema;
-        state.maxPrice = 0;
-        return state;
-    };
-
-    TransferCandidateScanner.state = TransferCandidateScanner.defaults();
-    TransferCandidateScanner.saveMeta();
 
     TransferCandidateScanner.removeInternalPriceControl = function removeInternalPriceControl() {
         const input = document.getElementById('slf-candidate-max-price');
@@ -62,8 +37,9 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
     TransferCandidateScanner.enrichCandidates = async function enrichAllCandidates() {
         const candidates = this.eligibleRows();
         if (!candidates.length) {
-            this.status('В текущей выдаче не найдено игроков для анализа.');
-            return;
+            // Missing/malformed index must not mark complete or clear
+            // remote progress (base run() guards completion on throw).
+            throw new Error('candidate_index_empty');
         }
 
         this.state.phase = 'enrich';
@@ -151,7 +127,6 @@ if (typeof TransferCandidateScanner !== 'undefined' && TransferCandidateScanner 
         element.textContent = `Этап: ${this.state.phase} · Страницы: ${this.state.scannedPages || 0}/${this.state.totalPages || '?'} · На VPS: ${this.state.indexedPlayers || 0} · Проанализировано: ${this.state.enrichedPlayers || 0}`;
     };
 
-    // The 2026 redesign ships the market as the same legacy table; the fmx-grid
-    // variant never shipped to production (audit 2026-10-14). The scanner table
-    // path (findTable/headerMap/parsePage) is the only market surface.
+    // FMX market surface is owned by the pagination policy parsePage
+    // (shared TransferMarketAnalyzer FMX extraction); no legacy table path.
 }

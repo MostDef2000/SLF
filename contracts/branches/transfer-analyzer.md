@@ -2,7 +2,7 @@
 
 ## Role
 
-High-frequency product branch for transfer market logic, MKT/TM/SLF alter valuation, transfer recommendations, and transfer UI/details.
+High-frequency product branch for transfer market logic, FMX market adaptation, TM/SLF alter valuation, the Top 20 candidate scanner, transfer recommendations, and transfer UI/details. (Compact-MKT was dissolved into the live analyzer in #525.)
 
 ## Shared governance policies
 
@@ -43,13 +43,13 @@ Transfer Analyzer may read `forum_faq` as read-only advisory context for transfe
 
 This branch owns:
 
-- transfer pages analysis;
-- MKT current price, p75 baseline, and ratio logic;
+- transfer pages analysis via the single FMX market adapter (`.fmx-rows.fmx-market`, `[data-col]` row contract);
 - TM enrichment used by transfers;
 - SLF alter finalSkill used by transfer valuation;
 - transfer verdict logic;
 - transfer details/tooltip UI;
-- transfer cache and history sync-only page.
+- Top 20 candidate scanner (live mint-pager pagination, session temp collections only);
+- live-only analysis: no persistent cache. Transfer history is retired (#525) — there is no history sync-only page, purchase forecast, market baseline or compact-MKT state.
 
 ## Allowed areas
 

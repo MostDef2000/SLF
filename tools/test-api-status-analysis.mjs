@@ -23,7 +23,6 @@ function makeContext({ analysisResponse, analysisError } = {}) {
                 PRESET_EVENTS: 'preset_events_v2',
                 PRESET_EFFECTS: 'preset_effects_v2',
                 PLAYER_OBSERVATIONS: 'player_observations',
-                TRANSFER_HISTORY: 'transfer_history',
                 TACTICS: 'tactics'
             }
         },
@@ -63,6 +62,7 @@ function baseAnalysis(overrides = {}) {
         preset_events_v2: { exists: true, valid: true, type: 'list', count: 558, fileSize: 17361154, duplicateKeys: 0, missingUniqueKeys: 0 },
         preset_effects_v2: { exists: true, valid: true, type: 'list', count: 306, fileSize: 7623832, duplicateKeys: 0, missingUniqueKeys: 0 },
         player_observations: { exists: true, valid: true, type: 'list', count: 42587, fileSize: 18435666, duplicateKeys: 0, missingUniqueKeys: 0 },
+        // Stale server data is deliberately present: the client must ignore it.
         transfer_history: { exists: true, valid: true, type: 'list', count: 12354, fileSize: 87819498, duplicateKeys: 0, missingUniqueKeys: 0 },
         tactics: { exists: true, valid: true, type: 'list', count: 15, fileSize: 1234, duplicateKeys: 0, missingUniqueKeys: 0 }
     };
@@ -83,10 +83,12 @@ async function main() {
         assert.equal(status.collections.events.count, 558);
         assert.equal(status.collections.effects.count, 306);
         assert.equal(status.collections.players.count, 42587);
-        assert.equal(status.collections.transfers.count, 12354);
         assert.equal(status.collections.tactics.count, 15);
+        assert.equal(Object.hasOwn(status.collections, 'transfers'), false, 'retired transfer history is not exposed in canonical status');
+        assert.equal(status.collections.transfers, undefined);
         assert.equal(requests.length, 1, 'expected exactly one request');
         assert.ok(requests[0].url.includes('/api/analysis'), `unexpected url: ${requests[0].url}`);
+        assert.ok(!requests.some(r => r.url.includes('/api/transfer_history')), 'no direct transfer_history request is allowed');
         assert.ok(!requests.some(r => r.url.includes('/api/match_snapshots_v2')), 'raw snapshot GET must not happen');
         assert.ok(!requests.some(r => /\/api\/(match_results_v2|preset_events_v2|preset_effects_v2|player_observations|transfer_history|tactics)$/.test(r.url)), 'no raw collection GET allowed');
         console.log('[api-status-analysis-test] happy path passed');

@@ -14,15 +14,22 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         style.textContent = `
             .slf-transfer-chip-tooltip-host { overflow:visible !important; position:relative; outline:none; cursor:help; }
             .slf-transfer-decision-details-trigger { cursor:pointer !important; }
-            .slf-transfer-mkt-leaf-badge { min-width:max-content !important; max-width:none !important; width:auto !important; white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important; }
             .slf-transfer-analysis-badge, .slf-transfer-analysis-compact, .slf-transfer-marker-wrap, .ta-cell, .ta-line { overflow:visible !important; white-space:normal !important; }
-            .slf-transfer-analysis-badge { min-width:0 !important; width:auto !important; max-width:none !important; }
-            .ta-cell { display:inline-flex !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; box-sizing:border-box !important; min-width:0 !important; width:max-content !important; max-width:100% !important; }
-            .ta-line { display:flex !important; flex-wrap:wrap !important; align-items:center !important; justify-content:flex-start !important; gap:3px 4px !important; min-width:0 !important; box-sizing:border-box !important; width:max-content !important; max-width:100% !important; }
+            .slf-transfer-analysis-badge { min-width:0 !important; width:auto !important; max-width:100% !important; }
+            .fmx-row.fmx-tmarket.slf-transfer-row-analyzed > [data-col="name"] { flex-wrap:wrap !important; white-space:normal !important; min-width:0 !important; }
+            .fmx-row.fmx-tmarket.slf-transfer-row-analyzed > [data-col="name"] > .slf-transfer-analysis-badge { flex:1 1 100% !important; display:flex !important; flex-wrap:wrap !important; min-width:0 !important; width:auto !important; max-width:100% !important; box-sizing:border-box !important; overflow:visible !important; }
+            .slf-transfer-activity-full-badge { min-width:max-content !important; max-width:none !important; width:auto !important; white-space:nowrap !important; overflow:visible !important; text-overflow:clip !important; }
+            .ta-cell { display:inline-flex !important; flex-direction:column !important; align-items:flex-start !important; gap:3px !important; box-sizing:border-box !important; min-width:0 !important; width:auto !important; max-width:100% !important; }
+            .ta-line { display:flex !important; flex-wrap:wrap !important; align-items:center !important; justify-content:flex-start !important; gap:3px 4px !important; min-width:0 !important; box-sizing:border-box !important; width:auto !important; max-width:100% !important; }
             .ta-primary { order:1; }
             .ta-secondary { order:2; opacity:.9; }
             .ta-secondary .slf-transfer-decision-details-trigger { display:inline-flex !important; width:max-content !important; max-width:max-content !important; white-space:nowrap !important; align-self:center !important; }
             .ta-secondary a { white-space:nowrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge { min-width:0 !important; max-width:100% !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-activity-full-badge { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .ta-secondary .slf-transfer-decision-details-trigger { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .ta-line, [data-col="name"] .slf-transfer-analysis-badge .ta-cell, [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-analysis-chip, [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-chip-tooltip-host { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; flex-wrap:wrap !important; }
+            [data-col="name"] .slf-transfer-analysis-badge .slf-transfer-activity-full-badge > span, [data-col="name"] .slf-transfer-analysis-badge .ta-secondary a { min-width:0 !important; max-width:100% !important; width:auto !important; white-space:normal !important; }
             .slf-transfer-chip-tooltip-host .slf-transfer-html-tooltip { display:none !important; }
             .slf-transfer-html-tooltip-portal {
                 position:fixed;
@@ -233,36 +240,6 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             row('Смысл', marker.text || label)
         ];
 
-        if (category === 'market') {
-            const details = marker.marketDetails || {};
-            const current = details.currentInfo || {};
-            const baseline = details.baseline || null;
-            const nominal = details.nominal || {};
-            const comparison = baseline?.p75 && current?.value
-                ? `текущая цена ${Number(current.value) > Number(baseline.p75) ? 'выше' : 'ниже'} p75 примерно в ${Number(current.value / baseline.p75).toFixed(2)}x`
-                : 'нет достаточной базы для сравнения';
-
-            return [
-                section('Рынок SLF', [
-                    row('Цена сейчас', this.formatSlfMoneyShort(current.value)),
-                    row('База скилла MKT', details.skillBasis?.label || ''),
-                    row('Рыночный ориентир p75', baseline ? this.formatSlfMoneyShort(baseline.p75) : 'нет выборки'),
-                    baseline && current?.value ? row('Отношение к p75', details.ratioText || `${Number(current.value / baseline.p75).toFixed(2)}x`) : '',
-                    baseline ? row('Диапазон продаж', `${this.formatSlfMoneyShort(baseline.min)} – ${this.formatSlfMoneyShort(baseline.max)}`) : '',
-                    baseline ? row('Выборка', `${baseline.count || 0} продаж`) : '',
-                    baseline ? row('Доверие', baseline.confidence || '') : ''
-                ]),
-                section('Номинал', [
-                    row('Номинал', nominal.ratioText || ''),
-                    row('Базовый номинал', this.formatSlfMoneyShort(nominal.baseNominal || 0))
-                ]),
-                section('Сравнение', [
-                    row('К p75', comparison),
-                    row('Вывод', details.conclusion || marker.text || '')
-                ])
-            ].join('');
-        }
-
         if (category === 'slf') {
             return section('SLF alter.php', [
                 row('SLF delta', label),
@@ -358,8 +335,8 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         const label = String(marker?.label || '');
         const structuredTooltip = this.buildStructuredMarkerTooltipHtml(marker);
         const category = this.markerCategory(marker);
-        const isMarket = category === 'market';
-        const priority = String(marker?.visualPriority || (['slf', 'market', 'tm', 'activity'].includes(category) ? 'high' : ['talent', 'league', 'trend'].includes(category) ? 'medium' : 'low'));
+        const isActivity = category === 'activity' || /^MIN\s/i.test(label);
+        const priority = String(marker?.visualPriority || (['slf', 'tm', 'activity'].includes(category) ? 'high' : ['talent', 'league', 'trend'].includes(category) ? 'medium' : 'low'));
         const priorityCss = priority === 'high'
             ? 'font-weight:700;padding:1px 5px;min-height:18px;line-height:17px;'
             : priority === 'low'
@@ -380,7 +357,7 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
             ${priorityCss}
             text-align:center;
         `;
-        const marketCss = `
+        const activityCss = `
             display:inline-flex;
             flex:0 0 auto;
             width:auto;
@@ -405,11 +382,11 @@ if (typeof TransferMarketAnalyzer !== 'undefined' && TransferMarketAnalyzer) {
         this.ensureHtmlTooltipStyles();
 
         return `
-            <span class="slf-transfer-chip-tooltip-host slf-transfer-analysis-chip ${isMarket ? 'slf-transfer-mkt-leaf-badge' : ''}" data-slf-tip-category="${this.escapeHtml(category || 'other')}" tabindex="0" style="
+            <span class="slf-transfer-chip-tooltip-host slf-transfer-analysis-chip ${isActivity ? 'slf-transfer-activity-full-badge' : ''}" data-slf-tip-category="${this.escapeHtml(category || 'other')}" tabindex="0" style="
                 ${chipBase}
-                ${isMarket ? marketCss : normalCss}
+                ${isActivity ? activityCss : normalCss}
             ">
-                <span style="display:inline-block;min-width:${isMarket ? 'max-content' : '0'};max-width:${isMarket ? 'none' : '100%'};white-space:nowrap;overflow:${isMarket ? 'visible' : 'hidden'};text-overflow:${isMarket ? 'clip' : 'ellipsis'};">${this.escapeHtml(label)}</span>
+                <span style="display:inline-block;min-width:${isActivity ? 'max-content' : '0'};max-width:${isActivity ? 'none' : '100%'};white-space:nowrap;overflow:${isActivity ? 'visible' : 'hidden'};text-overflow:${isActivity ? 'clip' : 'ellipsis'};">${this.escapeHtml(label)}</span>
                 <span class="slf-transfer-html-tooltip" style="display:none;">${structuredTooltip}</span>
             </span>
         `;
